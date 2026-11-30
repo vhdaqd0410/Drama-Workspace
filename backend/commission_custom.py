@@ -66,7 +66,16 @@ def load_custom_projects(month):
 
 
 def save_custom_projects(month, mapping):
-    """整体覆盖某月配置。mapping: {人名: [{name, episodes, date, project_type, note}]}"""
+    """整体覆盖某月配置。
+
+    每条字段：
+      name       项目名称（必填）
+      episodes   集数（必填，>0）
+      project_id 项目ID（可选，仅用于表格显示，不参与组长部数统计）
+      detail     完成明细（可选，不填写“自定义项目”）
+      commission 固定提成金额（可选；填了就不按集数单价算，直接用这个金额）
+      date / project_type / note
+    """
     if not month:
         return False
     all_data = _load_all()
@@ -86,9 +95,20 @@ def save_custom_projects(month, mapping):
                 eps = 0
             if not name or eps <= 0:
                 continue
+            # 固定提成：空/非法则视为未填
+            comm = it.get("commission")
+            fixed = None
+            if comm not in (None, ""):
+                try:
+                    fixed = round(float(comm), 2)
+                except Exception:
+                    fixed = None
             rows.append({
                 "name": name,
                 "episodes": eps,
+                "project_id": str(it.get("project_id") or "").strip(),
+                "detail": str(it.get("detail") or "").strip(),
+                "commission": fixed,
                 "date": str(it.get("date") or "").strip(),
                 "project_type": str(it.get("project_type") or "").strip() or DEFAULT_PROJECT_TYPE,
                 "note": str(it.get("note") or "").strip(),
@@ -103,18 +123,23 @@ def save_custom_projects(month, mapping):
 
 
 def _parse_date(s, year, month_num):
+    """解析日期，返回 datetime.date（与 _records_from_db 保持一致）。
+
+    注意：正常记录用的是 date，不是 datetime。混用会在排序/汇总时报
+    “can't compare datetime.datetime to datetime.date”。
+    """
     raw = str(s or "").strip()
     if raw:
         for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"):
             try:
-                return datetime.datetime.strptime(raw, fmt)
+                return datetime.datetime.strptime(raw, fmt).date()
             except Exception:
                 continue
     # 没填日期就用当月 1 号占位（排序用，不影响金额）
     try:
-        return datetime.datetime(int(year), int(month_num), 1)
+        return datetime.date(int(year), int(month_num), 1)
     except Exception:
-        return datetime.datetime.now()
+        return datetime.date.today()
 
 
 def append_custom_records(records, custom_map, gc, year, month_num):
@@ -151,25 +176,44 @@ def append_custom_records(records, custom_map, gc, year, month_num):
             if not name or eps <= 0:
                 continue
             end_date = _parse_date(it.get("date"), year, month_num)
-            records.append({
+
+            # 完成明细：优先用户填的，否则默认文案
+            detail = str(it.get("detail") or "").strip()
+            if not detail:
+                _note = str(it.get("note") or "").strip()
+                detail = "自定义项目" + (("：" + _note) if _note else "")
+
+            # 固定提成：填了就按这个金额，不再按集数单价算
+            fixed = it.get("commission")
+            if fixed in (None, ""):
+                fixed_val = None
+            else:
+                try:
+                    fixed_val = round(float(fixed), 2)
+                except Exception:
+                    fixed_val = None
+
+            rec = {
                 "身份证姓名": person,
                 "角色": role,
-                # 空 ID：不计入全组去重项目数（组长部数提成），
-                # 也避免和真实项目 ID 冲突
-                "项目ID": "",
+                # 项目ID：用户填的仅用于表格显示。
+                # is_custom=True 保证它不会计入组长的全组去重项目数。
+                "项目ID": str(it.get("project_id") or "").strip(),
                 "项目类型": str(it.get("project_type") or "").strip() or DEFAULT_PROJECT_TYPE,
                 "AI项目名称": name,
                 "开始日期": end_date - datetime.timedelta(days=1),
                 "结束日期": end_date,
-                "完成明细": "自定义项目" + ("：" + str(it.get("note")).strip()
-                                       if str(it.get("note") or "").strip() else ""),
+                "完成明细": detail,
                 "单项目数/集数": eps,
                 "原始集数": eps,
                 "超时集数": 0,
                 "超时明细": [],
                 "参与剪辑": True,
                 "is_custom": True,
-            })
+            }
+            if fixed_val is not None:
+                rec["固定提成"] = fixed_val
+            records.append(rec)
             added += 1
 
     return added

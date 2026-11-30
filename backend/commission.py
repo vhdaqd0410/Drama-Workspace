@@ -280,19 +280,35 @@ def register_routes(app, db):
             logger.warning("读取自定义项目失败: %s", e)
             people_map = {}
 
-        # 花名册（人员排序 + 角色）
+        # 花名册：以团队设置（team_members）为准，不再读 config.json 旧名单。
+        # config.json 里的「人员角色/人员排序」是历史配置，会残留已离职/已移出团队的人，
+        # 导致下拉名单和「团队」页面对不上。
         roster, ptypes = [], ["AI海外真人", "AI真人"]
         try:
-            import json as _json
-            cfg_path = os.path.join(_PLUGIN_DIR, "config.json")
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                pcfg = _json.load(f)
-            order = pcfg.get("人员排序") or []
-            roles = pcfg.get("人员角色") or {}
-            for nm in order:
-                roster.append({"name": nm, "role": roles.get(nm) or ""})
+            from commission_service import _TITLE_TO_ROLE
+        except Exception:
+            _TITLE_TO_ROLE = {"组长": "剪辑组长", "卡前": "一卡剪辑", "卡后": "二卡剪辑"}
+
+        try:
+            members = db.list_members() if hasattr(db, "list_members") else []
         except Exception as e:
-            logger.warning("读取人员花名册失败: %s", e)
+            logger.warning("读取团队成员失败: %s", e)
+            members = []
+
+        _ORDER = {"组长": 0, "卡前": 1, "卡后": 2, "小组长": 1, "助理": 2}
+        for m in members:
+            nm = (m.get("name") or "").strip()
+            title = (m.get("title") or "").strip()
+            if not nm:
+                continue
+            # 没有称号的人（如刚建的成员）也算进来，排在最后
+            roster.append({
+                "name": nm,
+                "title": title,
+                "role": _TITLE_TO_ROLE.get(title, ""),
+                "department": (m.get("department") or "").strip(),
+            })
+        roster.sort(key=lambda x: (_ORDER.get(x["title"], 9), x["name"]))
 
         return jsonify({
             "ok": True, "month": month,

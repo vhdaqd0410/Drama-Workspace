@@ -527,9 +527,22 @@ def compute_commission(records, group_pids, resigned=None, month=None):
     month:    报表月份 'YYYY-MM'
     当离职月份与报表月份相同时（= 当月中途离职），未完成任务不扣缺集款。
     """
-    person_episodes = defaultdict(int)
+    person_episodes = defaultdict(int)   # 参与「按集数单价」计算的集数
+    total_episodes_all = defaultdict(int)  # 展示用总集数（含固定提成项目）
+    fixed_bonus = defaultdict(float)    # 固定提成金额累加
     for r in records:
-        person_episodes[r['身份证姓名']] += r['单项目数/集数']
+        nm = r['身份证姓名']
+        eps = r['单项目数/集数'] or 0
+        total_episodes_all[nm] += eps
+        fb = r.get('固定提成')
+        if fb not in (None, ''):
+            # 填了固定提成：这条只加金额，集数不参与单价计算（否则重复）
+            try:
+                fixed_bonus[nm] += float(fb)
+            except Exception:
+                pass
+        else:
+            person_episodes[nm] += eps
 
     # 当月中途离职的人：未达标不扣款
     mid_month_resigned = set()
@@ -556,14 +569,18 @@ def compute_commission(records, group_pids, resigned=None, month=None):
         if name not in names_with_records:
             continue
         total = person_episodes.get(name, 0)
+        total_all = total_episodes_all.get(name, 0)
+        fixed_amt = round(fixed_bonus.get(name, 0.0), 2)
         role = normalize_role(ROLE_MAP.get(name, '一卡剪辑'))
         rule = RULES.get(role, RULES['一卡剪辑'])
 
         if role == '剪辑组长':
             group_bonus = total_unique_projects * rule.get('组内每部提成', 100)
-            total_commission = total * rule['每集单价'] + group_bonus
+            total_commission = total * rule['每集单价'] + group_bonus + fixed_amt
             result[name] = {
-                'total_episodes': total, 'role': role, 'rule': rule,
+                'total_episodes': total_all, 'billable_episodes': total,
+                'fixed_bonus': fixed_amt,
+                'role': role, 'rule': rule,
                 'quota': 0, 'is_complete': '是',
                 'overtime_bonus': 0, 'shortage_penalty': 0,
                 'group_project_bonus': group_bonus,
@@ -574,36 +591,53 @@ def compute_commission(records, group_pids, resigned=None, month=None):
         else:
             # 一卡/二卡/剪辑助理：基准取配置（一卡默认40，其余120）
             quota = rule.get('基准集数', 40 if role == '一卡剪辑' else 120)
-            if total >= quota:
+            # 只有固定提成项目、无正常项目的人：不按缺集扣款（否则会被凭空扣钱）
+            if total == 0 and fixed_amt > 0:
+                result[name] = {
+                    'total_episodes': total_all, 'billable_episodes': 0,
+                    'fixed_bonus': fixed_amt,
+                    'role': role, 'rule': rule,
+                    'quota': quota, 'is_complete': '是',
+                    'overtime_bonus': 0, 'shortage_penalty': 0,
+                    'group_project_bonus': 0, 'project_count': 0,
+                    'total_commission': fixed_amt,
+                    'desc': rule['提成构成描述'],
+                }
+            elif total >= quota:
                 overtime = (total - quota) * rule['超额每集']
                 result[name] = {
-                    'total_episodes': total, 'role': role, 'rule': rule,
+                    'total_episodes': total_all, 'billable_episodes': total,
+                    'fixed_bonus': fixed_amt,
+                    'role': role, 'rule': rule,
                     'quota': quota, 'is_complete': '是',
                     'overtime_bonus': overtime, 'shortage_penalty': 0,
                     'group_project_bonus': 0, 'project_count': 0,
-                    'total_commission': overtime,
+                    'total_commission': overtime + fixed_amt,
                     'desc': rule['提成构成描述'],
                 }
             elif name in mid_month_resigned:
                 # 当月中途离职且未达标：不扣缺集款
-                # （中途离职不是个人绩效不达标，按 0 计，不适用「缺一集扣 XX 元」）
                 result[name] = {
-                    'total_episodes': total, 'role': role, 'rule': rule,
+                    'total_episodes': total_all, 'billable_episodes': total,
+                    'fixed_bonus': fixed_amt,
+                    'role': role, 'rule': rule,
                     'quota': quota, 'is_complete': '否',
                     'overtime_bonus': 0, 'shortage_penalty': 0,
                     'group_project_bonus': 0, 'project_count': 0,
-                    'total_commission': 0,
+                    'total_commission': fixed_amt,
                     'mid_month_resigned': True,
                     'desc': rule['提成构成描述'],
                 }
             else:
                 shortage = (quota - total) * rule['缺集每集扣']
                 result[name] = {
-                    'total_episodes': total, 'role': role, 'rule': rule,
+                    'total_episodes': total_all, 'billable_episodes': total,
+                    'fixed_bonus': fixed_amt,
+                    'role': role, 'rule': rule,
                     'quota': quota, 'is_complete': '否',
                     'overtime_bonus': 0, 'shortage_penalty': shortage,
                     'group_project_bonus': 0, 'project_count': 0,
-                    'total_commission': -shortage,
+                    'total_commission': -shortage + fixed_amt,
                     'desc': rule['提成构成描述'],
                 }
 
@@ -987,22 +1021,36 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
     # 当月中途离职：未达标也不扣款，O/P 均留空（不算「缺集」）
     total_comm_num = total_comm
     mid_resigned = bool(cd.get('mid_month_resigned'))
+    fixed_amt = cd.get('fixed_bonus', 0) or 0
+    billable_ep = cd.get('billable_episodes', total_ep)
+    # 固定提成附加说明（自定义项目指定了金额时）
+    _fixed_note = ('+固定提成%s' % fixed_amt) if fixed_amt else ''
     if mid_resigned:
         calc_text = ''
     elif role == '剪辑组长':
         eps_price = rule.get('每集单价', 20)
         proj_price = rule.get('组内每部提成', 100)
-        calc_expr = f'{total_ep}×{eps_price}+{project_count}×{proj_price}'
+        calc_expr = f'{billable_ep}×{eps_price}+{project_count}×{proj_price}'
+        if _fixed_note:
+            calc_expr += _fixed_note
         calc_text = f'{calc_expr}={total_comm_num}'
     else:
         quota = rule.get('基准集数', 40 if role == '一卡剪辑' else 120)
-        if total_ep >= quota:
+        if billable_ep == 0 and fixed_amt:
+            # 只有固定提成项目：不按缺集/超额算，直接写固定金额
+            calc_text = f'固定提成{fixed_amt}={total_comm_num}'
+        elif billable_ep >= quota:
             over_price = rule.get('超额每集', 20)
-            calc_expr = f'({total_ep}-{quota})×{over_price}'
+            calc_expr = f'({billable_ep}-{quota})×{over_price}'
+            if _fixed_note:
+                calc_expr += _fixed_note
+            calc_text = f'{calc_expr}={total_comm_num}'
         else:
             short_price = rule.get('缺集每集扣', 50)
-            calc_expr = f'-({quota}-{total_ep})×{short_price}'
-        calc_text = f'{calc_expr}={total_comm_num}'
+            calc_expr = f'-({quota}-{billable_ep})×{short_price}'
+            if _fixed_note:
+                calc_expr += _fixed_note
+            calc_text = f'{calc_expr}={total_comm_num}'
 
     if mid_resigned:
         # 当月中途离职且未达标：不扣款，O/P 都留空（空白即无扣无奖）
@@ -1013,7 +1061,7 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
         c.font = Font(name='宋体', size=8, bold=False)
         c.alignment = center_wrap; c.border = full_border
     else:
-        # 达标（含组长）→ P 填计算过程
+        # 达标（含组长）或只有固定提成 → P 填计算过程
         c = ws.cell(start, 16, calc_text)
         c.font = Font(name='宋体', size=8, bold=False)
         c.alignment = center_wrap; c.border = full_border

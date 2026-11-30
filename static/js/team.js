@@ -656,15 +656,35 @@ function renderTeamList(members){
   window._teamMembers = members;
 }
 
+// 角色徽章配色（与自定义项目选择器保持一致：组长橙 / 卡前蓝 / 卡后绿）
+var TEAM_TITLE_STYLE = {
+  '组长': { bg: '#fff3e0', fg: '#e65100', bd: '#ffd7a8', bar: '#ff9f0a',
+           grad: 'linear-gradient(135deg,#ff9f0a,#ffcc80)', icon: '🟠' },
+  '卡前': { bg: '#e3f2fd', fg: '#1565c0', bd: '#b6dcff', bar: '#0071e3',
+           grad: 'linear-gradient(135deg,#0071e3,#5ac8fa)', icon: '🔵' },
+  '卡后': { bg: '#e8f5e9', fg: '#2e7d32', bd: '#c3e6c8', bar: '#34c759',
+           grad: 'linear-gradient(135deg,#34c759,#7ee08a)', icon: '🟢' },
+  '小组长': { bg: '#e3f2fd', fg: '#1565c0', bd: '#b6dcff', bar: '#0071e3',
+           grad: 'linear-gradient(135deg,#0071e3,#5ac8fa)', icon: '🔵' },
+  '助理': { bg: '#e8f5e9', fg: '#2e7d32', bd: '#c3e6c8', bar: '#34c759',
+           grad: 'linear-gradient(135deg,#34c759,#7ee08a)', icon: '🟢' }
+};
+var TEAM_TITLE_FALLBACK = { bg: '#f0f0f5', fg: '#6b7280', bd: '#e0e0e6', bar: '#c7c7cc',
+                           grad: 'linear-gradient(135deg,#9ca3af,#d1d5db)', icon: '⚪' };
+
 function teamCardHTML(m, roleMap, roleColor){
   const role = m.role || 'editor';
   const initial = (m.name||'?').charAt(0);
   const title = m.title || '';
   const dept = m.department || '';
-  const titleBadge = title ? `<span style="background:var(--blue);color:#fff;padding:1px 8px;border-radius:10px;font-size:10px;margin-left:6px">${title}</span>` : '';
+  const ts = TEAM_TITLE_STYLE[title] || TEAM_TITLE_FALLBACK;
+  // 称号徽章：不同角色不同颜色 + 左侧实心色条，一眼区分
+  const titleBadge = title
+    ? `<span style="background:${ts.bg};color:${ts.fg};border:1px solid ${ts.bd};padding:1px 8px;border-radius:10px;font-size:10.5px;font-weight:600;margin-left:6px;white-space:nowrap">${ts.icon} ${title}</span>`
+    : `<span style="background:${TEAM_TITLE_FALLBACK.bg};color:${TEAM_TITLE_FALLBACK.fg};border:1px solid ${TEAM_TITLE_FALLBACK.bd};padding:1px 8px;border-radius:10px;font-size:10.5px;margin-left:6px;white-space:nowrap">未设称号</span>`;
   const deptBadge = dept ? `<span style="background:#f0f1f3;color:var(--text-sec);padding:1px 8px;border-radius:10px;font-size:10px;margin-left:4px">${dept}</span>` : '';
-  return `<div style="display:flex;align-items:center;gap:10px;padding:12px;background:#fafafa;border-radius:10px;border:1px solid #f0f0f0;transition:all .15s" class="team-card" data-name="${m.name}">
-    <div style="width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--blue),#5ac8fa);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:15px;flex-shrink:0">${initial}</div>
+  return `<div style="display:flex;align-items:center;gap:10px;padding:12px 12px 12px 10px;background:#fafafa;border-radius:10px;border:1px solid #f0f0f0;border-left:4px solid ${ts.bar};transition:all .15s" class="team-card" data-name="${m.name}">
+    <div style="width:38px;height:38px;border-radius:50%;background:${ts.grad};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:15px;flex-shrink:0">${initial}</div>
     <div style="flex:1;min-width:0">
       <div style="font-weight:600;font-size:14px;display:flex;align-items:center;gap:2px;flex-wrap:wrap">
         <span>${m.name}</span>${titleBadge}${deptBadge}

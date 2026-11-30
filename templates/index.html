@@ -74,23 +74,29 @@ a{color:var(--blue);text-decoration:none}
 .cp-x{border:0;background:transparent;cursor:pointer;font-size:15px;color:#9ca3af;padding:0 4px;border-radius:6px;line-height:1.2}
 .cp-x:hover{background:rgba(0,0,0,.06);color:#374151}
 .cp-tip{padding:9px 18px;font-size:11.5px;color:#8a6d3b;background:#fff8e1;border-bottom:1px solid #ffe9b8;line-height:1.6}
-.cp-add{display:flex;gap:8px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid rgba(0,0,0,.06);background:rgba(250,251,252,.6)}
+.cp-add{display:flex;flex-direction:column;gap:8px;padding:12px 18px;border-bottom:1px solid rgba(0,0,0,.06);background:rgba(250,251,252,.6)}
+.cp-line{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .cp-in{padding:7px 9px;border:1px solid var(--bg-border,#e5e5ea);border-radius:8px;font-size:12.5px;font-family:inherit;background:#fff;color:var(--text)}
 .cp-in:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.12)}
-.cp-person{flex:0 0 140px}
-.cp-name{flex:1;min-width:160px}
-.cp-eps{flex:0 0 76px}
+.cp-person{flex:0 0 176px}
+.cp-name{flex:1;min-width:170px}
+.cp-eps{flex:0 0 80px}
+.cp-pid{flex:0 0 140px}
+.cp-detail{flex:1;min-width:150px}
+.cp-comm{flex:0 0 150px}
 .cp-date{flex:0 0 140px}
 .cp-type{flex:0 0 120px}
 .cp-list{flex:1;overflow:auto;padding:8px 18px}
 .cp-group{margin-bottom:12px}
-.cp-gname{font-size:12.5px;font-weight:600;color:var(--text);padding:6px 0 4px;border-bottom:1px solid #f0f2f5;margin-bottom:6px}
+.cp-gname{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--text);padding:6px 0 4px;border-bottom:1px solid #f0f2f5;margin-bottom:6px}
+.cp-gtag{font-size:10.5px;padding:1px 7px;border-radius:8px;font-weight:600}
 .cp-row{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:8px}
 .cp-row:hover{background:#fafbfc}
 .cp-rname{flex:1;min-width:0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cp-reps{flex:0 0 56px;font-size:12px;color:var(--blue);font-weight:600}
-.cp-rdate{flex:0 0 92px;font-size:11.5px;color:var(--text-sec)}
-.cp-rtype{flex:0 0 96px;font-size:11px;color:var(--text-sec)}
+.cp-rcomm{flex:0 0 74px;font-size:11.5px;color:#e65100;font-weight:600}
+.cp-rdate{flex:0 0 88px;font-size:11.5px;color:var(--text-sec)}
+.cp-rpid{flex:0 0 84px;font-size:11px;color:var(--text-sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cp-del{flex:0 0 auto;border:0;background:transparent;color:#c00;cursor:pointer;font-size:13px;padding:2px 6px;border-radius:6px}
 .cp-del:hover{background:#fdecea}
 .cp-empty{padding:28px;text-align:center;color:var(--text-sec);font-size:12.5px}

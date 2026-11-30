@@ -114,11 +114,40 @@ class AppendTests(unittest.TestCase):
                                  FakeGC, 2026, 11)
         self.assertEqual(records[0]["项目类型"], CC.DEFAULT_PROJECT_TYPE)
 
+    def test_custom_project_id_kept_but_still_flagged(self):
+        """填了项目ID 也要保留 is_custom，否则会误算组长部数。"""
+        records = []
+        CC.append_custom_records(records, {"程梦": [{
+            "name": "《X》", "episodes": 3, "project_id": "99999",
+            "detail": "1-3集", "commission": 500}]}, FakeGC, 2026, 11)
+        r = records[0]
+        self.assertEqual(r["项目ID"], "99999")
+        self.assertTrue(r["is_custom"], "填了ID也不能去掉 is_custom 标记")
+        self.assertEqual(r["完成明细"], "1-3集")
+        self.assertEqual(r["固定提成"], 500)
+
+    def test_no_commission_key_when_auto(self):
+        records = []
+        CC.append_custom_records(records, {"程梦": [{"name": "《X》", "episodes": 3}]},
+                                 FakeGC, 2026, 11)
+        self.assertNotIn("固定提成", records[0], "未填提成时不应带固定提成字段")
+
     def test_missing_date_uses_month_start(self):
         records = []
         CC.append_custom_records(records, {"程梦": [{"name": "《X》", "episodes": 3}]},
                                  FakeGC, 2026, 11)
         self.assertEqual(records[0]["结束日期"].day, 1)
+
+    def test_date_is_date_not_datetime(self):
+        """日期必须是 date。混用 datetime 会在汇总页排序时报
+        “can't compare datetime.datetime to datetime.date”。"""
+        import datetime as _dt
+        records = []
+        CC.append_custom_records(records, {"程梦": [
+            {"name": "《X》", "episodes": 3, "date": "2026-11-18"}]},
+            FakeGC, 2026, 11)
+        self.assertIsInstance(records[0]["结束日期"], _dt.date)
+        self.assertNotIsInstance(records[0]["结束日期"], _dt.datetime)
 
 
 class SortingAndGroupBonusTests(unittest.TestCase):
