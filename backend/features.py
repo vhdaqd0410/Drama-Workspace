@@ -250,6 +250,42 @@ def aggregate_editor_workload(db, month=None):
             item["assigned"] += len(eps)
             item["projects"].add(pname)
             item["project_detail"].setdefault(pname, []).extend(eps)
+    # 叠加用户补录的「自定义项目」（不在工作台的项目）。
+    # 目的：月度报告里的「剪辑师工作量」和「提成/绩效」也要体现这些项目。
+    # 注意两点与提成表保持一致：
+    #   1) assigned 含全部集数（展示用，让人看到工作量）；
+    #   2) billable 排除「填了固定提成」的项目的集数（避免与固定金额重复计算）。
+    _custom_bonus = {}   # 人名 -> 固定提成合计
+    _fixed_eps = {}      # 人名 -> 已填固定提成项目的集数（这些不从单价池算）
+    try:
+        from commission_custom import load_custom_projects
+        _custom = load_custom_projects(month) if month else {}
+    except Exception:
+        _custom = {}
+    for _person, _items in (_custom or {}).items():
+        item = editor_workload.setdefault(
+            _person, {"assigned": 0, "projects": set(), "project_detail": {}})
+        for _it in (_items or []):
+            try:
+                _eps = int(_it.get("episodes") or 0)
+            except Exception:
+                _eps = 0
+            _pname = str(_it.get("name") or "").strip()
+            if _eps <= 0 or not _pname:
+                continue
+            item["assigned"] += _eps
+            item["projects"].add(_pname)
+            item["project_detail"].setdefault(_pname, []).extend(range(1, _eps + 1))
+            _comm = _it.get("commission")
+            if _comm not in (None, ""):
+                # 填了固定提成：集数不进单价计算，只加金额
+                try:
+                    _custom_bonus[_person] = round(
+                        _custom_bonus.get(_person, 0) + float(_comm), 2)
+                except Exception:
+                    pass
+                _fixed_eps[_person] = _fixed_eps.get(_person, 0) + _eps
+
     # 组装返回：项目集号排序
     result = []
     for name, item in sorted(editor_workload.items(), key=lambda x: -x[1]["assigned"]):
@@ -263,7 +299,11 @@ def aggregate_editor_workload(db, month=None):
             })
         result.append({
             "name": name,
+            # assigned：展示用总集数（含固定提成项目的集数）
             "assigned": item["assigned"],
+            # billable：提成计算用（排除填了固定提成的项目集数，避免重复计费）
+            "billable": item["assigned"] - _fixed_eps.get(name, 0),
+            "custom_bonus": _custom_bonus.get(name, 0),
             "projects": len(item["projects"]),
             "project_detail": detail,
         })

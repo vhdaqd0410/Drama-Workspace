@@ -52,6 +52,24 @@ def _exe_of(args):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_custom_projects(monkeypatch, tmp_path):
+    """所有测试自动生效：把「自定义项目」存储指向临时文件。
+
+    背景：aggregate_editor_workload 会把自定义项目叠加进工作量统计，
+    如果读全局 data/commission_custom.json，测试会被开发者本机的真实数据污染
+    （期望 2 集却多出几个人）。这里统一隔离。
+    """
+    try:
+        import commission_custom as _cc
+    except Exception:
+        yield
+        return
+    store = tmp_path / "commission_custom_test.json"
+    monkeypatch.setattr(_cc, "_STORE", str(store), raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _ban_external_launch(monkeypatch):
     """所有测试自动生效：禁止启动外部程序（PR / 达芬奇 / 浏览器 / 资源管理器…）。
 

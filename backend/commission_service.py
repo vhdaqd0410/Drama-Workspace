@@ -170,7 +170,11 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
     rows = []
     for ed in editor_workload:
         name = ed.get("name") or ""
-        total = int(ed.get("assigned") or 0)
+        # assigned = 展示用总集数；billable = 提成计算用（有固定提成项目时小于 assigned）
+        total_all = int(ed.get("assigned") or 0)
+        _b = ed.get("billable")
+        total = int(_b) if _b is not None else total_all
+        custom_bonus = float(ed.get("custom_bonus") or 0)
         role = _normalize_role(roles.get(name, "二卡剪辑"))
         rule = rules.get(role, rules.get("二卡剪辑", DEFAULT_RULES["二卡剪辑"]))
         if role == "剪辑组长":
@@ -180,9 +184,10 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
             if not project_count:
                 project_count = int(ed.get("projects") or 0)
             group_bonus = project_count * int(rule.get("组内每部提成", 100) or 0)
-            commission = total * int(rule.get("每集单价", 20) or 0) + group_bonus
+            commission = total * int(rule.get("每集单价", 20) or 0) + group_bonus + custom_bonus
             rows.append({
-                "name": name, "role": role, "episodes": total,
+                "name": name, "role": role, "episodes": total_all,
+                "billable_episodes": total, "custom_bonus": custom_bonus,
                 "quota": 0, "is_complete": True,
                 "overtime_bonus": 0, "shortage_penalty": 0,
                 "group_bonus": group_bonus, "project_count": project_count,
@@ -194,20 +199,24 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
             if total >= quota:
                 overtime = (total - quota) * int(rule.get("超额每集", 20) or 0)
                 rows.append({
-                    "name": name, "role": role, "episodes": total,
+                    "name": name, "role": role, "episodes": total_all,
+                    "billable_episodes": total, "custom_bonus": custom_bonus,
                     "quota": quota, "is_complete": True,
                     "overtime_bonus": overtime, "shortage_penalty": 0,
                     "group_bonus": 0, "project_count": 0,
-                    "commission": overtime, "desc": rule.get("提成构成描述", ""),
+                    "commission": overtime + custom_bonus,
+                    "desc": rule.get("提成构成描述", ""),
                 })
             else:
                 shortage = (quota - total) * int(rule.get("缺集每集扣", 50) or 0)
                 rows.append({
-                    "name": name, "role": role, "episodes": total,
+                    "name": name, "role": role, "episodes": total_all,
+                    "billable_episodes": total, "custom_bonus": custom_bonus,
                     "quota": quota, "is_complete": False,
                     "overtime_bonus": 0, "shortage_penalty": shortage,
                     "group_bonus": 0, "project_count": 0,
-                    "commission": -shortage, "desc": rule.get("提成构成描述", ""),
+                    "commission": -shortage + custom_bonus,
+                    "desc": rule.get("提成构成描述", ""),
                 })
     rows.sort(key=lambda r: -r["commission"])
     summary = {
