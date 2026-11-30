@@ -665,12 +665,13 @@ class DeliverMixin:
             message="已移入 00已完成")
         return True, "项目已移入 00已完成"
 
-    def set_custom_status(self, project_name, status):
+    def set_custom_status(self, project_name, status, delivery_template=None):
         """设置项目的自定义状态。
 
         状态动作：
         - 设为"修改中"时，在01上映单集版目录中新建以日期命名的文件夹（如0810修改）。
-        - 设为"待交付"时，自动将交付文件夹模板复制到项目根目录。
+        - 设为"待交付"时，把交付文件夹模板复制到项目根目录；
+          delivery_template 可由前端弹窗指定，不传则按部门自动解析。
         - 设为"已完成"时，自动将组内NAS项目移动到 00已完成 子目录。
         审核循环：支持"审核中 → 修改中 → 二审中 → 修改中 → 三审中..."动态递增，
         状态名含"N审中"（二审/三审/四审...），由 _next_review_status 自动推进。
@@ -730,12 +731,12 @@ class DeliverMixin:
                 return True, "状态已更新为修改中，但创建修改文件夹失败: " + msg
             return True, "状态已更新为修改中，" + msg
 
-        # 设为"待交付"时，自动复制交付文件夹到项目根目录
+        # 设为"待交付"时，复制交付文件夹到项目根目录（可用前端指定的模板）
         if status == "待交付":
-            ok, msg = self._copy_delivery_folder(project_name)
+            ok, msg = self._copy_delivery_folder(project_name, delivery_template)
             if not ok:
                 return True, "状态已更新为待交付，但交付文件夹复制失败: " + msg
-            return True, "状态已更新为待交付，交付文件夹已复制到项目根目录"
+            return True, "状态已更新为待交付，" + (msg or "交付文件夹已复制到项目根目录")
 
         # 设为"已完成"时，自动将组内NAS项目移入 00已完成 子目录
         if status == "已完成":
@@ -825,13 +826,12 @@ class DeliverMixin:
                 file_path=folder_path, status="error", message=str(e))
             return False, str(e)
 
-    def _copy_delivery_folder(self, project_name):
+    def _copy_delivery_folder(self, project_name, template_source=None):
         """将交付模板整个复制到项目根目录下（组内NAS侧）。
 
-        不同部门用不同模板（如二部用「二部_交片」），由 output_dir_util 统一解析：
-          - 模板源：项目级 > 部门模板 > 全局
-          - 目标文件夹名：跟模板源文件夹名一致（含「沿用已有」处理）
-        如果目标目录已存在，不覆盖，避免把用户已经放进去的文件清掉。
+        template_source：用户在弹窗里指定的模板路径。传了就用它，否则由
+        output_dir_util 按「项目级 > 部门模板 > 全局」自动解析。
+        目标文件夹名 = 模板路径最后一段；目标已存在则跳过，不覆盖。
         """
         proj = self.db.get_project(project_name)
         if not proj:
@@ -841,25 +841,34 @@ class DeliverMixin:
         if not group_path:
             return False, "项目无组内路径"
 
-        try:
-            from output_dir_util import (resolve_delivery_template,
-                                         resolve_delivery_folder_name)
-            tpl = resolve_delivery_template(self.db, self.config, project_name)
-        except Exception as e:
-            logger.warning("解析交付模板失败，回退全局: %s", e)
-            tpl = {"source": self._delivery_folder,
-                   "folder_name": os.path.basename(str(self._delivery_folder).rstrip("\\/"))}
+        specified = (template_source or "").strip()
+        if specified:
+            # 用户明确选了模板：直接用，不再自动解析
+            tpl = {"source": specified,
+                   "folder_name": os.path.basename(specified.rstrip("\\/"))}
+        else:
+            try:
+                from output_dir_util import (resolve_delivery_template,
+                                             resolve_delivery_folder_name)
+                tpl = resolve_delivery_template(self.db, self.config, project_name)
+            except Exception as e:
+                logger.warning("解析交付模板失败，回退全局: %s", e)
+                tpl = {"source": self._delivery_folder,
+                       "folder_name": os.path.basename(str(self._delivery_folder).rstrip("\\/"))}
 
         src = (tpl.get("source") or "").strip()
         folder_name = (tpl.get("folder_name") or "").strip()
         if not src or not os.path.isdir(src):
             return False, "交付模板文件夹不存在: " + (src or "(未配置)")
 
-        # 目标名以「实际生效名」为准（可能沿用了项目下已有的旧交付目录）
-        try:
-            folder_name = resolve_delivery_folder_name(self.db, self.config, project_name) or folder_name
-        except Exception:
-            pass
+        # 仅当没指定模板时，才允许“沿用项目下已有的旧交付目录”
+        if not specified:
+            try:
+                from output_dir_util import resolve_delivery_folder_name
+                folder_name = resolve_delivery_folder_name(
+                    self.db, self.config, project_name) or folder_name
+            except Exception:
+                pass
 
         dst = os.path.join(group_path, folder_name)
 

@@ -859,6 +859,63 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
 
+    @app.route("/api/project/<path:name>/delivery_templates", methods=["GET"])
+    def project_delivery_templates(name):
+        """列出可选的交付模板，供「改为待交付」时弹窗选择。
+
+        每项带 exists（项目目录下是否已存在同名目录）与 is_default（按部门自动推荐）。
+        """
+        try:
+            from backend.app import sync_engine as _se
+            from output_dir_util import (normalize_delivery_templates, all_delivery_folder_names)
+        except Exception as e:
+            return jsonify(ok=False, msg=str(e)), 500
+
+        proj = _se.db.get_project(name) or {}
+        cfg = _se.config or {}
+        gp = (proj.get("group_path") or "").strip()
+        dept = (proj.get("department") or "").strip()
+
+        # 候选模板：config 里配的部门模板；都没配时用全局 delivery_folder 兼顾
+        items = []
+        for it in normalize_delivery_templates(cfg):
+            src = (it.get("source") or "").strip()
+            if not src:
+                continue
+            depts = it.get("departments") or []
+            matched = any(d and d in dept for d in depts) if depts else False
+            items.append({
+                "source": src,
+                "folder_name": _os.path.basename(src.rstrip("\\/")),
+                "departments": depts,
+                "matched": matched,
+                "is_default": bool(depts) and matched,
+            })
+        if not items:
+            g = (cfg.get("delivery_folder") or "").strip()
+            if g:
+                items.append({
+                    "source": g,
+                    "folder_name": _os.path.basename(g.rstrip("\\/")),
+                    "departments": [], "matched": True, "is_default": True,
+                })
+
+        # 没任何部门模板时，把兜底（departments 为空）项也当默认
+        if items and not any(x["is_default"] for x in items):
+            for x in items:
+                if not x["departments"]:
+                    x["is_default"] = True
+                    break
+
+        for x in items:
+            exists = False
+            if gp and _os.path.isdir(gp):
+                exists = _os.path.isdir(_os.path.join(gp, x["folder_name"]))
+            x["exists"] = exists
+
+        return jsonify(ok=True, project=name, department=dept,
+                       group_path=gp, items=items)
+
     @app.route("/api/dialog/pick_folder", methods=["POST"])
     def api_pick_folder():
         """弹出系统文件夹选择框，返回所选目录。
@@ -878,7 +935,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         initial = (data.get("initial") or "").strip()
         title = (data.get("title") or "选择文件夹").strip()
 
-        out_file = os.path.join(_tf.gettempdir(), "picked_%s.txt" % _uuid.uuid4().hex)
+        out_file = _os.path.join(_tf.gettempdir(), "picked_%s.txt" % _uuid.uuid4().hex)
 
         def _ps_quote(s):
             # PowerShell 单引号字符串：内部单引号用两个单引号转义
@@ -901,18 +958,18 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             _sp.run(["powershell", "-NoProfile", "-STA", "-EncodedCommand", encoded],
                     capture_output=True, timeout=300)
             picked = ""
-            if os.path.isfile(out_file):
+            if _os.path.isfile(out_file):
                 try:
                     with open(out_file, "r", encoding="utf-8") as f:
                         picked = (f.read() or "").strip()
                 finally:
                     try:
-                        os.remove(out_file)
+                        _os.remove(out_file)
                     except Exception:
                         pass
             return jsonify({"ok": True, "path": picked, "cancelled": not picked})
         except Exception as e:
-            logger.warning("选择文件夹失败: %s", e)
+            _logger.warning("选择文件夹失败: %s", e)
             return jsonify({"ok": False, "message": "打开选择框失败: %s" % e}), 500
 
     @app.route("/api/config", methods=["GET"])

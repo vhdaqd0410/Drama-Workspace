@@ -1073,7 +1073,9 @@ def api_project_preview_folder(project_name):
 def api_project_custom_status(project_name):
     data = request.get_json(silent=True) or {}
     status = data.get("custom_status", "")
-    ok, msg = sync_engine.set_custom_status(project_name, status)
+    # 改为「待交付」时前端会弹窗选模板，这里把选中的模板路径透传下去
+    delivery_template = (data.get("delivery_template") or "").strip()
+    ok, msg = sync_engine.set_custom_status(project_name, status, delivery_template or None)
     if ok: return jsonify({"ok": True, "message": msg})
     return jsonify({"ok": False, "message": msg}), 400
 

@@ -41,6 +41,30 @@ a{color:var(--blue);text-decoration:none}
 .tab svg{width:16px;height:16px}
 .main{padding:24px 28px;min-height:calc(100vh - 110px)}
 .tab-panel{display:none;animation:fadeIn .2s ease}.tab-panel.active{display:block}
+/* === 交付模板选择弹窗 === */
+.dtm-mask{position:fixed;inset:0;z-index:var(--z-modal,9999);background:rgba(15,15,20,.38);display:flex;align-items:center;justify-content:center;animation:fadeIn .15s ease}
+.dtm-box{width:520px;max-width:92vw;max-height:80vh;display:flex;flex-direction:column;background:rgba(255,255,255,.86);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border:1px solid rgba(255,255,255,.75);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.24);overflow:hidden;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--text)}
+.dtm-head{display:flex;align-items:flex-start;gap:8px;padding:16px 18px 12px;border-bottom:1px solid rgba(0,0,0,.06)}
+.dtm-title{font-size:15px;font-weight:600;flex:0 0 auto}
+.dtm-sub{flex:1;min-width:0;font-size:12px;color:var(--text-sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.dtm-x{border:0;background:transparent;cursor:pointer;font-size:15px;color:#9ca3af;padding:0 4px;border-radius:6px;line-height:1.2}
+.dtm-x:hover{background:rgba(0,0,0,.06);color:#374151}
+.dtm-body{flex:1;overflow:auto;padding:10px 14px}
+.dtm-item{padding:12px 14px;border:1.5px solid var(--bg-border,#e5e5ea);border-radius:12px;margin-bottom:10px;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s;background:#fff}
+.dtm-item:hover{border-color:var(--blue);background:#f8fbff;box-shadow:0 2px 10px rgba(0,113,227,.1)}
+.dtm-item.rec{border-color:#b9d6ff;background:#f5faff}
+.dtm-item.rec:hover{border-color:var(--blue)}
+.dtm-row1{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.dtm-name{font-size:14px;font-weight:600;color:var(--text)}
+.dtm-tag{font-size:10.5px;padding:1px 7px;border-radius:9px;white-space:nowrap}
+.dtm-tag.rec{background:#e3f0ff;color:#1565c0;border:1px solid #b9d6ff}
+.dtm-tag.ex{background:#fff4e5;color:#b45309;border:1px solid #fcd9a8}
+.dtm-path{font-size:11.5px;color:var(--text-sec);font-family:Consolas,Monaco,monospace;word-break:break-all;line-height:1.5}
+.dtm-dept{font-size:11px;color:#9ca3af;margin-top:3px}
+.dtm-foot{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid rgba(0,0,0,.06);background:rgba(250,251,252,.7)}
+.dtm-hint{flex:1;font-size:11.5px;color:var(--text-sec)}
+.dtm-empty{padding:28px 16px;text-align:center;color:var(--text-sec);font-size:12.5px;line-height:1.8}
+
 /* === 部门交付模板行 === */
 .dt-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .dt-dept{flex:0 0 210px;padding:7px 9px;border:1px solid var(--bg-border);border-radius:7px;background:#fff;font-size:12.5px;font-family:inherit;color:var(--text)}
@@ -2015,6 +2039,7 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/nameplate.js?v=20260816"></script>
 <script src="/static/js/fenmiaozhen.js?v=20261124fm"></script>
 <script src="/static/js/status-menu.js?v=20261125sm"></script>
+<script src="/static/js/delivery-template-picker.js?v=20261130dt"></script>
 <script src="/static/js/command-palette.js?v=20260816"></script>
 <script src="/static/js/backup.js?v=20260816"></script>
 <script src="/static/js/thumbnail.js?v=20260816"></script>

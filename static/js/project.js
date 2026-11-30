@@ -133,10 +133,31 @@ function simulateRefreshButton(projectName){
 async function onStatusChange(pname, sel){
   const newStatus = sel.value;
   const pnameEsc = pname.replace(/'/g,"\\'");
+  const _oldStatus = sel.getAttribute('data-prev') || '';
+
+  // 改为「待交付」：先让用户选交付模板（不同部门/项目模板不一样），
+  // 用户取消则不改状态（回退下拉选中值）。
+  var _deliveryTpl = null;
+  if(newStatus === '待交付' && typeof pickDeliveryTemplate === 'function'){
+    sel.disabled = true;
+    try{
+      _deliveryTpl = await pickDeliveryTemplate(pname);
+    }catch(_e){ _deliveryTpl = null; }
+    sel.disabled = false;
+    if(!_deliveryTpl){
+      // 取消：恢复原选中值，不提交
+      try{ sel.value = _oldStatus; }catch(_e2){}
+      toast('已取消交付，状态未修改', 'info');
+      return;
+    }
+  }
+
   sel.disabled = true;
   sel.title = '保存中...';
   try{
-    const r = await api('POST', `/api/project/${encodeURIComponent(pname)}/custom_status`, {custom_status: newStatus});
+    var _body = { custom_status: newStatus };
+    if(_deliveryTpl) _body.delivery_template = _deliveryTpl;
+    const r = await api('POST', `/api/project/${encodeURIComponent(pname)}/custom_status`, _body);
     if(r.ok){
       toast('✅ 状态已更新为: ' + (newStatus||'未设置'), 'success');
       const newCls = getBadge(newStatus).cls;
