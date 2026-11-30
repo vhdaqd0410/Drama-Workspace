@@ -41,6 +41,13 @@ a{color:var(--blue);text-decoration:none}
 .tab svg{width:16px;height:16px}
 .main{padding:24px 28px;min-height:calc(100vh - 110px)}
 .tab-panel{display:none;animation:fadeIn .2s ease}.tab-panel.active{display:block}
+/* === 部门交付模板行 === */
+.dt-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.dt-dept{flex:0 0 210px;padding:7px 9px;border:1px solid var(--bg-border);border-radius:7px;background:#fff;font-size:12.5px;font-family:inherit;color:var(--text)}
+.dt-path{flex:1;min-width:0;padding:7px 9px;border:1px solid var(--bg-border);border-radius:7px;background:#fff;font-size:12px;font-family:Consolas,Monaco,monospace;color:var(--text)}
+.dt-dept:focus,.dt-path:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.12)}
+@media(max-width:900px){.dt-row{flex-wrap:wrap}.dt-dept{flex:1 0 100%}}
+
 /* === 状态右键菜单（按状态定位文件） === */
 .st-menu{position:fixed;z-index:var(--z-modal,9999);min-width:340px;max-width:520px;max-height:70vh;overflow:auto;background:#fff;border:1px solid var(--border,#e5e5ea);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:6px;font-size:13px;animation:stMenuIn .12s ease}
 @keyframes stMenuIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
@@ -1732,16 +1739,17 @@ a{color:var(--blue);text-decoration:none}
       </div>
     </div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>📦 部门交付模板</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px;line-height:1.7">
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
         项目状态改为「待交付」时，会把对应的模板文件夹复制到项目目录。不同部门可用不同模板。<br>
-        每行一条，格式 <b>部门关键词=模板路径</b>，部门留空表示兜底（没匹配到部门时用）。<br>
-        复制到项目下的文件夹名 = 模板路径的最后一段（如 二部_交片）。
+        复制到项目下的文件夹名 = 模板路径的最后一段（如 二部_交片）。<br>
+        部门选「（通用 / 兜底）」的那一行，在没匹配到部门时使用。
       </div>
-      <textarea id="cfgDeliveryTemplates" rows="5" style="width:100%;font-family:Consolas,Monaco,monospace;font-size:12.5px;line-height:1.7;padding:10px;border:1px solid var(--bg-border);border-radius:8px;background:#fff" placeholder="二部=C:\Users\Admin\Desktop\二部_交片&#10;=C:\Users\Admin\Desktop\000交付"></textarea>
-      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <div id="cfgDtList"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-sm" onclick="addDeliveryTemplateRow()">＋ 添加一行</button>
         <button class="btn btn-sm btn-primary" onclick="saveDeliveryTemplates()">💾 保存交付模板</button>
         <button class="btn btn-sm" onclick="loadConfig()">↩ 重新载入</button>
-        <span style="font-size:11px;color:var(--text-sec)">多个部门关键词用逗号分隔，如：二部,二部中转=路径</span>
+        <span style="font-size:11px;color:var(--text-sec)">没配置时默认用全局交付目录</span>
       </div>
     </div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>👤 分集默认</h3>

@@ -847,6 +847,74 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
 
+    @app.route("/api/departments", methods=["GET"])
+    def api_departments():
+        """返回实际存在的部门列表（供交付模板下拉选择）。"""
+        try:
+            from backend.app import sync_engine as _se
+            rows = _se.db.get_all_projects() or []
+            depts = sorted({(r.get("department") or "").strip() for r in rows
+                            if (r.get("department") or "").strip()})
+            return jsonify({"ok": True, "departments": depts})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 500
+
+    @app.route("/api/dialog/pick_folder", methods=["POST"])
+    def api_pick_folder():
+        """弹出系统文件夹选择框，返回所选目录。
+
+        实现要点（踩过的坑）：
+          1. FolderBrowserDialog 必须跑在 STA 线程，否则直接报错；
+          2. 中文路径不能从 PowerShell stdout 读（控制台是 GBK，回来就乱码），
+             改为让 PowerShell 把结果写成 UTF-8 临时文件，Python 再读；
+          3. 脚本用 -EncodedCommand 传，绕开命令行引号/反斜杠转义地狱。
+        """
+        import base64
+        import subprocess as _sp
+        import tempfile as _tf
+        import uuid as _uuid
+
+        data = request.get_json(silent=True) or {}
+        initial = (data.get("initial") or "").strip()
+        title = (data.get("title") or "选择文件夹").strip()
+
+        out_file = os.path.join(_tf.gettempdir(), "picked_%s.txt" % _uuid.uuid4().hex)
+
+        def _ps_quote(s):
+            # PowerShell 单引号字符串：内部单引号用两个单引号转义
+            return "'" + str(s).replace("'", "''") + "'"
+
+        script = (
+            "Add-Type -AssemblyName System.Windows.Forms | Out-Null\n"
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog\n"
+            "$d.Description = %s\n"
+            "$init = %s\n"
+            "if ($init -and (Test-Path -LiteralPath $init)) { $d.SelectedPath = $init }\n"
+            "$r = $d.ShowDialog()\n"
+            "$out = ''\n"
+            "if ($r -eq [System.Windows.Forms.DialogResult]::OK) { $out = $d.SelectedPath }\n"
+            "[System.IO.File]::WriteAllText(%s, $out, (New-Object System.Text.UTF8Encoding($false)))\n"
+        ) % (_ps_quote(title), _ps_quote(initial), _ps_quote(out_file))
+
+        try:
+            encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+            _sp.run(["powershell", "-NoProfile", "-STA", "-EncodedCommand", encoded],
+                    capture_output=True, timeout=300)
+            picked = ""
+            if os.path.isfile(out_file):
+                try:
+                    with open(out_file, "r", encoding="utf-8") as f:
+                        picked = (f.read() or "").strip()
+                finally:
+                    try:
+                        os.remove(out_file)
+                    except Exception:
+                        pass
+            return jsonify({"ok": True, "path": picked, "cancelled": not picked})
+        except Exception as e:
+            logger.warning("选择文件夹失败: %s", e)
+            return jsonify({"ok": False, "message": "打开选择框失败: %s" % e}), 500
+
     @app.route("/api/config", methods=["GET"])
     def api_config_get():
         """返回扁平化配置（yaml 视角）。前端设置页按此读取。"""
@@ -877,6 +945,17 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 for _k, _v in _tpls.items():
                     _lines.append("%s=%s" % (_k or "", _v or ""))
             flat["delivery_templates_text"] = "\n".join(_lines)
+            # 结构化返回，给设置页的下拉式编辑器用（比文本更好操作）
+            _struct = []
+            for it in (_tpls if isinstance(_tpls, list) else []):
+                if not isinstance(it, dict):
+                    continue
+                _ds = it.get("departments") or []
+                if isinstance(_ds, str):
+                    _ds = [_ds]
+                _struct.append({"departments": [str(d) for d in _ds if d],
+                                "source": (it.get("source") or "").strip()})
+            flat["delivery_templates"] = _struct
             flat["delivery_folder"] = cfg.get("delivery_folder") or ""
             return jsonify({"ok": True, "config": flat})
         except Exception as e:
@@ -911,8 +990,21 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 elif isinstance(names, str):
                     cfg["fenji"]["suggested_names"] = [n.strip() for n in names.split("\n") if n.strip()]
 
-            # 部门交付模板：多行文本「部门关键词=模板路径」，部门为空 = 兜底
-            if "delivery_templates_text" in data:
+            # 部门交付模板：优先收结构化的（设置页下拉形式），兼容旧的多行文本
+            if "delivery_templates" in data and isinstance(data.get("delivery_templates"), list):
+                items = []
+                for it in data.get("delivery_templates"):
+                    if not isinstance(it, dict):
+                        continue
+                    src = str(it.get("source") or "").strip()
+                    depts = it.get("departments") or []
+                    if isinstance(depts, str):
+                        depts = [depts]
+                    depts = [str(d).strip() for d in depts if str(d or "").strip()]
+                    if src:
+                        items.append({"departments": depts, "source": src})
+                cfg["delivery_templates"] = items
+            elif "delivery_templates_text" in data:
                 txt = str(data.get("delivery_templates_text") or "")
                 items = []
                 for line in txt.replace("\r\n", "\n").replace("\r", "\n").split("\n"):

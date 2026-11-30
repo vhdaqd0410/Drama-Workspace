@@ -303,8 +303,12 @@ async function loadConfig(){
     $('cfgFfmpeg').value=cfg.ffmpeg_path||cfg.ffmpeg||'';
     $('cfgFfprobe').value=cfg.ffprobe_path||cfg.ffprobe||'';
     $('cfgNames').value=(cfg.suggested_names||cfg.fenji_names||[]).join('\n');
-    var _dt = document.getElementById('cfgDeliveryTemplates');
-    if(_dt) _dt.value = cfg.delivery_templates_text || '';
+    // 部门交付模板：结构化 + 部门下拉选项
+    try{
+      var _deptsResp = await api('GET','/api/departments');
+      var _depts = (_deptsResp && _deptsResp.departments) || [];
+      await loadDeliveryTemplates(cfg.delivery_templates || [], _depts);
+    }catch(_e){ await loadDeliveryTemplates(cfg.delivery_templates || [], []); }
   }catch(e){}
   // 加载 NAS 路径列表（组内 + 制作部）
   try{ await loadNasPaths(); }catch(_){}
@@ -492,12 +496,108 @@ async function saveConfig(){
   }catch(_){}
   toast('设置已保存','success');
 }
-// 单独保存部门交付模板（设置页专用）
-async function saveDeliveryTemplates(){
-  var el = document.getElementById('cfgDeliveryTemplates');
-  if(!el){ return; }
+// ===== 部门交付模板：下拉 + 文件夹选择 =====
+// 用户反馈手填关键词/路径容易错，改成选部门 + 挑目录。
+window._dtRows = [];      // [{departments:[...], source:"..."}]
+window._dtDepts = [];
+
+async function loadDeliveryTemplates(struct, depts){
+  window._dtRows = Array.isArray(struct) ? struct.map(function(x){
+    return { departments: (x.departments || []).slice(), source: x.source || '' };
+  }) : [];
+  window._dtDepts = Array.isArray(depts) ? depts.slice() : [];
+  renderDeliveryTemplateRows();
+}
+
+function renderDeliveryTemplateRows(){
+  var box = document.getElementById('cfgDtList');
+  if(!box){ return; }
+  if(!window._dtRows.length){
+    box.innerHTML = '<div style="font-size:12px;color:var(--text-sec);padding:8px 0">还没有配置，点下方「＋ 添加一行」</div>';
+    return;
+  }
+  var opts = ['<option value="">（通用 / 兜底）</option>'];
+  (window._dtDepts || []).forEach(function(d){
+    opts.push('<option value="' + escAttr(d) + '">' + escHtml(d) + '</option>');
+  });
+  var html = '';
+  window._dtRows.forEach(function(row, i){
+    var dept = (row.departments && row.departments[0]) || '';
+    var sel = opts.slice();
+    // 当前值不在部门列表里（比如手工填过关键词），也把它作为一个选项，避免选不住
+    var has = (window._dtDepts || []).some(function(d){ return d === dept; });
+    var extra = '';
+    var selHtml = '<option value="">（通用 / 兜底）</option>';
+    (window._dtDepts || []).forEach(function(d){
+      selHtml += '<option value="' + escAttr(d) + '"' + (d === dept ? ' selected' : '') + '>' + escHtml(d) + '</option>';
+    });
+    if(dept && !has){
+      selHtml += '<option value="' + escAttr(dept) + '" selected>' + escHtml(dept) + '（自定义）</option>';
+    }
+    html += '<div class="dt-row">'
+      +   '<select class="dt-dept" onchange="dtSetDept(' + i + ', this.value)">' + selHtml + '</select>'
+      +   '<input class="dt-path" id="dtPath' + i + '" value="' + escAttr(row.source || '') + '" placeholder="模板文件夹路径" oninput="dtSetPath(' + i + ', this.value)">'
+      +   '<button class="btn btn-sm" onclick="dtBrowse(' + i + ')" title="选择文件夹">📁 浏览</button>'
+      +   '<button class="btn btn-sm danger" onclick="dtRemove(' + i + ')" title="删除这一行">✕</button>'
+      + '</div>';
+  });
+  box.innerHTML = html;
+}
+
+function escAttr(s){
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function escHtml(s){ return escAttr(s); }
+
+function dtSetDept(i, v){
+  if(!window._dtRows[i]) return;
+  window._dtRows[i].departments = v ? [v] : [];
+}
+function dtSetPath(i, v){
+  if(!window._dtRows[i]) return;
+  window._dtRows[i].source = v;
+}
+function dtRemove(i){
+  window._dtRows.splice(i, 1);
+  renderDeliveryTemplateRows();
+}
+function addDeliveryTemplateRow(){
+  window._dtRows.push({ departments: [], source: '' });
+  renderDeliveryTemplateRows();
+}
+
+async function dtBrowse(i){
+  var row = window._dtRows[i];
+  if(!row) return;
   try{
-    await api('POST','/api/config',{ delivery_templates_text: el.value || '' });
+    var d = await api('POST','/api/dialog/pick_folder', {
+      initial: row.source || '',
+      title: '选择交付模板文件夹（' + ((row.departments && row.departments[0]) || '通用') + '）'
+    });
+    if(d && d.ok && d.path){
+      row.source = d.path;
+      var inp = document.getElementById('dtPath' + i);
+      if(inp) inp.value = d.path;
+      toast('已选择: ' + d.path, 'success', 4000);
+    } else if(d && d.cancelled){
+      // 取消，不提示
+    } else {
+      toast((d && d.message) || '选择失败', 'error');
+    }
+  }catch(e){
+    toast('选择失败: ' + e.message, 'error');
+  }
+}
+
+async function saveDeliveryTemplates(){
+  var rows = (window._dtRows || []).filter(function(r){
+    return (r.source || '').trim();
+  }).map(function(r){
+    return { departments: r.departments || [], source: (r.source || '').trim() };
+  });
+  try{
+    await api('POST','/api/config',{ delivery_templates: rows });
     toast('✅ 交付模板已保存（下次改成待交付时生效）','success',5000);
   }catch(e){
     toast('保存失败: '+e.message,'error');

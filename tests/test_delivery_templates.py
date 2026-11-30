@@ -167,9 +167,32 @@ class SettingsApiTests(unittest.TestCase):
         self.assertIn("cfg[\"delivery_templates\"]", seg, "未写入 yaml 结构")
 
     def test_settings_ui(self):
+        """设置页用下拉选部门 + 文件夹浏览，不让人手填。"""
         html = read("templates/index.html")
-        self.assertIn("cfgDeliveryTemplates", html, "设置页缺模板输入框")
+        self.assertIn("cfgDtList", html, "缺少交付模板行容器")
+        self.assertIn("addDeliveryTemplateRow", html, "缺添加行按钮")
         self.assertIn("saveDeliveryTemplates", html, "缺保存按钮")
+        self.assertNotIn("cfgDeliveryTemplates", html, "旧的手填 textarea 应已移除")
+
+    def test_dept_dropdown_and_browse(self):
+        js = read("static/js/team.js")
+        self.assertIn("loadDeliveryTemplates", js)
+        self.assertIn("dtBrowse", js, "缺少文件夹浏览")
+        self.assertIn("/api/dialog/pick_folder", js, "未调用系统选目录接口")
+        self.assertIn("dt-dept", js, "缺少部门下拉")
+
+    def test_department_api(self):
+        src = read("backend/enhanced_routes.py")
+        self.assertIn("/api/departments", src, "缺少部门列表接口")
+
+    def test_pick_folder_api(self):
+        src = read("backend/enhanced_routes.py")
+        self.assertIn("/api/dialog/pick_folder", src, "缺少文件夹选择接口")
+        i = src.find("def api_pick_folder")
+        seg = src[i:i + 2600]
+        self.assertIn("-STA", seg, "FolderBrowserDialog 必须 STA 线程")
+        self.assertIn("EncodedCommand", seg, "脚本应用 EncodedCommand 传，避免转义问题")
+        self.assertIn("WriteAllText", seg, "结果应写 UTF-8 文件，防中文路径乱码")
 
 
 if __name__ == "__main__":
