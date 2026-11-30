@@ -125,6 +125,7 @@ async function loadReportTab(){
     <button class="btn btn-sm" id="btnCommission" onclick="showCommissionReport()" style="background:#af52de;color:#fff" title="从分集数据计算本月每人绩效与提成">💰 提成/绩效</button>
     <button class="btn btn-sm" id="btnPersonCards" onclick="showPersonCards()" style="background:#0071e3;color:#fff" title="年度每人工作量卡片与趋势">👥 个人卡片</button>
     <button class="btn btn-sm" onclick="exportCommissionReport()" style="background:#ff9500;color:#fff" title="按分集数据生成月度最终提成表（Excel）">📊 生成提成表</button>
+    <button class="btn btn-sm" onclick="openCustomProjects()" style="background:#5e5ce6;color:#fff" title="给剪辑补录不在工作台的项目（只算个人提成，不计组长部数）">➕ 自定义项目</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-sec);cursor:pointer" title="仅当月卡前（一卡剪辑）规则有变动时勾选，勾选后卡前提成构成整格标黄">
       <input type="checkbox" id="chkCardRuleChanged" style="width:15px;height:15px"> 本月卡前规则变动（标黄）
     </label>

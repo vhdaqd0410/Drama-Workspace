@@ -266,6 +266,10 @@ def clean_project_name(name):
     name = re.sub(r'^\d+[A-Za-z]-\d+[_-]\d+[_-]\s*', '', name)
     name = re.sub(r'^[\dA-Za-z\-_/]+[_-]\s*', '', name)
     name = re.sub(r'^\d+-\d+-\s*', '', name)
+    # 上面几条规则的 \s* 允许零空白，遇到「H0287-12228-《错愿情缘》」这类
+    # 编号后多一个连字符的名字，会切掉编号但把连字符留下，变成「-《错愿情缘》」。
+    # 所以在最后统一清一次开头的分隔符。
+    name = re.sub(r'^[\-—–_/]+\s*', '', name)
     return name.strip()
 
 
@@ -536,7 +540,9 @@ def compute_commission(records, group_pids, resigned=None, month=None):
                 mid_month_resigned.add(nm)
 
     # 全组去重项目数（所有小组的项目ID取并集）
-    global_pids = {r['项目ID'] for r in records if r.get('项目ID')}
+    # 注意：自定义项目（is_custom）没有真实项目ID，不计入——否则组长部数提成会被虚增
+    global_pids = {r['项目ID'] for r in records
+                   if r.get('项目ID') and not r.get('is_custom')}
     for pids in group_pids.values():
         global_pids |= pids
     total_unique_projects = len(global_pids)
@@ -679,11 +685,11 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
     elif data_count < old_max - data_start + 1:
         ws.delete_rows(data_start + data_count, old_max - data_start - data_count + 1)
 
-    # 排序
+    # 排序：同一人内部，正常项目按结束日期，自定义项目一律排到最后一行
     sorted_records = []
     for nm in NAME_ORDER:
         prs = [r for r in records if r['身份证姓名'] == nm]
-        prs.sort(key=lambda x: x['结束日期'])
+        prs.sort(key=lambda x: (bool(x.get('is_custom')), x['结束日期']))
         sorted_records.extend(prs)
 
     # 写入数据——每人独立序号
@@ -722,8 +728,12 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
         ws.cell(ri, 4).font = data_font
         ws.cell(ri, 4).alignment = center_align
 
-        # E: 项目ID
-        eid = int(r['项目ID']) if r['项目ID'].isdigit() else r['项目ID']
+        # E: 项目ID（自定义项目无 ID，写 "—" 以示区分）
+        _pid = str(r.get('项目ID') or '')
+        if r.get('is_custom') and not _pid:
+            eid = '—'
+        else:
+            eid = int(_pid) if _pid.isdigit() else _pid
         ws.cell(ri, 5, eid)
         ws.cell(ri, 5).font = data_font
         ws.cell(ri, 5).alignment = center_align

@@ -268,6 +268,60 @@ def register_routes(app, db):
             logger.exception("生成月度提成报表失败: %s", e)
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    @app.route("/api/commission/custom_projects", methods=["GET"])
+    def commission_custom_projects_get():
+        """自定义项目（不在工作台的项目）：读取某月配置 + 花名册。"""
+        from datetime import datetime
+        month = (request.args.get("month") or "") or datetime.now().strftime("%Y-%m")
+        try:
+            from commission_custom import load_custom_projects
+            people_map = load_custom_projects(month)
+        except Exception as e:
+            logger.warning("读取自定义项目失败: %s", e)
+            people_map = {}
+
+        # 花名册（人员排序 + 角色）
+        roster, ptypes = [], ["AI海外真人", "AI真人"]
+        try:
+            import json as _json
+            cfg_path = os.path.join(_PLUGIN_DIR, "config.json")
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                pcfg = _json.load(f)
+            order = pcfg.get("人员排序") or []
+            roles = pcfg.get("人员角色") or {}
+            for nm in order:
+                roster.append({"name": nm, "role": roles.get(nm) or ""})
+        except Exception as e:
+            logger.warning("读取人员花名册失败: %s", e)
+
+        return jsonify({
+            "ok": True, "month": month,
+            "people": people_map,
+            "roster": roster,
+            "project_types": ptypes,
+            "hint": "自定义项目只计个人集数提成，不计入组长的部数提成",
+        })
+
+    @app.route("/api/commission/custom_projects", methods=["POST"])
+    def commission_custom_projects_save():
+        """保存自定义项目。body: {month, people: {人名: [{name,episodes,date,project_type,note}]}}"""
+        body = request.get_json(silent=True) or {}
+        month = (body.get("month") or "").strip()
+        people = body.get("people")
+        if not month:
+            return jsonify({"ok": False, "message": "缺少月份"}), 400
+        if not isinstance(people, dict):
+            return jsonify({"ok": False, "message": "people 需为对象"}), 400
+        try:
+            from commission_custom import save_custom_projects
+            ok = save_custom_projects(month, people)
+            if not ok:
+                return jsonify({"ok": False, "message": "保存失败（看日志）"}), 500
+            return jsonify({"ok": True, "month": month})
+        except Exception as e:
+            logger.exception("保存自定义项目失败: %s", e)
+            return jsonify({"ok": False, "message": str(e)}), 500
+
     @app.route("/api/commission/launch", methods=["POST"])
     def commission_launch():
         """启动提成工具 GUI（子进程，新窗口打开，保留全部功能）。"""

@@ -456,6 +456,18 @@ def build_report(month, output_dir=None, db=None, highlight_card_rule=False):
     if not records:
         return {"ok": False, "error": "DB 中未找到 %s 月的分集数据，请先在分集页确认" % month}
 
+    # 追加用户手工补录的「自定义项目」（不在工作台的项目）。
+    # 这些只算个人集数/提成，不计入组长部数提成（项目ID 为空，天然不计入去重项目数）。
+    try:
+        from commission_custom import load_custom_projects, append_custom_records
+        _custom = load_custom_projects(month)
+        if _custom:
+            _added = append_custom_records(records, _custom, gc, year, m_num)
+            if _added:
+                logger.info("已追加 %d 条自定义项目到本月提成", _added)
+    except Exception as _ce:
+        logger.warning("追加自定义项目失败（不影响主流程）: %s", _ce)
+
     # 组别与标题（最新模板口径）
     # 主标题：后期剪辑部 + YYYY年MM月 + 剪辑一组 + 提成表
     #         （模板 B1 为「后期剪辑部2026年09月剪辑X组提成表」，X→一）
