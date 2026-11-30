@@ -303,6 +303,8 @@ async function loadConfig(){
     $('cfgFfmpeg').value=cfg.ffmpeg_path||cfg.ffmpeg||'';
     $('cfgFfprobe').value=cfg.ffprobe_path||cfg.ffprobe||'';
     $('cfgNames').value=(cfg.suggested_names||cfg.fenji_names||[]).join('\n');
+    var _dt = document.getElementById('cfgDeliveryTemplates');
+    if(_dt) _dt.value = cfg.delivery_templates_text || '';
   }catch(e){}
   // 加载 NAS 路径列表（组内 + 制作部）
   try{ await loadNasPaths(); }catch(_){}
@@ -490,10 +492,21 @@ async function saveConfig(){
   }catch(_){}
   toast('设置已保存','success');
 }
+// 单独保存部门交付模板（设置页专用）
+async function saveDeliveryTemplates(){
+  var el = document.getElementById('cfgDeliveryTemplates');
+  if(!el){ return; }
+  try{
+    await api('POST','/api/config',{ delivery_templates_text: el.value || '' });
+    toast('✅ 交付模板已保存（下次改成待交付时生效）','success',5000);
+  }catch(e){
+    toast('保存失败: '+e.message,'error');
+  }
+}
+
 async function migrateOld(){
   try{toast('正在迁移...','info');const r=await api('POST','/api/migrate');toast((r&&r.message)||'迁移完成','success')}catch(e){toast('迁移失败: '+e.message,'error')}
 }
-
 /* ============ Team Modal ============ */
 async function showTeam(){
   $('teamModal').classList.add('active');

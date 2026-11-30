@@ -12,9 +12,146 @@
 
 交付目录名（delivery_folder）：
     1. 项目级 projects.delivery_folder（交付目录项目级覆盖，空 = 用全局）
-    2. 全局 config.delivery_folder
+    2. 部门模板 delivery_templates（按部门关键词匹配，决定模板源与文件夹名）
+    3. 全局 config.delivery_folder
+
+关于「沿用已有」：
+    不同部门用了不同模板后，同一项目可能同时存在「000交付」和「二部_交片」两套目录。
+    为避免错乱，解析时先看项目下已存在哪个候选目录，存在就沿用，
+    只在都没有时才按部门模板新建。
 """
 import os
+
+DEFAULT_DELIVERY_NAME = "000交付"
+
+
+def _folder_name_of(path):
+    """从路径取文件夹名；空路径返回空。"""
+    p = str(path or "").strip().rstrip("\\/")
+    return os.path.basename(p) if p else ""
+
+
+def normalize_delivery_templates(config):
+    """把 delivery_templates 配置归一成 [{departments:[...], source:"..."}]。
+
+    兼容两种写法：
+      - 列表：[{departments: ["二部"], source: "D:\\二部_交片"}, ...]
+      - 字典：{"二部": "D:\\二部_交片", "": "D:\\000交付"}   （空键 = 兜底）
+    """
+    if not isinstance(config, dict):
+        return []
+    raw = config.get("delivery_templates")
+    items = []
+    if isinstance(raw, list):
+        for e in raw:
+            if not isinstance(e, dict):
+                continue
+            src = str(e.get("source") or "").strip()
+            depts = e.get("departments")
+            if depts is None:
+                depts = e.get("keywords")
+            if isinstance(depts, str):
+                depts = [depts]
+            if not isinstance(depts, (list, tuple)):
+                depts = []
+            depts = [str(d).strip() for d in depts if str(d or "").strip()]
+            if src or depts:
+                items.append({"departments": depts, "source": src})
+    elif isinstance(raw, dict):
+        for k, v in raw.items():
+            src = str(v or "").strip()
+            key = str(k or "").strip()
+            if src or key:
+                items.append({"departments": [key] if key else [], "source": src})
+    return items
+
+
+def pick_delivery_template(config, department):
+    """按部门关键词选模板。第一个匹配的优先；无匹配时用无部门限制的兜底项。"""
+    items = normalize_delivery_templates(config)
+    dept = str(department or "")
+    fallback = None
+    for it in items:
+        depts = it.get("departments") or []
+        if not depts:
+            if fallback is None:
+                fallback = it
+            continue
+        if any(d in dept for d in depts):
+            return it
+    return fallback
+
+
+def all_delivery_folder_names(config):
+    """所有可能的交付目录名（全局名 + 各模板名），用于判断“已存在哪个”。"""
+    names = []
+    if isinstance(config, dict):
+        g = _folder_name_of(config.get("delivery_folder"))
+        if g:
+            names.append(g)
+    for it in normalize_delivery_templates(config):
+        n = _folder_name_of(it.get("source"))
+        if n:
+            names.append(n)
+    if DEFAULT_DELIVERY_NAME not in names:
+        names.append(DEFAULT_DELIVERY_NAME)
+    # 去重保序
+    out = []
+    for n in names:
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def resolve_delivery_template(db, config, project_name):
+    """返回项目应使用的交付模板：{source: 模板源路径, folder_name: 项目内文件夹名}。
+
+    优先级：项目级 delivery_folder > 部门模板 > 全局 delivery_folder。
+    """
+    proj = {}
+    if project_name:
+        try:
+            proj = (db.get_project(project_name) if db else None) or {}
+        except Exception:
+            proj = {}
+
+    # 1. 项目级覆盖：只覆盖文件夹名，模板源仍用全局交付模板
+    custom = str(proj.get("delivery_folder") or "").strip()
+    if custom:
+        g = str((config or {}).get("delivery_folder") or "").strip() if isinstance(config, dict) else ""
+        return {"source": g, "folder_name": custom}
+
+    # 2. 部门模板
+    tpl = pick_delivery_template(config, proj.get("department"))
+    if tpl and tpl.get("source"):
+        name = _folder_name_of(tpl.get("source")) or DEFAULT_DELIVERY_NAME
+        return {"source": tpl["source"], "folder_name": name}
+
+    # 3. 全局
+    g = str((config or {}).get("delivery_folder") or "").strip() if isinstance(config, dict) else ""
+    return {"source": g, "folder_name": _folder_name_of(g) or DEFAULT_DELIVERY_NAME}
+
+
+def resolve_delivery_folder_name(db, config, project_name):
+    """返回项目实际生效的交付目录名，含「沿用已有」处理。
+
+    先按优先级算出候选名；如果项目下已存在另一个已知候选目录（历史遗留），
+    则沿用那个，避免同一项目出现两套交付目录。
+    """
+    tpl = resolve_delivery_template(db, config, project_name)
+    name = tpl.get("folder_name") or DEFAULT_DELIVERY_NAME
+
+    try:
+        proj = (db.get_project(project_name) if (db and project_name) else None) or {}
+        gp = str(proj.get("group_path") or "").strip()
+        if gp and os.path.isdir(gp) and not os.path.isdir(os.path.join(gp, name)):
+            for cand in all_delivery_folder_names(config):
+                if cand and cand != name and os.path.isdir(os.path.join(gp, cand)):
+                    return cand
+    except Exception:
+        pass
+
+    return name
 
 
 def get_output_dir_name(db, config, project_name):
@@ -45,7 +182,11 @@ def get_output_dir_name(db, config, project_name):
 
 
 def get_delivery_folder_name(db, config, project_name):
-    """返回项目实际生效的交付目录名（默认 000交付，支持项目级覆盖）。"""
+    """返回项目实际生效的交付目录名（含部门模板与沿用已有）。"""
+    try:
+        return resolve_delivery_folder_name(db, config, project_name)
+    except Exception:
+        pass
     if project_name:
         try:
             proj = db.get_project(project_name) if db else None
@@ -59,5 +200,5 @@ def get_delivery_folder_name(db, config, project_name):
     if isinstance(config, dict):
         g = (config.get("delivery_folder") or "").strip()
     if not g:
-        g = "000交付"
-    return os.path.basename(g.rstrip("\\/")) if g else "000交付"
+        return DEFAULT_DELIVERY_NAME
+    return os.path.basename(g.rstrip("\\/")) or DEFAULT_DELIVERY_NAME

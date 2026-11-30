@@ -826,9 +826,12 @@ class DeliverMixin:
             return False, str(e)
 
     def _copy_delivery_folder(self, project_name):
-        """将交付文件夹整个复制到项目根目录下（组内NAS侧）。
-        结果结构：项目根目录/000交付/00成片/...
-        不修改项目原有任何文件。
+        """将交付模板整个复制到项目根目录下（组内NAS侧）。
+
+        不同部门用不同模板（如二部用「二部_交片」），由 output_dir_util 统一解析：
+          - 模板源：项目级 > 部门模板 > 全局
+          - 目标文件夹名：跟模板源文件夹名一致（含「沿用已有」处理）
+        如果目标目录已存在，不覆盖，避免把用户已经放进去的文件清掉。
         """
         proj = self.db.get_project(project_name)
         if not proj:
@@ -838,13 +841,37 @@ class DeliverMixin:
         if not group_path:
             return False, "项目无组内路径"
 
-        src = self._delivery_folder
-        if not os.path.isdir(src):
-            return False, "交付文件夹不存在: " + src
+        try:
+            from output_dir_util import (resolve_delivery_template,
+                                         resolve_delivery_folder_name)
+            tpl = resolve_delivery_template(self.db, self.config, project_name)
+        except Exception as e:
+            logger.warning("解析交付模板失败，回退全局: %s", e)
+            tpl = {"source": self._delivery_folder,
+                   "folder_name": os.path.basename(str(self._delivery_folder).rstrip("\\/"))}
 
-        # 目标：项目根目录/000交付（保留文件夹名，整体复制进去）
-        folder_name = os.path.basename(src.rstrip("\\/"))
+        src = (tpl.get("source") or "").strip()
+        folder_name = (tpl.get("folder_name") or "").strip()
+        if not src or not os.path.isdir(src):
+            return False, "交付模板文件夹不存在: " + (src or "(未配置)")
+
+        # 目标名以「实际生效名」为准（可能沿用了项目下已有的旧交付目录）
+        try:
+            folder_name = resolve_delivery_folder_name(self.db, self.config, project_name) or folder_name
+        except Exception:
+            pass
+
         dst = os.path.join(group_path, folder_name)
+
+        # 已存在就不动：以前是删掉重建，现在改成不覆盖——
+        # 部门模板切换后很容易重复触发，不能把用户已放进去的交付物清空。
+        if os.path.isdir(dst):
+            self.db.add_sync_log(
+                project_name, "交付文件夹已存在", "delivery_folder->group",
+                file_path=dst, status="info",
+                message="跳过复制（不覆盖已有内容）: " + dst)
+            logger.info("交付文件夹已存在，跳过复制: %s", dst)
+            return True, "交付文件夹已存在，未覆盖: " + dst
 
         logger.info("复制交付文件夹: %s -> %s", src, dst)
         self.db.add_sync_log(
@@ -855,8 +882,6 @@ class DeliverMixin:
         try:
             # 方案1：Python shutil.copytree（Windows本地路径最快）
             import shutil as _shutil
-            if os.path.isdir(dst):
-                _shutil.rmtree(dst, ignore_errors=True)
             _shutil.copytree(src, dst)
             self.db.add_sync_log(
                 project_name, "交付文件夹复制完成", "delivery_folder->group",

@@ -1731,6 +1731,19 @@ a{color:var(--blue);text-decoration:none}
         <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。⚠️ 重启软件生效。</div>
       </div>
     </div>
+    <div class="panel settings-section" style="grid-column:1/-1"><h3>📦 部门交付模板</h3>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px;line-height:1.7">
+        项目状态改为「待交付」时，会把对应的模板文件夹复制到项目目录。不同部门可用不同模板。<br>
+        每行一条，格式 <b>部门关键词=模板路径</b>，部门留空表示兜底（没匹配到部门时用）。<br>
+        复制到项目下的文件夹名 = 模板路径的最后一段（如 二部_交片）。
+      </div>
+      <textarea id="cfgDeliveryTemplates" rows="5" style="width:100%;font-family:Consolas,Monaco,monospace;font-size:12.5px;line-height:1.7;padding:10px;border:1px solid var(--bg-border);border-radius:8px;background:#fff" placeholder="二部=C:\Users\Admin\Desktop\二部_交片&#10;=C:\Users\Admin\Desktop\000交付"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <button class="btn btn-sm btn-primary" onclick="saveDeliveryTemplates()">💾 保存交付模板</button>
+        <button class="btn btn-sm" onclick="loadConfig()">↩ 重新载入</button>
+        <span style="font-size:11px;color:var(--text-sec)">多个部门关键词用逗号分隔，如：二部,二部中转=路径</span>
+      </div>
+    </div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>👤 分集默认</h3>
       <div class="form-group"><label>建议剪辑师名字 (每行一个)</label><textarea id="cfgNames"></textarea></div>
     </div>

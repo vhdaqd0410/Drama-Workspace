@@ -861,6 +861,23 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                                  or (cfg.get("paths", {}) or {}).get("ffprobe", "")),
                 "suggested_names": (cfg.get("fenji", {}) or {}).get("suggested_names", []),
             }
+            # 部门交付模板：展成多行文本「部门关键词=模板路径」，部门为空 = 兜底
+            _tpls = cfg.get("delivery_templates") or []
+            _lines = []
+            if isinstance(_tpls, list):
+                for it in _tpls:
+                    if not isinstance(it, dict):
+                        continue
+                    _ds = it.get("departments") or []
+                    if isinstance(_ds, str):
+                        _ds = [_ds]
+                    _lines.append("%s=%s" % ("、".join([str(d) for d in _ds if d]),
+                                              (it.get("source") or "").strip()))
+            elif isinstance(_tpls, dict):
+                for _k, _v in _tpls.items():
+                    _lines.append("%s=%s" % (_k or "", _v or ""))
+            flat["delivery_templates_text"] = "\n".join(_lines)
+            flat["delivery_folder"] = cfg.get("delivery_folder") or ""
             return jsonify({"ok": True, "config": flat})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
@@ -893,6 +910,28 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     cfg["fenji"]["suggested_names"] = [str(n).strip() for n in names if str(n).strip()]
                 elif isinstance(names, str):
                     cfg["fenji"]["suggested_names"] = [n.strip() for n in names.split("\n") if n.strip()]
+
+            # 部门交付模板：多行文本「部门关键词=模板路径」，部门为空 = 兜底
+            if "delivery_templates_text" in data:
+                txt = str(data.get("delivery_templates_text") or "")
+                items = []
+                for line in txt.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+                    line = line.strip()
+                    if not line:
+                        continue
+                    if "=" in line:
+                        dept_s, src = line.split("=", 1)
+                    else:
+                        dept_s, src = "", line
+                    src = src.strip().strip('"').strip("'")
+                    if not src:
+                        continue
+                    dept_s = dept_s.replace("，", ",").replace("、", ",").replace(";", ",")
+                    depts = [d.strip() for d in dept_s.split(",") if d.strip()]
+                    items.append({"departments": depts, "source": src})
+                cfg["delivery_templates"] = items
+            if "delivery_folder" in data:
+                cfg["delivery_folder"] = (data.get("delivery_folder") or "").strip()
 
             _yaml_save(cfg)
             # 同步回主流程配置（若 app 侧持有同一 dict 引用）
