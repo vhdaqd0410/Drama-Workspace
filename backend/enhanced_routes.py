@@ -451,10 +451,15 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             'sub_region': data.get('sub_region'),
         }
         folder_layout = data.get('folder_layout') or None
+        # 重检模式：只强制重检指定文件（前端从上次结果里取失败项传上来）
+        only_files = data.get('only_files') or None
+        if isinstance(only_files, str):
+            only_files = [only_files]
 
         ok = qa_engine.run(project_path, project_name,
                            workers=opts['workers'],
-                           opts=opts, folder_layout=folder_layout)
+                           opts=opts, folder_layout=folder_layout,
+                           only_files=only_files)
         # 质检启动成功 → 工作流状态自动流转为"质检中"
         if ok:
             try:

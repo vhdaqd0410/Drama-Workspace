@@ -132,11 +132,61 @@ def resolve_delivery_template(db, config, project_name):
     return {"source": g, "folder_name": _folder_name_of(g) or DEFAULT_DELIVERY_NAME}
 
 
-def resolve_delivery_folder_name(db, config, project_name):
-    """返回项目实际生效的交付目录名，含「沿用已有」处理。
+def find_delivery_dir(base, config, preferred=""):
+    """在项目根目录下找出实际存在的「交付目录」名（不包含完整路径）。
 
-    先按优先级算出候选名；如果项目下已存在另一个已知候选目录（历史遗留），
-    则沿用那个，避免同一项目出现两套交付目录。
+    为什么不能只认固定几个名字：
+      历史命名很杂乱，同一个组里会出现 000交付 / 000交付-二部 / 二部_交片。
+      硬编码候选名一旦对不上，交付预览与交付统计就会看不到任何文件。
+    匹配优先级：
+      1. 首选名（按部门模板算出的）精确存在；
+      2. 其他已知候选名精确存在；
+      3. 前缀宽容：目录名以候选名开头或反之（如“000交付-二部”）；
+      4. 最后兼底：名字含“交付”且不像素材/工程/剧本目录。
+    """
+    base = str(base or "").strip()
+    if not base or not os.path.isdir(base):
+        return ""
+
+    names = all_delivery_folder_names(config)
+    pref = str(preferred or "").strip()
+
+    # 1. 首选名
+    if pref and os.path.isdir(os.path.join(base, pref)):
+        return pref
+    # 2. 候选名
+    for n in names:
+        if n and os.path.isdir(os.path.join(base, n)):
+            return n
+
+    try:
+        entries = [x for x in os.listdir(base)
+                   if os.path.isdir(os.path.join(base, x))]
+    except OSError:
+        return ""
+
+    # 3. 前缀宽容
+    for n in names:
+        for e in entries:
+            if e.startswith(n) or n.startswith(e):
+                return e
+    for n in ([pref] if pref else []):
+        for e in entries:
+            if e.startswith(n) or n.startswith(e):
+                return e
+
+    # 4. 兼底：含“交付”的非素材目录
+    _SKIP = ("素材", "工程", "剧本", "音频", "人物条", "剪辑")
+    for e in entries:
+        if "交付" in e and not any(k in e for k in _SKIP):
+            return e
+    return ""
+
+
+def resolve_delivery_folder_name(db, config, project_name):
+    """返回项目实际生效的交付目录名，含「沿用已有」与宽容匹配。
+
+    先按优先级算出候选名；再在项目根下找实际存在的交付目录（兼容历史命名）。
     """
     tpl = resolve_delivery_template(db, config, project_name)
     name = tpl.get("folder_name") or DEFAULT_DELIVERY_NAME
@@ -144,10 +194,10 @@ def resolve_delivery_folder_name(db, config, project_name):
     try:
         proj = (db.get_project(project_name) if (db and project_name) else None) or {}
         gp = str(proj.get("group_path") or "").strip()
-        if gp and os.path.isdir(gp) and not os.path.isdir(os.path.join(gp, name)):
-            for cand in all_delivery_folder_names(config):
-                if cand and cand != name and os.path.isdir(os.path.join(gp, cand)):
-                    return cand
+        if gp and os.path.isdir(gp):
+            actual = find_delivery_dir(gp, config, preferred=name)
+            if actual:
+                return actual
     except Exception:
         pass
 

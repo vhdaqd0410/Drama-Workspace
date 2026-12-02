@@ -635,7 +635,8 @@ function qa2UpdateButtons() {
 }
 
 // ---------- 开始检测 ----------
-function qa2Start() {
+// onlyFiles：可选。传了就只强制重检这些文件（其余集沿用上次 checkpoint 结果）
+function qa2Start(onlyFiles) {
     if (qa2State.running) return;
     var dir = $('qa2Dir').value.trim();
     if (!dir) { toast('请先选择项目目录', 'warning'); return; }
@@ -688,6 +689,9 @@ function qa2Start() {
         sub_region: qa2State.currentSubRegion,
         folder_layout: qa2State.layout || null,
     };
+    if (onlyFiles && onlyFiles.length) {
+        opts.only_files = onlyFiles;
+    }
 
     qa2State.tmpProjectName = projectName;
     qa2State.tmpProjectPath = dir;
@@ -695,7 +699,12 @@ function qa2Start() {
     qa2UpdateButtons();
 
     qa2ClearLog();
-    qa2Log('启动质检: ' + projectName + '  @ ' + dir);
+    if (onlyFiles && onlyFiles.length) {
+        qa2Log('🔁 重检失败项: ' + onlyFiles.length + ' 集（其余集保留上次结果）');
+        qa2Log('  ' + onlyFiles.slice(0, 12).join('、') + (onlyFiles.length > 12 ? ' …' : ''));
+    } else {
+        qa2Log('启动质检: ' + projectName + '  @ ' + dir);
+    }
     qa2Log('  成片=' + cpFolder + '  成片性质版本=[' + cpLikeFolders.join(', ') + ']' +
            '  硬字幕版本=[' + hardsubFolders.join(', ') + ']' +
            (srtFolder ? '  字幕=' + srtFolder : ''));
@@ -714,6 +723,38 @@ function qa2Start() {
         qa2Log('✗ 启动失败: ' + e.message);
         toast('启动失败: ' + e.message, 'error');
     });
+}
+
+// ---------- 重检失败项 ----------
+// 场景：质检跑完后把失败的集改好了，不想整项目重跑。
+// 做法：取上次结果里的 fail 项，只重检它们；其余集从 checkpoint 直接跳过，
+//       所以重检完的报告仍然是完整的（其他集保留上次结论）。
+function qa2RecheckFailed() {
+    if (qa2State.running) { toast('质检正在运行中', 'warning'); return; }
+    var projectName = $('qa2ProjectName').value.trim() || qa2State.tmpProjectName;
+    if (!projectName) { toast('请先填写项目名称', 'warning'); return; }
+
+    api('GET', '/api/project/' + encodeURIComponent(projectName) + '/qa_lastresult')
+        .then(function (d) {
+            if (!d || !d.ok) throw new Error((d && d.message) || '拿不到上次结果');
+            var results = d.results || [];
+            var fails = results.filter(function (r) { return r.status === 'fail'; });
+            if (!fails.length) {
+                toast('上次质检没有失败项，无需重检', 'info');
+                return;
+            }
+            var names = fails.map(function (r) { return r.video; }).filter(Boolean);
+            if (!names.length) { toast('失败项里没有可识别的视频文件名', 'warning'); return; }
+            var msg = '将只重检这 ' + names.length + ' 个失败的集：\n'
+                    + names.slice(0, 10).join('、') + (names.length > 10 ? ' …' : '')
+                    + '\n\n其他集沿用上次结果。继续吗？';
+            if (!confirm(msg)) return;
+            qa2Start(names);
+        })
+        .catch(function (e) {
+            // 内存缓存没了（软件重启过）→ 只能整项目重检
+            toast('拿不到上次结果（可能已重启）：' + e.message + '，请直接点「开始检测」', 'error', 6000);
+        });
 }
 
 function qa2Cancel() {

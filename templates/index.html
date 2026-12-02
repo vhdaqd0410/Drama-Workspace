@@ -1582,6 +1582,9 @@ a{color:var(--blue);text-decoration:none}
         <div style="display:flex;align-items:center;gap:12px">
           <div id="qa2Stats" class="qa-stats"></div>
           <div class="qa-passfail-row" id="qa2PassFailRow" style="display:none;gap:8px">
+            <button class="btn btn-sm" style="background:#5e5ce6;color:#fff;font-weight:600;padding:6px 16px"
+                    id="qa2RecheckBtn" onclick="qa2RecheckFailed()"
+                    title="只重检上次失败的集，其余集沿用上次结果">🔁 重检失败项</button>
             <button class="btn btn-sm" style="background:#2E7D32;color:#fff;font-weight:600;padding:6px 16px"
                     onclick="qa2PassToDelivery()">✅ 通过 → 回传</button>
             <button class="btn btn-sm" style="background:#c5221f;color:#fff;font-weight:600;padding:6px 16px"

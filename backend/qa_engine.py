@@ -65,7 +65,8 @@ class QAEngine:
     # ================================================================
 
     def run(self, project_path, project_name, workers=4,
-            progress_callback=None, opts=None, folder_layout=None):
+            progress_callback=None, opts=None, folder_layout=None,
+            only_files=None):
         """启动质检（后台线程，不阻塞调用方）。
 
         Args:
@@ -77,6 +78,8 @@ class QAEngine:
                   opt_blackframes / opt_hardsubs / opt_duration / sub_region /
                   workers。如果传入且包含 cp_folder，则跳过自动检测。
             folder_layout: 可选，预设的 folder_layout（来自 auto_detect_folders）。
+            only_files: 可选，只强制重检这些文件（其余集沿用上次结果）。
+                        用于「重检失败项」：改完失败的集后不必整项目重跑。
 
         Returns:
             bool — 是否成功启动
@@ -113,6 +116,8 @@ class QAEngine:
         # 把 opts 合并进去（worker 再用）
         merged_opts = dict(opts) if opts else {}
         merged_opts.setdefault('workers', workers)
+        if only_files:
+            merged_opts['only_files'] = list(only_files)
 
         thread = threading.Thread(
             target=self._run_worker,
@@ -485,6 +490,28 @@ class QAEngine:
 
             # === 断点续检：加载已有 checkpoint ===
             checkpoint = qa_toolkits.load_checkpoint(project_path, opts=opts)
+
+            # 重检模式：只强制重检指定文件（通常是上次失败的项）。
+            # 做法是把它们从 checkpoint 里摘掉，其他集继续走“已检跳过”。
+            # 这样重检结果的报告仍然完整（其他集保留上次结果）。
+            _recheck = merged_opts.get('only_files') or []
+            if _recheck:
+                _want = set()
+                for _x in _recheck:
+                    _b = os.path.basename(str(_x))
+                    _want.add(os.path.splitext(_b)[0])
+                    _want.add(_b)
+                _removed = 0
+                for _nm in list(checkpoint.keys()):
+                    _k = str(_nm)
+                    if _k in _want or os.path.splitext(_k)[0] in _want:
+                        checkpoint.pop(_nm, None)
+                        _removed += 1
+                logger.info("重检模式：强制重检 %d 个文件（这次只处理它们）",
+                            _removed or len(_recheck))
+                progress_data['log'].append(
+                    f"🔁 重检模式：只重检上次失败的 %d 集" % len(_recheck))
+
             pending_videos = []
             results = []
             skip_count = 0
