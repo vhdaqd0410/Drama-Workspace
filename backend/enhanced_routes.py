@@ -872,7 +872,11 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             return jsonify(ok=False, msg=str(e)), 500
 
         proj = _se.db.get_project(name) or {}
-        cfg = _se.config or {}
+        # 优先读磁盘最新配置（每次保存后即使重载失败，这里也能拿到新值）
+        try:
+            cfg = _yaml_cfg() or (_se.config or {})
+        except Exception:
+            cfg = _se.config or {}
         gp = (proj.get("group_path") or "").strip()
         dept = (proj.get("department") or "").strip()
 
@@ -1083,15 +1087,15 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 cfg["delivery_folder"] = (data.get("delivery_folder") or "").strip()
 
             _yaml_save(cfg)
-            # 同步回主流程配置（若 app 侧持有同一 dict 引用）
+            # 关键：config 是启动时传进 sync_engine 的 dict，不重载就会一直用旧快照。
+            # 不重载的后果：设置页保存交付模板后，选模板弹窗仍只显示旧模板；
+            # 复制交付模板也会用旧路径。
             try:
-                import app as _app_mod
-                if hasattr(_app_mod, "config"):
-                    _app_mod.config.update(cfg)
-                if hasattr(_app_mod, "reload_sync_engine"):
-                    _app_mod.reload_sync_engine()
-            except Exception:
-                pass
+                if sync_engine is not None and hasattr(sync_engine, "reload_config"):
+                    sync_engine.reload_config()
+                    _logger.info("保存设置后已重载 sync_engine 配置")
+            except Exception as _re:
+                _logger.warning("重载配置失败（重启软件后可恢复）: %s", _re)
             return jsonify({"ok": True})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500

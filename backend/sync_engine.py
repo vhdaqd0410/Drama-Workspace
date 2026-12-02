@@ -71,6 +71,47 @@ class SyncEngine(ScanMixin, SyncMixin, DeliverMixin, PreviewMixin):
     #   2. 后台线程预热，算完落盘
     #   3. 重启后直接从磁盘读，立即能出数据
 
+    def reload_config(self):
+        """重新从 config.yaml 读配置，并刷新所有派生字段。
+
+        背景（用户反馈）：设置页保存交付模板后，弹窗仍只显示旧模板。
+        因为 config 是启动时传进来的 dict，保存只写了文件，进程内一直是旧快照。
+        保存设置后调用本方法，原地更新（共用同一个 dict，其他引用也生效）。
+        """
+        import yaml as _y
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.yaml")
+        with open(p, "r", encoding="utf-8") as f:
+            new = _y.safe_load(f) or {}
+
+        # 原地更新，保留 dict 对象身份
+        self.config.clear()
+        self.config.update(new)
+
+        nas = new.get("nas", {}) or {}
+        self.nas = nas
+        self.sync_cfg = new.get("sync", {}) or {}
+        self.output_dir_name = new.get("output_dir_name", "01上映单集版")
+        self.special_projects = new.get("special_projects", {}) or {}
+        self._dept_labels = nas.get("production_labels", {}) or {}
+        self._unc_map = nas.get("unc_map", {}) or {}
+        self._delivery_folder = new.get(
+            "delivery_folder", r"C:\Users\Admin\Desktop\000交付")
+        # 配置变了，目录/交付统计缓存都失效
+        try:
+            self._output_dir_cache.clear()
+        except Exception:
+            pass
+        try:
+            self._delivery_stats_cache.clear()
+        except Exception:
+            pass
+        try:
+            self.invalidate_projects_cache()
+        except Exception:
+            pass
+        logger.info("配置已重载（保存设置后自动刷新）")
+        return True
+
     def _load_delivery_stats_disk_cache(self):
         """从磁盘加载交付统计缓存（重启后免重扫）。"""
         try:

@@ -599,6 +599,8 @@ async function saveDeliveryTemplates(){
   try{
     await api('POST','/api/config',{ delivery_templates: rows });
     toast('✅ 交付模板已保存（下次改成待交付时生效）','success',5000);
+    // 保存后重新从磁盘读一遍，保证界面 = 实际存储（也能尽早发现没存进去的情况）
+    try{ await loadConfig(); }catch(_e){}
   }catch(e){
     toast('保存失败: '+e.message,'error');
   }
