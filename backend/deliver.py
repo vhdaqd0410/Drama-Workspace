@@ -1543,6 +1543,8 @@ class DeliverMixin:
         都按这一口径解析，避免三处显示不一致。
         用 os.scandir 逐层计数（不取文件属性），比 os.walk + getsize 轻。
         """
+        _last_count = -1
+        _stall_rounds = 0
         for _ in range(240):  # 最多 240*2=480s
             _time.sleep(2)
             with self._lock:
@@ -1584,6 +1586,32 @@ class DeliverMixin:
                     self.db.update_project_status(
                         project_name,
                         sync_progress="回传 %d/%d 文件" % (min(cur, total), total))
+
+                # 停滞检测：目标目录文件数长时间不增长 → 判定传输已中断
+                # （用户关掉系统复制窗口 / NAS 掉线，COM 复制会挂死但任务仍 running）
+                if cur == _last_count:
+                    _stall_rounds += 1
+                else:
+                    _stall_rounds = 0
+                    _last_count = cur
+                _stalled_secs = _stall_rounds * 2
+                if (total > 0 and cur < total
+                        and _stalled_secs >= getattr(self, "_deliver_stall_seconds", 120)):
+                    logger.warning(
+                        "交付回传停滞 %d 秒（%d/%d），判定中断: %s",
+                        _stalled_secs, cur, total, project_name)
+                    with self._lock:
+                        task = self._deliver_tasks.get(project_name, {})
+                        task["status"] = "interrupted"
+                        task["message"] = (
+                            "回传已中断（%d 秒无进展），可直接重新发起"
+                            % _stalled_secs)
+                        task.pop("last_beat", None)
+                    self.db.update_project_status(
+                        project_name, sync_progress="回传已中断，可重新发起")
+                    self._sse_publish({"type": "deliver", "project": project_name,
+                                       "status": "interrupted"})
+                    break
             except OSError:
                 pass
 
