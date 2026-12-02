@@ -363,6 +363,59 @@ class DeliverMixin:
 
         return results
 
+    def _deliver_beat(self, project_name, **fields):
+        """刷新交付任务心跳并更新字段。
+
+        为什么要心跳：交付回传可能因为用户关掉进度窗口、NAS 断开而中途死掉，
+        但 _deliver_tasks 里依旧留着 running —— 再点回传就提示「已有任务」，
+        只能重启软件。有了 last_beat 才能判断任务到底还活着没有。
+        """
+        import time as _t
+        with self._lock:
+            task = self._deliver_tasks.get(project_name)
+            if task is None:
+                task = {}
+                self._deliver_tasks[project_name] = task
+            task.update(fields or {})
+            task["last_beat"] = _t.time()
+            return task
+
+    def _deliver_task_active(self, project_name, stale_seconds=300):
+        """判断是否有「还活着」的交付任务。返回 (active, task)。
+
+        running/starting 但超过 stale_seconds 没心跳的，视为已中断并自动释放，
+        这样用户不用重启软件就能重新发起回传。
+        """
+        import time as _t
+        with self._lock:
+            task = self._deliver_tasks.get(project_name)
+            if not task:
+                return False, {}
+            if task.get("status") not in ("running", "starting"):
+                return False, task
+            lb = task.get("last_beat")
+            if lb is None:
+                # 没心跳字段的历史任务：视为新鲜，不做误判
+                return True, task
+            try:
+                idle = _t.time() - float(lb)
+            except Exception:
+                return True, task
+            if idle > stale_seconds:
+                task["status"] = "interrupted"
+                task["message"] = "任务已中断（%.0f 秒无心跳）" % idle
+                logger.warning("交付任务心跳超时（%.0fs），已标记中断: %s",
+                               idle, project_name)
+                return False, task
+            return True, task
+
+    def reset_deliver_task(self, project_name):
+        """强制清除项目的交付任务状态（用户确认已中断时手动解卡）。"""
+        with self._lock:
+            self._deliver_tasks.pop(project_name, None)
+        logger.info("手动清除交付任务状态: %s", project_name)
+        return True
+
     def _poll_batch_copy_progress(self, project_name, dst_dir, expected_files, started_at):
         """后台线程：轮询目标目录，实时更新批量回传的真实进度，完成后标记 delivered。"""
         import time as _t
@@ -384,6 +437,7 @@ class DeliverMixin:
                 with self._lock:
                     t = self._deliver_tasks.get(project_name, {})
                     t["current"] = cur
+                    t["last_beat"] = _t.time()
             if cur >= total:
                 # 全部到位：等 1 秒稳定后标记完成
                 if done_ts is None:
@@ -955,10 +1009,10 @@ class DeliverMixin:
         except Exception:
             pass
 
-        with self._lock:
-            existing = self._deliver_tasks.get(project_name)
-            if existing and existing.get("status") in ("running", "starting"):
-                return False, "已有交付任务在进行中"
+        # 僵尸任务检测：running 但长时间没心跳的自动释放，不用重启软件
+        _active, _ = self._deliver_task_active(project_name)
+        if _active:
+            return False, "已有交付任务在进行中"
 
         total_files = 0
         try:
@@ -1193,10 +1247,10 @@ class DeliverMixin:
                     for i in range(len(folder_names))]
 
         # 设置进度追踪（所有文件夹共用一个）
-        with self._lock:
-            existing = self._deliver_tasks.get(project_name)
-            if existing and existing.get("status") in ("running", "starting"):
-                return [{"name": n, "ok": False, "message": "已有回传任务在进行中", "index": 1, "total": len(folder_names)}]
+        _active, _ = self._deliver_task_active(project_name)
+        if _active:
+            return [{"name": n, "ok": False, "message": "已有回传任务在进行中",
+                     "index": 1, "total": len(folder_names)}]
             self._deliver_tasks[project_name] = {
                 "task_type": "delivery_folders_batch",
                 "status": "running",
@@ -1325,10 +1379,10 @@ class DeliverMixin:
             except Exception as e:
                 return False, "无法创建制作部成片目录: " + str(e)
 
-        with self._lock:
-            existing = self._deliver_tasks.get(project_name)
-            if existing and existing.get("status") in ("running", "starting"):
-                return False, "已有交付任务在进行中"
+        # 僵尸任务检测：running 但长时间没心跳的自动释放，不用重启软件
+        _active, _ = self._deliver_task_active(project_name)
+        if _active:
+            return False, "已有交付任务在进行中"
 
         total_files = 0
         try:
@@ -1518,8 +1572,10 @@ class DeliverMixin:
                                     pass
                     except OSError:
                         pass
+                # 心跳：只要轮询在跑，就证明监控线程活着
                 with self._lock:
                     task["current"] = cur
+                    task["last_beat"] = _time.time()
                     if total > 0:
                         task["pct"] = min(round(cur / total * 100), 99)
                     else:

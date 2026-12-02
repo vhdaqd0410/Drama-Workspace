@@ -89,6 +89,14 @@ async function deliverFolders(){
   toast(toastMsg, 'info');
   try{
     var r = await api('POST', '/api/deliver_folder/' + encodeURIComponent(name), { folder_names: sel, mode: mode });
+    // 关键：以前不判断 ok，连「已有任务在进行中」也 toast 成功
+    if(r && r.ok === false){
+      await _maybeResetDeliverTask(name, r.message);
+      toast('❌ ' + (r.message || '回传未启动'), 'error', 6000);
+      var barErr = document.getElementById(progBarId);
+      if(barErr){ barErr.style.background = '#fde2e2'; }
+      return;
+    }
     toast(r.message || '文件夹回传任务已提交', 'success');
     _deliverablesState.selectedFolders = {};
     _deliverablesState.selected = {};
@@ -207,6 +215,28 @@ function previewDelivFile(projectName, fileName){
 }
 
 // ===== 单个回传 =====
+// 回传任务卡住时的手动解卡：确认后清除任务状态，让用户重试
+// 背景：回传中途关掉系统复制窗口/NAS 断开，任务状态卡在 running，
+// 再点回传就一直是「已有任务」。后端有心跳超时自动释放，
+// 这里再给一个立即可用的手动出口，不用重启软件。
+async function _maybeResetDeliverTask(projectName, msg){
+  if(!/已有.*(任务|回传)/.test(String(msg||''))) return false;
+  if(!confirm('检测到：' + msg + '\n\n'
+    + '如果上次回传已经中断（比如关掉了系统复制窗口），'
+    + '可以清除任务状态后重新发起。\n\n现在清除吗？')) return false;
+  try{
+    var r = await api('POST', '/api/project/' + encodeURIComponent(projectName) + '/deliver_reset', {});
+    if(r && r.ok){
+      toast('✅ 已清除任务状态，请重新点击回传', 'success', 5000);
+      return true;
+    }
+    toast((r && r.message) || '清除失败', 'error');
+  }catch(e){
+    toast('清除失败: ' + e.message, 'error');
+  }
+  return false;
+}
+
 async function deliverOne(projectName, fileName, rowIdx){
   var rowEl = document.getElementById('deliv-row-' + rowIdx);
   var oldBtns = rowEl ? rowEl.querySelector('.deliv-td-actions').innerHTML : '';
@@ -223,6 +253,8 @@ async function deliverOne(projectName, fileName, rowIdx){
         rowEl.querySelector('.deliv-td-actions').innerHTML = '<span style="color:#34c759">✅ 已回传</span>';
       }
     }else{
+      // 任务卡住时先问要不要解卡（只有在消息像“已有任务”时才会问）
+      await _maybeResetDeliverTask(projectName, r.message);
       toast('❌ 回传失败: ' + (r.message||''), 'error');
       if(rowEl){
         rowEl.classList.add('deliv-row-err');

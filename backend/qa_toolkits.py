@@ -126,10 +126,23 @@ def auto_detect_folders(base):
     except OSError:
         return out
 
+    # 不参与质检的目录关键词（素材/工程/人名条这类底下也有视频，但不是待审成片）
+    SKIP_DIR_PARTS = ("素材", "剧本", "音频", "工程", "前期筹备",
+                      "项目完成保存", "人名条", "交片")
+
+    def _skip_dir(rel):
+        # 只看目录名各部分，避免误伤交付版本目录
+        for part in str(rel).replace("\\", "/").split("/"):
+            if any(k in part for k in SKIP_DIR_PARTS):
+                return True
+        return False
+
     available = []
     for name in entries:
         full = os.path.join(base, name)
         if not os.path.isdir(full):
+            continue
+        if _skip_dir(name):
             continue
         try:
             files = os.listdir(full)
@@ -137,6 +150,26 @@ def auto_detect_folders(base):
             continue
         if any(f.endswith(VIDEO_EXTS) for f in files) or any(f.endswith('.srt') for f in files):
             available.append(name)
+            continue
+        # 再向下看一层：交付目录结构（如 000交付-二部/01上映单集版-有码版本）
+        # 版本文件夹在交付模板子目录里，只看项目根会漏掉整个交付结构。
+        try:
+            subs = sorted(os.listdir(full))
+        except OSError:
+            continue
+        for sub in subs:
+            subfull = os.path.join(full, sub)
+            if not os.path.isdir(subfull):
+                continue
+            if _skip_dir(sub):
+                continue
+            try:
+                sfiles = os.listdir(subfull)
+            except OSError:
+                continue
+            if (any(x.endswith(VIDEO_EXTS) for x in sfiles)
+                    or any(x.endswith('.srt') for x in sfiles)):
+                available.append(name + "/" + sub)
     out["available_folders"] = available
 
     cp_match = srt_match = None
@@ -145,6 +178,9 @@ def auto_detect_folders(base):
 
     for f in available:
         fl = f.lower()
+        # 关键词判断只看最末一段目录名，避免父目录名（如 000交付）干扰
+        bname = os.path.basename(f)
+        bn = bname.lower()
         full = os.path.join(base, f)
         try:
             files = os.listdir(full)
@@ -156,24 +192,28 @@ def auto_detect_folders(base):
         # 字幕目录：目录里只有字幕（有 srt 且没视频），或名字明确叫字幕文件/srt。
         # 注意：不能再按「3 开头」粗暴归类——交付结构里「3.无音乐有字幕」
         # 这类版本也以 3 开头，会被误当成字幕目录而漏检。
-        if (has_srt and not has_video) or '字幕文件' in f or 'srt' in fl:
+        if (has_srt and not has_video) or '字幕文件' in bname or 'srt' in bn:
             srt_match = f
             continue
         if not has_video:
             continue   # 既无视频也无字幕，不参与
         # 成片性质关键词：先于「无字幕」判断，避免「无音乐有字幕」被误归无字幕类
         # （仅用于猜默认值，用户在界面上可改）
-        if ('有字幕' in f and '无字幕' not in f) or '硬字幕' in f:
+        if ('有字幕' in bname and '无字幕' not in bname) or '硬字幕' in bname:
             cp_like_matches.append(f)
             continue
         # 无码版：与成片同类，期望有硬字幕（必须在"无字幕"判断之前，避免误归无字幕版）
-        if '无码' in f or '去码' in f or '无马' in f:
+        if '无码' in bname or '去码' in bname or '无马' in bname:
             cp_like_matches.append(f)
             continue
-        if '成片' in f or fl.startswith('00') or 'final' in fl:
+        # 有码版 / 上映单集版：也是成片性质（二部交付模板就是这种叫法）
+        if '有码' in bname or '上映单集版' in bname:
+            cp_like_matches.append(f)
+            continue
+        if '成片' in bname or bn.startswith('00') or 'final' in bn:
             cp_match = f
             continue
-        if '无字幕' in f:
+        if '无字幕' in bname:
             hardsub_matches.append(f)
             continue
 

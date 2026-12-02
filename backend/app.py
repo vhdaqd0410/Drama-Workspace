@@ -391,6 +391,21 @@ def api_sync_status(project_name):
         return jsonify({"ok": False, "message": str(e)}), 500
 
 
+@app.route("/api/project/<path:project_name>/deliver_reset", methods=["POST"])
+def api_project_deliver_reset(project_name):
+    """强制清除交付任务状态（用户确认回传已中断时手动解卡）。
+
+    场景：回传中途把进度窗口关掉/传输断了，任务状态卡在 running，
+    再点回传一直提示「已有任务」。这里手动释放。
+    """
+    try:
+        sync_engine.reset_deliver_task(project_name)
+        return jsonify({"ok": True, "message": "已清除交付任务状态，可以重新发起"})
+    except Exception as e:
+        logger.warning("清除交付任务失败: %s", e)
+        return jsonify({"ok": False, "message": str(e)}), 500
+
+
 @app.route("/api/deliver/<path:project_name>", methods=["POST"])
 def api_deliver(project_name):
     data = request.get_json(silent=True) or {}
