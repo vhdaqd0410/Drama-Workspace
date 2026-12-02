@@ -103,6 +103,45 @@ def all_delivery_folder_names(config):
     return out
 
 
+def suggest_renamed_template(old_source):
+    """配置的模板目录被改名/移走后，在同级目录里找名字相近的目录。
+
+    场景：用户把 C:\\...\\二部_交片 改成了 C:\\...\\000交付-二部，
+    配置里还指着旧名，只会在下一次「待交付」时报错。
+    这里给一个候选项让她确认（不擅自替换，避免选错目录）。
+    """
+    import re as _re
+    old_source = str(old_source or "").strip()
+    if not old_source:
+        return ""
+    parent = os.path.dirname(old_source.rstrip("\\/"))
+    if not parent or not os.path.isdir(parent):
+        return ""
+    old_name = os.path.basename(old_source.rstrip("\\/")).lower()
+    if not old_name:
+        return ""
+    # 中文不会被 split 切开，按常见分隔符拆成可比较的片段
+    toks = [t for t in _re.split(r"[-_\s.（）()]+", old_name) if len(t) >= 2]
+    best, best_score = "", 0
+    for e in os.listdir(parent):
+        full = os.path.join(parent, e)
+        if not os.path.isdir(full):
+            continue
+        el = e.lower()
+        score = sum(1 for t in toks if t in el)
+        # 必须有片段真正对上（如“二部”）；不能只靠“含交付”就乱猜，
+        # 否则「六部_交片」会被错误地指到「000交付」。
+        if score == 0:
+            continue
+        # 带「交付 / 交片」字样的更可能是模板，仅作同分时的加分
+        if "交付" in el or "交片" in el:
+            score += 1
+        if score > best_score:
+            best, best_score = full, score
+    # 至少要有一个片段对得上，否则不乱猜
+    return best if best_score >= 1 else ""
+
+
 def resolve_delivery_template(db, config, project_name):
     """返回项目应使用的交付模板：{source: 模板源路径, folder_name: 项目内文件夹名}。
 

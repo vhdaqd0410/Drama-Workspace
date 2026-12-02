@@ -503,7 +503,12 @@ window._dtDepts = [];
 
 async function loadDeliveryTemplates(struct, depts){
   window._dtRows = Array.isArray(struct) ? struct.map(function(x){
-    return { departments: (x.departments || []).slice(), source: x.source || '' };
+    return {
+      departments: (x.departments || []).slice(),
+      source: x.source || '',
+      exists: (x.exists !== false && !!x.source),
+      suggest: x.suggest || ''
+    };
   }) : [];
   window._dtDepts = Array.isArray(depts) ? depts.slice() : [];
   renderDeliveryTemplateRows();
@@ -537,9 +542,17 @@ function renderDeliveryTemplateRows(){
     html += '<div class="dt-row">'
       +   '<select class="dt-dept" onchange="dtSetDept(' + i + ', this.value)">' + selHtml + '</select>'
       +   '<input class="dt-path" id="dtPath' + i + '" value="' + escAttr(row.source || '') + '" placeholder="模板文件夹路径" oninput="dtSetPath(' + i + ', this.value)">'
+      +   (row.source
+            ? '<span class="dt-flag ' + (row.exists ? 'ok' : 'bad') + '">'
+              + (row.exists ? '✓ 可用' : '✕ 不存在') + '</span>'
+            : '')
       +   '<button class="btn btn-sm" onclick="dtBrowse(' + i + ')" title="选择文件夹">📁 浏览</button>'
       +   '<button class="btn btn-sm danger" onclick="dtRemove(' + i + ')" title="删除这一行">✕</button>'
       + '</div>';
+    if(row.source && !row.exists && row.suggest){
+      html += '<div class="dt-sug">这个路径已不存在，是不是改成了 <b>' + escHtml(row.suggest) + '</b>？'
+        + '<button class="dt-sug-btn" onclick="dtUseSuggest(' + i + ')">↻ 用这个</button></div>';
+    }
   });
   box.innerHTML = html;
 }
@@ -561,6 +574,17 @@ function dtSetPath(i, v){
 function dtRemove(i){
   window._dtRows.splice(i, 1);
   renderDeliveryTemplateRows();
+}
+function dtUseSuggest(i){
+  var row = window._dtRows[i];
+  if(!row || !row.suggest) return;
+  row.source = row.suggest;
+  row.exists = true;
+  row.suggest = '';
+  var inp = document.getElementById('dtPath' + i);
+  if(inp) inp.value = row.source;
+  renderDeliveryTemplateRows();
+  toast('已填入新路径，记得点「💾 保存交付模板」', 'info', 4000);
 }
 function addDeliveryTemplateRow(){
   window._dtRows.push({ departments: [], source: '' });

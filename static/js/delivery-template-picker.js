@@ -52,15 +52,26 @@
     } else {
       S.items.forEach(function (it, i) {
         var tag = it.is_default ? '<span class="dtm-tag rec">推荐</span>' : '';
-        var ex = it.exists ? '<span class="dtm-tag ex">已存在</span>' : '';
+        var ex = it.exists ? '<span class="dtm-tag ex">项目下已存在</span>' : '';
+        var broken = it.source_exists === false;
+        var badTag = broken ? '<span class="dtm-tag bad">模板目录不存在</span>' : '';
         var dept = (it.departments || []).join('、');
-        html += '<div class="dtm-item' + (it.is_default ? ' rec' : '') + '" data-idx="' + i + '">'
+        html += '<div class="dtm-item' + (it.is_default ? ' rec' : '')
+          +        (broken ? ' broken' : '') + '" data-idx="' + i + '">'
           +   '<div class="dtm-row1">'
           +     '<span class="dtm-name">' + esc(it.folder_name || '模板') + '</span>'
-          +     tag + ex
+          +     tag + ex + badTag
           +   '</div>'
           +   '<div class="dtm-path">' + esc(it.source) + '</div>'
           +   (dept ? '<div class="dtm-dept">适用部门：' + esc(dept) + '</div>' : '')
+          +   (broken
+                ? '<div class="dtm-fix">'
+                  + (it.suggest_source
+                      ? '这个路径已不存在，是不是改成了 <b>' + esc(it.suggest_source) + '</b>？'
+                        + '<button class="dtm-fix-btn" data-fix="' + i + '">↻ 用新路径复制</button>'
+                      : '这个路径已不存在，请到「设置 → 部门交付模板」里重新选择')
+                  + '</div>'
+                : '')
           + '</div>';
       });
     }
@@ -73,6 +84,39 @@
 
     box.querySelector('#dtmClose').onclick = function () { close(null); };
     box.querySelector('#dtmCancel').onclick = function () { close(null); };
+
+    // “用新路径复制”：模板目录改名后，本次先用建议路径，并顺手把配置改过去
+    box.querySelectorAll('.dtm-fix-btn').forEach(function (b) {
+      b.onclick = function (ev) {
+        ev.stopPropagation();
+        var idx = parseInt(this.getAttribute('data-fix'), 10);
+        var it = S.items[idx];
+        if (!it || !it.suggest_source) return;
+        var sug = it.suggest_source;
+        if (!confirm('把该模板路径改成：\n' + sug + '\n\n并保存到设置？')) return;
+        api('POST', '/api/config', {
+          delivery_templates: (function () {
+            var arr = [];
+            for (var k = 0; k < S.items.length; k++) {
+              var x = S.items[k];
+              arr.push({
+                departments: x.departments || [],
+                source: (k === idx) ? sug : x.source
+              });
+            }
+            return arr;
+          })()
+        }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.message) || '保存失败');
+          toast('✅ 模板路径已更新为 ' + sug, 'success', 5000);
+          if (S.busy) return;
+          S.busy = true;
+          close(it.folder_name ? sug : sug);
+        }).catch(function (e) {
+          toast('保存失败: ' + e.message, 'error');
+        });
+      };
+    });
     var rows = box.querySelectorAll('.dtm-item');
     for (var i = 0; i < rows.length; i++) {
       rows[i].onclick = function () {

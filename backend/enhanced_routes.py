@@ -893,13 +893,27 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 continue
             depts = it.get("departments") or []
             matched = any(d and d in dept for d in depts) if depts else False
-            items.append({
+            _exists = _os.path.isdir(src)
+            item = {
                 "source": src,
                 "folder_name": _os.path.basename(src.rstrip("\\/")),
                 "departments": depts,
                 "matched": matched,
                 "is_default": bool(depts) and matched,
-            })
+                # 模板目录本身是否还在（用户可能改了名/移了位置）
+                "source_exists": _exists,
+            }
+            if not _exists:
+                # 失效时给一个改名后的候选项，让用户确认而不是直接失败
+                try:
+                    from output_dir_util import suggest_renamed_template
+                    _sug = suggest_renamed_template(src)
+                    if _sug:
+                        item["suggest_source"] = _sug
+                        item["suggest_folder_name"] = _os.path.basename(_sug.rstrip("\\/"))
+                except Exception:
+                    pass
+            items.append(item)
         if not items:
             g = (cfg.get("delivery_folder") or "").strip()
             if g:
@@ -907,6 +921,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     "source": g,
                     "folder_name": _os.path.basename(g.rstrip("\\/")),
                     "departments": [], "matched": True, "is_default": True,
+                    "source_exists": _os.path.isdir(g),
                 })
 
         # 没任何部门模板时，把兜底（departments 为空）项也当默认
@@ -1019,8 +1034,20 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 _ds = it.get("departments") or []
                 if isinstance(_ds, str):
                     _ds = [_ds]
-                _struct.append({"departments": [str(d) for d in _ds if d],
-                                "source": (it.get("source") or "").strip()})
+                _src = (it.get("source") or "").strip()
+                _row = {"departments": [str(d) for d in _ds if d],
+                        "source": _src,
+                        # 设置页直接显示模板是否可用，不必等到用的时候才发现
+                        "exists": bool(_src and _os.path.isdir(_src))}
+                if _src and not _row["exists"]:
+                    try:
+                        from output_dir_util import suggest_renamed_template
+                        _sg = suggest_renamed_template(_src)
+                        if _sg:
+                            _row["suggest"] = _sg
+                    except Exception:
+                        pass
+                _struct.append(_row)
             flat["delivery_templates"] = _struct
             flat["delivery_folder"] = cfg.get("delivery_folder") or ""
             return jsonify({"ok": True, "config": flat})

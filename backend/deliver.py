@@ -913,7 +913,16 @@ class DeliverMixin:
         src = (tpl.get("source") or "").strip()
         folder_name = (tpl.get("folder_name") or "").strip()
         if not src or not os.path.isdir(src):
-            return False, "交付模板文件夹不存在: " + (src or "(未配置)")
+            _msg = "交付模板文件夹不存在: " + (src or "(未配置)")
+            # 模板目录可能被改名/移走，给一个候选提示，而不是只报错
+            try:
+                from output_dir_util import suggest_renamed_template
+                _sug = suggest_renamed_template(src)
+                if _sug:
+                    _msg += "；可能已改名为「%s」，请在「设置 → 部门交付模板」里更新路径" % _sug
+            except Exception:
+                pass
+            return False, _msg
 
         # 仅当没指定模板时，才允许“沿用项目下已有的旧交付目录”
         if not specified:

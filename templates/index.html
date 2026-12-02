@@ -59,6 +59,12 @@ a{color:var(--blue);text-decoration:none}
 .dtm-tag{font-size:10.5px;padding:1px 7px;border-radius:9px;white-space:nowrap}
 .dtm-tag.rec{background:#e3f0ff;color:#1565c0;border:1px solid #b9d6ff}
 .dtm-tag.ex{background:#fff4e5;color:#b45309;border:1px solid #fcd9a8}
+.dtm-tag.bad{background:#fdecea;color:#b3261e;border:1px solid #f7c4c0;font-weight:600}
+.dtm-item.broken{border-color:#f7c4c0;background:#fff8f8}
+.dtm-item.broken:hover{border-color:#e0a09a;background:#fff2f2}
+.dtm-fix{font-size:11.5px;color:#b3261e;margin-top:6px;line-height:1.6}
+.dtm-fix-btn{margin-left:8px;border:1px solid #f0b8b3;background:#fff;color:#b3261e;cursor:pointer;font:11.5px inherit;padding:2px 9px;border-radius:8px}
+.dtm-fix-btn:hover{background:#fdecea}
 .dtm-path{font-size:11.5px;color:var(--text-sec);font-family:Consolas,Monaco,monospace;word-break:break-all;line-height:1.5}
 .dtm-dept{font-size:11px;color:#9ca3af;margin-top:3px}
 .dtm-foot{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid rgba(0,0,0,.06);background:rgba(250,251,252,.7)}
@@ -108,6 +114,12 @@ a{color:var(--blue);text-decoration:none}
 .dt-dept{flex:0 0 210px;padding:7px 9px;border:1px solid var(--bg-border);border-radius:7px;background:#fff;font-size:12.5px;font-family:inherit;color:var(--text)}
 .dt-path{flex:1;min-width:0;padding:7px 9px;border:1px solid var(--bg-border);border-radius:7px;background:#fff;font-size:12px;font-family:Consolas,Monaco,monospace;color:var(--text)}
 .dt-dept:focus,.dt-path:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,113,227,.12)}
+.dt-flag{flex:0 0 auto;font-size:11px;padding:2px 8px;border-radius:9px;white-space:nowrap}
+.dt-flag.ok{background:#e8f5e9;color:#2e7d32;border:1px solid #c3e6c8}
+.dt-flag.bad{background:#fdecea;color:#b3261e;border:1px solid #f7c4c0;font-weight:600}
+.dt-sug{margin:-2px 0 10px 4px;font-size:11.5px;color:#b3261e;line-height:1.6}
+.dt-sug-btn{margin-left:8px;border:1px solid #f0b8b3;background:#fff;color:#b3261e;cursor:pointer;font:11.5px inherit;padding:2px 9px;border-radius:8px}
+.dt-sug-btn:hover{background:#fdecea}
 @media(max-width:900px){.dt-row{flex-wrap:wrap}.dt-dept{flex:1 0 100%}}
 
 /* === 状态右键菜单（按状态定位文件） === */
