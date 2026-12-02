@@ -99,6 +99,27 @@ class FrontendTests(unittest.TestCase):
         for c in (".dt-flag.bad", ".dtm-item.broken", ".dtm-fix-btn"):
             self.assertIn(c, html, "缺少样式 %s" % c)
 
+    def test_config_response_is_unwrapped(self):
+        """后端 /api/config 返回 {ok, config:{...}}，前端必须解包。
+        不解包会把 group_root / delivery_templates 全读成 undefined，
+        交付模板区就会一直显示「还没有配置」。"""
+        back = read("backend/enhanced_routes.py")
+        i = back.find("def api_config_get")
+        seg = back[i:i + 8000]
+        self.assertIn('"config": flat', seg, "后端返回结构变了，请同步前端")
+
+        fe = read("static/js/team.js")
+        j = fe.find("async function loadConfig")
+        seg2 = fe[j:j + 1400]
+        self.assertIn("_res.config", seg2, "前端未解包 config，设置页会全空")
+
+    def test_delivery_templates_passed_to_render(self):
+        fe = read("static/js/team.js")
+        j = fe.find("async function loadConfig")
+        seg = fe[j:j + 1600]
+        self.assertIn("loadDeliveryTemplates(cfg.delivery_templates", seg,
+                      "未把模板数据传给渲染")
+
 
 if __name__ == "__main__":
     unittest.main()

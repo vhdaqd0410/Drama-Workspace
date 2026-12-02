@@ -297,7 +297,11 @@ function clearKeyRecord(type){
 
 async function loadConfig(){
   try{
-    const cfg=await api('GET','/api/config');
+    // /api/config 返回的是 {ok, config:{...}}，以前直接当扁平对象用，
+    // 所以 group_root / delivery_templates 全部读成 undefined，
+    // 交付模板才会总显示“还没有配置”。这里解包。
+    const _res = await api('GET','/api/config');
+    const cfg = (_res && _res.config) ? _res.config : (_res || {});
     $('cfgGroupRoot').value=cfg.group_root||'';
     $('cfgWorkers').value=cfg.qa_workers||cfg.workers||4;
     $('cfgFfmpeg').value=cfg.ffmpeg_path||cfg.ffmpeg||'';
