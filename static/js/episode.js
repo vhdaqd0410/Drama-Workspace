@@ -710,6 +710,7 @@ function updateCardEpisodeSummary(projectName, data) {
     var missing = (data && data.missing) ? data.missing : [];
     var total = (data && data.total) || 0;
     var current = (data && data.current_count) || present.length;
+    var pending = (data && data.pending_count) || 0;   // 正在输出、还没写完的文件数
     
     // 1. 更新文字摘要
     var selector = document.querySelector('.ep-missing-summary[data-ep-summary="' + projectName.replace(/"/g,'&quot;') + '"]');
@@ -736,7 +737,8 @@ function updateCardEpisodeSummary(projectName, data) {
         }
         if (textSpans.length >= 2) {
             textSpans[0].textContent = '输出进度';
-            textSpans[1].innerHTML = '<span class="done">' + current + '</span> / ' + total + ' 集 · ' + pct + '%';
+            textSpans[1].innerHTML = '<span class="done">' + current + '</span> / ' + total + ' 集 · ' + pct + '%'
+              + (pending ? ' <span style="color:#ff9500;font-weight:600">⏳ ' + pending + ' 个输出中</span>' : '');
         }
     }
     

@@ -1788,8 +1788,14 @@ class DeliverMixin:
         集号匹配失败或无映射时返回 ''。editor_map 为空时跳过。"""
         return episode_number.editor_for_filename(filename, editor_map)
 
-    def _collect_video_filenames(self, project_name, which="group"):
-        """收集项目视频文件名列表。which: group=组内成片, dest=制作部成片"""
+    def _collect_video_filenames(self, project_name, which="group", settled_only=False, min_age=15):
+        """收集项目视频文件名列表。which: group=组内成片, dest=制作部成片
+
+        settled_only=True 时只统计“已经写完”的文件：
+          - 跳过临时/隐藏文件（~$、.tmp、.part、.crdownload 等）
+          - 跳过大小为 0 或最后修改时间距今不足 min_age 秒的文件
+            （正在导出/拷贝中的文件大小还在增长，不能当成已完成）
+        """
         proj = self.db.get_project(project_name)
         if not proj:
             return []
@@ -1802,15 +1808,39 @@ class DeliverMixin:
         if not dirs:
             return []
         video_exts = {'.mp4', '.mkv', '.avi', '.mov', '.webm', '.flv', '.wmv', '.m4v'}
+        # 导出/下载中途的临时后缀
+        temp_exts = {'.tmp', '.part', '.crdownload', '.filepart', '.download', '.!qb', '.partial'}
+        now = time.time()
         names = []
         for d in dirs:
             try:
-                for name in os.listdir(d):
-                    full = os.path.join(d, name)
-                    if os.path.isfile(full) and os.path.splitext(name)[1].lower() in video_exts:
-                        names.append(name)
+                entries = os.listdir(d)
             except OSError:
                 continue
+            for name in entries:
+                full = os.path.join(d, name)
+                try:
+                    if not os.path.isfile(full):
+                        continue
+                except OSError:
+                    continue
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in video_exts:
+                    continue
+                if name.startswith("~$") or name.startswith("."):
+                    continue
+                if ext in temp_exts:
+                    continue
+                if settled_only:
+                    try:
+                        stt = os.stat(full)
+                        if stt.st_size <= 0:
+                            continue
+                        if (now - stt.st_mtime) < min_age:
+                            continue
+                    except OSError:
+                        continue
+                names.append(name)
         return names
 
     def get_episode_status(self, project_name, force=False):
@@ -1865,10 +1895,28 @@ class DeliverMixin:
         total = int(proj.get("total_episodes") or 0)
         editor_plan = self.db.get_episode_plan(project_name)
 
-        video_names = self._collect_video_filenames(project_name, which="group")
+        video_names = self._collect_video_filenames(project_name, which="group", settled_only=True)
         if not video_names:
-            video_names = self._collect_video_filenames(project_name, which="dest")
+            # 组内没有任何“已写完”的成片时，才去看制作部；
+            # 若组内已有成片目录（只是文件都还在写），不能跳去别处统计
+            _g_dirs = []
+            try:
+                _p0 = self.db.get_project(project_name) or {}
+                _gp0 = (_p0.get("group_path") or "").strip()
+                if _gp0:
+                    _g_dirs = self._find_output_dirs(_gp0, project_name) or []
+            except Exception:
+                _g_dirs = []
+            if not _g_dirs:
+                video_names = self._collect_video_filenames(project_name, which="dest", settled_only=True)
         current_count = len(video_names)
+
+        # 正在输出中（文件已出现但还没写完）的数量，供前端提示
+        try:
+            _all = self._collect_video_filenames(project_name, which="group", settled_only=False)
+            pending_count = max(0, len(_all) - current_count)
+        except Exception:
+            pending_count = 0
 
         present_set = set()
         unnamed = []
@@ -1906,6 +1954,7 @@ class DeliverMixin:
             "project_name": project_name,
             "total": total,
             "current_count": current_count,
+            "pending_count": pending_count,
             "present": present,
             "missing": missing,
             "unnamed": unnamed,
