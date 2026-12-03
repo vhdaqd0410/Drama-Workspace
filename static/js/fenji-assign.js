@@ -750,6 +750,12 @@ function fjSaveSession(){
   }catch(e){}
 }
 function fjRestoreSession(){
+  // 同步后的一段时间内禁止恢复：否则切回分集页时会把上一轮的分集又拉回来。
+  // 上次只删了 localStorage，但只要任何一次 fjSaveSession 晚于删除执行就会复活，
+  // 所以这里再加一道时间锁。
+  try{
+    if(window._fjNoRestoreUntil && Date.now() < window._fjNoRestoreUntil) return;
+  }catch(_){}
   try{
     const raw = localStorage.getItem(FJ_KEY_SESSION);
     if(!raw) return;
@@ -925,6 +931,8 @@ async function fjFinishAdjust(){
     toast('✅ 已替换并同步到工作台', 'success');
     fjAdjustMode = { active: false, project: '' };
     fjRenderAdjustBar();
+    // 同步完也把分集页恢复到初始状态（与另外两个同步入口一致）
+    fjResetAfterSync();
     // 4) 返回项目看板并定位卡片
     try{
       if(typeof jumpToProject === 'function') jumpToProject(project);
@@ -995,9 +1003,11 @@ function fjResetAfterSync(){
     try{ if(typeof fjRanges !== 'undefined') fjRanges = {}; }catch(_){}
     // 人员 chip 全部取消
     if(typeof fjClearAll === 'function'){ try{ fjClearAll(); }catch(_){} }
-    // 清掉会话记忆，否则下次进来又会恢复上一轮
-    try{ if(typeof FJ_KEY_SESSION !== 'undefined') localStorage.removeItem(FJ_KEY_SESSION); }catch(_){}
+    // 清掉会话记忆 + 5 分钟内禁止恢复（双保险，防止任何晚到的 fjSaveSession 把它复活）
+    try{ localStorage.removeItem('wb_fj_session'); }catch(_){}
+    window._fjNoRestoreUntil = Date.now() + 5 * 60 * 1000;
     // 强制下次进分集页重新拉一次项目列表
+    window._fjLastSwitchLoad = 0;
     window._fjLastLoadTs = 0;
   }catch(_){}
 }

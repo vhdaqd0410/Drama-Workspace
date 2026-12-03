@@ -549,6 +549,50 @@ def sync_delivery_dates_from_target(target_path, db=None):
     return updated
 
 
+def team_meta_map(db):
+    """返回 {姓名: {'title': 称号, 'resign_date': 离职日期}}。
+
+    工作量看板与剪辑师视图都需要用它在卡片上显示角色徽章/离职标记，
+    避免每个接口各自去读一遍 team_members。
+    """
+    out = {}
+    try:
+        if hasattr(db, "list_team_members"):
+            members = db.list_team_members()
+        elif hasattr(db, "list_members"):
+            members = db.list_members()
+        else:
+            members = []
+    except Exception:
+        members = []
+    for m in members or []:
+        try:
+            n = (m.get("name") or "").strip()
+            if not n:
+                continue
+            out[n] = {
+                "title": (m.get("title") or "").strip(),
+                "resign_date": str(m.get("resign_date") or "").strip(),
+            }
+        except Exception:
+            continue
+    return out
+
+
+def is_resigned_member(meta, today=None):
+    """根据 resign_date 判断是否已离职（按月填则当月视为离职）。"""
+    from datetime import date as _date
+    rd = str((meta or {}).get("resign_date") or "").strip()
+    if not rd:
+        return False
+    t = today or _date.today()
+    today_s = t.strftime("%Y-%m-%d")
+    cur_ym = t.strftime("%Y-%m")
+    if len(rd) <= 7:
+        return rd <= cur_ym
+    return rd <= today_s
+
+
 def register_routes(app, db):
     # ==================== 项目待办事项 ====================
     @app.route("/api/project/<name>/todos", methods=["GET"])

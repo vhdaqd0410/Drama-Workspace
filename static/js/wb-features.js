@@ -182,22 +182,28 @@
         + '<div style="flex:1"></div>'
         + '<select onchange="WB.editor.select(this.value)" style="padding:6px 10px;border:1px solid #e5e5ea;border-radius:6px;font-size:13px">'
         + '<option value="">— 选择剪辑师 —</option>'
-        + editors.map(function(ed){ return '<option value="'+escHtml(ed.name)+'"'+(ed.name===sel?' selected':'')+'>'+escHtml(ed.name)+'（'+ed.project_count+'项目/'+ed.episode_count+'集）</option>'; }).join('')
+        + editors.map(function(ed){ return '<option value="'+escHtml(ed.name)+'"'+(ed.name===sel?' selected':'')+'>'+escHtml(ed.name)+(ed.title?' ['+escHtml(ed.title)+']':'')+'（'+ed.project_count+'项目/'+ed.episode_count+'集）'+(ed.resigned?' 已离职':'')+'</option>'; }).join('')
         + '</select>'
         + '<button class="btn btn-sm" onclick="WB.editor.load()">🔄 刷新</button>'
         + '<button class="btn btn-sm" title="把已移入 00已完成 目录但状态未设置的项目，一键补写为已完成" onclick="WB.editor.backfillCompleted()">✅ 补齐已完成状态</button></div>';
 
       if(!sel){
-        // 汇总卡片
+        // 汇总卡片（按角色排序 + 角色徽章 + 离职称注）
         html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">';
         editors.forEach(function(ed){
           var pct = ed.episode_count ? Math.round(ed.done_count*100/ed.episode_count) : 0;
           var miss = ed.episode_count - ed.done_count;
-          html += '<div onclick="WB.editor.select(\''+String(ed.name).replace(/'/g,"\\'")+'\')" style="background:#fff;border:1px solid #e5e5ea;border-radius:12px;padding:14px;cursor:pointer">'
-            + '<div style="font-size:15px;font-weight:600">👤 '+escHtml(ed.name)+'</div>'
+          var resigned = !!ed.resigned;
+          var badge = (typeof _roleBadge === 'function' && ed.title) ? _roleBadge(ed.title) : '';
+          var resignTag = resigned
+            ? '<span style="background:#f0f0f5;color:#8e8e93;border:1px solid #e0e0e6;padding:0 6px;border-radius:8px;font-size:10px;margin-left:4px;white-space:nowrap">已离职</span>'
+            : '';
+          var barColor = resigned ? '#c7c7cc' : (miss === 0 ? '#34c759' : '#0071e3');
+          html += '<div class="wl-card' + (resigned ? ' resigned' : '') + '" onclick="WB.editor.select(\'' + String(ed.name).replace(/'/g, "\\'") + '\')">'
+            + '<div style="font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;flex-wrap:wrap">👤 '+escHtml(ed.name)+badge+resignTag+'</div>'
             + '<div style="font-size:12px;color:#86868b;margin-top:6px">'+ed.project_count+' 项目 · '+ed.episode_count+' 集</div>'
-            + '<div style="margin-top:8px;background:#f0f0f0;border-radius:6px;height:8px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+(miss===0?'#34c759':'#0071e3')+';border-radius:6px"></div></div>'
-            + '<div style="font-size:12px;margin-top:6px">已完成 <b style="color:#34c759">'+ed.done_count+'</b> 集'+(miss>0?' · 缺 <b style="color:#ff3b30">'+miss+'</b> 集':' · ✓ 全部完成')+'</div>'
+            + '<div style="margin-top:8px;background:#f0f0f0;border-radius:6px;height:8px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+barColor+';border-radius:6px"></div></div>'
+            + '<div style="font-size:12px;margin-top:6px">已完成 <b style="color:'+(resigned?'#8e8e93':'#34c759')+'">'+ed.done_count+'</b> 集'+(miss>0?' · 缺 <b style="color:'+(resigned?'#8e8e93':'#ff3b30')+'">'+miss+'</b> 集':' · ✓ 全部完成')+'</div>'
             + '</div>';
         });
         html += '</div>';

@@ -408,6 +408,27 @@ def register_routes(app, db):
         except Exception:
             pass
 
+        # 附上中文称号（组长/卡前/卡后）与离职标记，供工作量看板显示徽章与排序
+        try:
+            from features import team_meta_map, is_resigned_member
+            _meta = team_meta_map(db)
+            for e in editor_list:
+                m = _meta.get(e.get("name")) or {}
+                e["title"] = m.get("title") or ""
+                e["resign_date"] = m.get("resign_date") or ""
+                if _meta:
+                    if e.get("name") not in _meta:
+                        e["resigned"] = True
+                        e["not_in_team"] = True
+                    else:
+                        e["resigned"] = is_resigned_member(m)
+                else:
+                    e["resigned"] = False
+        except Exception:
+            for e in editor_list:
+                e.setdefault("title", "")
+                e.setdefault("resigned", False)
+
         # ---------- 2. 部门项目统计 ----------
         with db.get_conn() as conn:
             rows = conn.execute(

@@ -1088,6 +1088,15 @@ class SyncMixin:
             lst = lst[-self._NOTIFY_EVENT_MAX:]
         self._notify_events = lst
         self._save_notify_events(lst)
+        # 托盘气泡通知：软件在后台/托盘时这是唯一能“跳出来”的通道
+        try:
+            hook = getattr(self, "notify_hook", None)
+            if hook:
+                _title = item.get("title") or "完成"
+                _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
+                hook(_title, _msg)
+        except Exception:
+            pass
 
     def get_notify_events(self, limit=50):
         """返回最近的完成类事件（新的在前）。"""

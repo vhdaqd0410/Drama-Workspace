@@ -1037,6 +1037,20 @@ async function renderWorkloadBoard(containerId, month){
         const r = rank(a)-rank(b); if(r!==0) return r; // 达标在前
         va=a.assigned||0; vb=b.assigned||0; return vb-va; // 同状态按集数从高到低
       }
+      if(sortKey === 'role'){
+        const _rk = {'组长':0, '卡前':1, '卡后':2};
+        const _dr = function(t){
+          const s = String(t||'');
+          if(s.indexOf('组长')>=0) return '组长';
+          if(s.indexOf('一卡')>=0 || s.indexOf('卡前')>=0) return '卡前';
+          if(s.indexOf('二卡')>=0 || s.indexOf('卡后')>=0 || s.indexOf('助理')>=0) return '卡后';
+          return s;
+        };
+        const ra = _rk[_dr(a.title)], rb = _rk[_dr(b.title)];
+        const r = (ra===undefined?9:ra) - (rb===undefined?9:rb);
+        if(r!==0) return r;
+        return (b.assigned||0)-(a.assigned||0);
+      }
       va=a.assigned||0; vb=b.assigned||0;
       return sortDir===1 ? (vb-va) : (va-vb); // assigned: dir1=高到低, dir-1=低到高
     });
@@ -1054,9 +1068,9 @@ async function renderWorkloadBoard(containerId, month){
       else if(reached) state = '<span style="color:#34c759;font-weight:700">✓ 达标</span>';
       else state = `<span style="color:#ff3b30;font-weight:700">✗ 差${gap}集</span>`;
       return `<div style="border:1px solid ${reached?'#c8f0d6':'#ffd7d7'};background:${reached?'#f6fff8':'#fff7f7'};border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:5px;cursor:pointer;transition:transform .08s" title="点击查看「${htm(e.name)}」的集数明细" onclick="showEditorDetail('${jsq(e.name)}')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform=''">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-weight:700;font-size:13px" title="${htm(e.name)}">${htm(e.name)}</span>
-          <span style="font-size:11px;color:#86868b">${e.projects}部</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+          <span style="font-weight:700;font-size:13px;display:flex;align-items:center;gap:4px;min-width:0" title="${htm(e.name)}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${htm(e.name)}</span>${(typeof _roleBadge==='function' && e.title)?_roleBadge(e.title):''}${e.resigned?'<span style="background:#f0f0f5;color:#8e8e93;border:1px solid #e0e0e6;padding:0 6px;border-radius:8px;font-size:10px;white-space:nowrap">已离职</span>':''}</span>
+          <span style="font-size:11px;color:#86868b;white-space:nowrap">${e.projects}部</span>
         </div>
         <div style="display:flex;align-items:baseline;gap:4px">
           <span style="font-size:20px;font-weight:800;color:${reached?'#1a8a3a':'#c5221f'}">${assigned}</span>
@@ -1075,6 +1089,7 @@ async function renderWorkloadBoard(containerId, month){
       ['assigned','按集数','⬇ 从高到低'],
       ['assigned_asc','按集数','⬆ 从低到高'],
       ['status','按达标状态','达标在前'],
+      ['role','按角色','组长→卡前→卡后'],
       ['name','按姓名','A-Z'],
     ];
     const sortSelect = '<select id="wlSortSelect" onchange="workloadSort(this.value)" style="padding:5px 8px;border:1px solid var(--border,#e5e5ea);border-radius:6px;font-size:12px">'

@@ -1809,6 +1809,25 @@ def _main():
     except Exception as e:
         print(f"[tray] 交付提醒启动失败: {e}")
 
+    # 3.45 完成事件托盘气泡：质检/回传/交付/剪辑同步完成时，即使窗口在后台
+    # 也能从右下角弹出气泡（pystray 的 balloon 通知）
+    try:
+        from backend.app import sync_engine as _se_for_tray
+        if _se_for_tray is not None:
+            def _tray_bubble(title, message):
+                tray = _tray_ref[0]
+                if tray is None:
+                    return
+                try:
+                    with _tray_lock:
+                        tray.notify(str(message), "%s · %s" % (APP_TITLE, title))
+                except Exception as e:
+                    print(f"[tray] 气泡通知失败: {e}")
+            _se_for_tray.notify_hook = _tray_bubble
+            print("✅ 完成事件托盘气泡已挂载")
+    except Exception as e:
+        print(f"[tray] 气泡通知挂载失败: {e}")
+
     # 3.5 全局热键（唤回窗口，实际组合见线程日志）
     try:
         threading.Thread(target=_run_global_hotkey, daemon=True).start()

@@ -116,7 +116,46 @@ def register_routes(app, db, sync_engine=None):
                 "done_count": sum(i["done_count"] for i in items),
                 "projects": items,
             })
-        editors.sort(key=lambda x: x["name"])
+
+        # 附上称号（组长/卡前/卡后）与离职标记
+        try:
+            from features import team_meta_map, is_resigned_member
+            _meta = team_meta_map(db)
+        except Exception:
+            _meta = {}
+        for e in editors:
+            m = _meta.get(e.get("name")) or {}
+            e["title"] = m.get("title") or ""
+            e["resign_date"] = m.get("resign_date") or ""
+            if _meta:
+                # 不在团队成员名单里的（历史分配遗留）一律视为已离职；
+                # 在名单但填了离职日期的也算离职。
+                if e.get("name") not in _meta:
+                    e["resigned"] = True
+                    e["not_in_team"] = True
+                else:
+                    e["resigned"] = is_resigned_member(m)
+            else:
+                e["resigned"] = False
+
+        # 排序：在职在前、离职垫后；同组内按 组长→卡前→卡后；再按姓名
+        _RANK = {"组长": 0, "卡前": 1, "卡后": 2}
+
+        def _disp_role(t):
+            s = str(t or "")
+            if "组长" in s:
+                return "组长"
+            if "一卡" in s or "卡前" in s:
+                return "卡前"
+            if "二卡" in s or "卡后" in s or "助理" in s:
+                return "卡后"
+            return s
+
+        editors.sort(key=lambda x: (
+            1 if x.get("resigned") else 0,
+            _RANK.get(_disp_role(x.get("title")), 9),
+            x.get("name") or "",
+        ))
         return jsonify({"ok": True, "editors": editors})
 
     @app.route("/api/editor/backfill_completed", methods=["POST"])
