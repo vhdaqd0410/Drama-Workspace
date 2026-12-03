@@ -1585,6 +1585,20 @@ def _register_quit_api(flask_app):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
+    # 调试：走 Windows 原生托盘气泡（验证系统通知是否已恢复）
+    @flask_app.route("/api/_self/tray_test", methods=["POST", "GET"])
+    def _api_self_tray_test():
+        try:
+            from flask import jsonify
+            tray = _tray_ref[0]
+            if tray is None:
+                return jsonify({"ok": False, "message": "托盘未就绪"})
+            with _tray_lock:
+                tray.notify("系统通知测试\n看到这条说明 Windows 通知已恢复", APP_TITLE + " · 测试")
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
     # 把窗口强制调到前台（托盘/后台时用）：质检完成等需要用户立刻看到的事件
     @flask_app.route("/api/_self/focus", methods=["POST", "GET"])
     def _api_self_focus():
