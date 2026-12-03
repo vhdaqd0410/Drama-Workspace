@@ -1407,6 +1407,64 @@ _bubble_queue = _queue.Queue()
 _bubble_worker_started = [False]
 _bubble_root = [None]
 
+# 浮窗样式表（设置里可选）
+_BUBBLE_STYLES = {
+    "dark": {
+        "label": "深色卡片",
+        "bg": "#1e1e20", "fg": "#ffffff", "sub": "#a6a6ad",
+        "border": "#35353b", "radius": 16, "w": 392, "h": 112,
+        "side": True, "icon": True, "bar": True,
+    },
+    "light": {
+        "label": "浅色简约",
+        "bg": "#ffffff", "fg": "#1d1d1f", "sub": "#6e6e73",
+        "border": "#e2e2e7", "radius": 16, "w": 392, "h": 112,
+        "side": True, "icon": True, "bar": True,
+    },
+    "glass": {
+        "label": "深蓝玻璃",
+        "bg": "#0d1b2a", "fg": "#ffffff", "sub": "#9fb3c8",
+        "border": "#20405f", "radius": 18, "w": 400, "h": 118,
+        "side": False, "icon": True, "bar": True,
+    },
+    "minimal": {
+        "label": "极简细条",
+        "bg": "#f7f7f9", "fg": "#1d1d1f", "sub": "#8e8e93",
+        "border": "#e0e0e5", "radius": 10, "w": 360, "h": 88,
+        "side": True, "icon": False, "bar": False,
+    },
+}
+
+
+def _bubble_style(name=None):
+    st = "dark"
+    try:
+        cfg = _load_sound_cfg()
+        st = cfg.get("style") or "dark"
+    except Exception:
+        st = "dark"
+    if name and name in _BUBBLE_STYLES:
+        st = name
+    if st not in _BUBBLE_STYLES:
+        st = "dark"
+    return st, _BUBBLE_STYLES[st]
+
+
+def _jump_to_project(project):
+    """点浮窗：唤回主窗口并跳到对应项目卡片高亮。"""
+    if not project:
+        return
+    try:
+        import urllib.request
+        import urllib.parse
+        url = ("http://127.0.0.1:%d/api/_self/jump?project=%s"
+               % (_SERVER_PORT, urllib.parse.quote(project)))
+        threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=8).read(),
+                         daemon=True).start()
+        print(f"[bubble] 跳转到项目: {project}")
+    except Exception as e:
+        print(f"[bubble] 跳转失败: {e}")
+
 
 def _bubble_worker():
     import tkinter as tk
@@ -1425,9 +1483,10 @@ def _bubble_worker():
         try:
             while True:
                 item = _bubble_queue.get_nowait()
-                title, message, dur = item
+                title, message, dur, project, style = item
                 try:
-                    _spawn_bubble(root, title, message, dur, active)
+                    _spawn_bubble(root, title, message, dur, active,
+                                  project=project, style=style)
                 except Exception as e:
                     print(f"[bubble] 生成失败: {e}")
         except _queue.Empty:
@@ -1519,7 +1578,7 @@ def _sound_cfg_path():
 
 
 def _load_sound_cfg():
-    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP)}
+    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP), "style": "dark"}
     try:
         import json
         p = _sound_cfg_path()
@@ -1537,6 +1596,9 @@ def _load_sound_cfg():
                     for k, v in d["map"].items():
                         if k in _DEFAULT_SOUND_MAP and v in _SOUND_PATTERNS:
                             base["map"][k] = v
+                _st = str(d.get("style") or "").strip()
+                if _st:
+                    base["style"] = _st
     except Exception:
         pass
     return base
@@ -1647,20 +1709,22 @@ def _play_notify_sound(kind="done"):
         print(f"[sound] 通知音异常: {e}")
 
 
-def _spawn_bubble(root, title, message, duration_ms, active):
-    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条 + 分类提示音。"""
+def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None):
+    """浮窗卡片：按样式渲染，点击可跳转项目。"""
     import tkinter as tk
     import time as _t
 
-    print("[bubble] 弹出: %s | %s" % (title, str(message)[:40]))
+    st_name, st = _bubble_style(style)
+    print("[bubble] 弹出(%s): %s | %s" % (st_name, title, str(message)[:40]))
+
     accent = _accent_for(title)
     try:
         _play_notify_sound(_sound_kind_for(title))
     except Exception:
         pass
 
-    W, H = 392, 112
-    TR = "#0a0b0d"          # 透明键色
+    W, H = st["w"], st["h"]
+    TR = "#0b0d0e"          # 透明键色（与任何卡片底色都不撞）
     top = tk.Toplevel(root)
     top.overrideredirect(True)
     top.attributes("-topmost", True)
@@ -1679,36 +1743,44 @@ def _spawn_bubble(root, title, message, duration_ms, active):
     cv = tk.Canvas(top, width=W, height=H, bg=TR, highlightthickness=0)
     cv.pack()
 
-    # 卡片本体（圆角 + 细边）
-    _round_rect(cv, 1, 1, W - 2, H - 2, 16, fill="#1e1e20", outline="#35353b")
-    # 左侧类型色条
-    _round_rect(cv, 1, 1, 8, H - 2, 4, fill=accent, outline=accent)
+    r = st["radius"]
+    _round_rect(cv, 1, 1, W - 2, H - 2, r, fill=st["bg"], outline=st["border"])
 
-    # 图标圆点
-    cv.create_oval(24, 22, 52, 50, fill=accent, outline="")
-    cv.create_text(38, 36, text="!", fill="#ffffff",
-                   font=("Microsoft YaHei UI", 13, "bold"))
+    text_x = 22
+    if st["side"]:
+        _round_rect(cv, 1, 1, 8, H - 2, 4, fill=accent, outline=accent)
+    if st["icon"]:
+        cy = 35 if H > 100 else 30
+        cv.create_oval(20, cy - 13, 46, cy + 13, fill=accent, outline="")
+        cv.create_text(33, cy - 1, text="!", fill="#ffffff",
+                       font=("Microsoft YaHei UI", 12, "bold"))
+        text_x = 58
 
-    # 标题
+    title_y = 29 if H > 100 else 25
+    body_y = title_y + 22
     t = str(title or "通知")
     if len(t) > 22:
         t = t[:22] + "…"
-    cv.create_text(64, 28, text=t, fill="#ffffff", anchor="w",
+    cv.create_text(text_x, title_y, text=t, fill=st["fg"], anchor="w",
                    font=("Microsoft YaHei UI", 12, "bold"))
-
-    # 正文（压成一行，过长截断）
     body = str(message or "").replace("\n", " · ").strip()
     if len(body) > 34:
         body = body[:34] + "…"
-    cv.create_text(64, 51, text=body, fill="#a6a6ad", anchor="w",
+    cv.create_text(text_x, body_y, text=body, fill=st["sub"], anchor="w",
                    font=("Microsoft YaHei UI", 9))
-
-    # 时间
-    cv.create_text(W - 18, 24, text=_t.strftime("%H:%M"), fill="#6e6e73", anchor="e",
+    cv.create_text(W - 18, title_y - 7, text=_t.strftime("%H:%M"), fill=st["sub"], anchor="e",
                    font=("Microsoft YaHei UI", 8))
 
-    # 底部倒计时条
-    track = cv.create_rectangle(17, H - 9, W - 18, H - 6, fill="#2b2b30", outline="")
+    if project:
+        try:
+            cv.create_text(W - 18, H - 17, text="点击查看 →", fill=st["sub"], anchor="e",
+                           font=("Microsoft YaHei UI", 8))
+        except Exception:
+            pass
+
+    track = None
+    if st["bar"]:
+        track = cv.create_rectangle(17, H - 9, W - 18, H - 6, fill=st["border"], outline="")
 
     closed = [False]
     total = [duration_ms]
@@ -1737,17 +1809,21 @@ def _spawn_bubble(root, title, message, duration_ms, active):
                     pass
                 return
             try:
-                top.attributes("-alpha", 1.0 - (i + 1) / 6.0)
                 top.geometry("%dx%d+%d+%d" % (W, H, x + int((i + 1) * 5), y_final))
             except Exception:
                 pass
             top.after(24, lambda: _out(i + 1))
         _out()
 
-    top.bind("<Button-1>", lambda e: _close())
+    def _on_click(_e=None):
+        _close()
+        if project:
+            _jump_to_project(project)
+
+    top.bind("<Button-1>", _on_click)
+    cv.bind("<Button-1>", _on_click)
     active.append(top)
 
-    # 滑入
     steps = 9
 
     def _slide(i=0):
@@ -1762,17 +1838,17 @@ def _spawn_bubble(root, title, message, duration_ms, active):
             top.after(16, lambda: _slide(i + 1))
     _slide()
 
-    # 倒计时条
     def _tick():
         if closed[0]:
             return
         left[0] -= 60
         p = max(0.0, left[0] / float(total[0]))
-        try:
-            cv.coords(track, 17, H - 9, 17 + (W - 35) * p, H - 6)
-            cv.itemconfigure(track, fill=accent)
-        except Exception:
-            return
+        if track is not None:
+            try:
+                cv.coords(track, 17, H - 9, 17 + (W - 35) * p, H - 6)
+                cv.itemconfigure(track, fill=accent)
+            except Exception:
+                return
         if left[0] <= 0:
             _close()
         else:
@@ -1780,13 +1856,13 @@ def _spawn_bubble(root, title, message, duration_ms, active):
     top.after(60, _tick)
 
 
-def _bubble_popup(title, message, duration_ms=6000):
+def _bubble_popup(title, message, duration_ms=6000, project="", style=None):
     """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
     try:
         if not _bubble_worker_started[0]:
             _bubble_worker_started[0] = True
             threading.Thread(target=_bubble_worker, daemon=True).start()
-        _bubble_queue.put((title, message, duration_ms))
+        _bubble_queue.put((title, message, duration_ms, project, style))
         return True
     except Exception as e:
         print(f"[bubble] 入队失败: {e}")
@@ -1952,9 +2028,11 @@ def _register_quit_api(flask_app):
     @flask_app.route("/api/_self/bubble_test", methods=["POST", "GET"])
     def _api_self_bubble_test():
         try:
-            from flask import jsonify
-            ok = _bubble_popup("🔔 通知通道测试", "如果你看到这个气泡，说明后台通知可用")
-            return jsonify({"ok": bool(ok)})
+            from flask import jsonify, request as _rq
+            style = (_rq.args.get("style") or "").strip()
+            ok = _bubble_popup("🔔 通知样式预览", "这是「%s」样式" % (style or "默认"),
+                               style=(style or None))
+            return jsonify({"ok": bool(ok), "style": style or "(配置值)"})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
@@ -1977,6 +2055,10 @@ def _register_quit_api(flask_app):
                     for k, v in body["map"].items():
                         if k in _DEFAULT_SOUND_MAP and v in _SOUND_PATTERNS:
                             cfg["map"][k] = v
+                if body.get("style"):
+                    _st = str(body["style"]).strip()
+                    if _st in _BUBBLE_STYLES:
+                        cfg["style"] = _st
                 _save_sound_cfg(cfg)
                 return jsonify({"ok": True, "config": cfg})
             cfg = _load_sound_cfg()
@@ -1985,6 +2067,7 @@ def _register_quit_api(flask_app):
                 "config": cfg,
                 "patterns": [{"id": k, "label": v} for k, v in _PATTERN_LABELS.items()],
                 "kinds": [{"id": k, "label": v} for k, v in _SOUND_KINDS.items()],
+                "bubble_styles": [{"id": k, "label": v["label"]} for k, v in _BUBBLE_STYLES.items()],
             })
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
@@ -2377,11 +2460,11 @@ def _main():
     try:
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
-            def _tray_bubble(title, message):
+            def _tray_bubble(title, message, project=""):
                 # 1) Windows 原生 toast（独立子进程，崩也崩不到主程序）
                 _win_toast(title, message)
-                # 2) 自绘浮窗（单线程队列，不受系统通知策略影响）
-                _bubble_popup(title, message)
+                # 2) 自绘浮窗（单线程队列，点击可跳转项目）
+                _bubble_popup(title, message, project=project)
             _se_for_tray.notify_hook = _tray_bubble
             print("✅ 完成事件托盘气泡已挂载")
     except Exception as e:

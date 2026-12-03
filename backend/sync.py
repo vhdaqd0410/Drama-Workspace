@@ -1111,7 +1111,11 @@ class SyncMixin:
             if hook:
                 _title = item.get("title") or "完成"
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
-                hook(_title, _msg)
+                _proj = item.get("project") or ""
+                try:
+                    hook(_title, _msg, _proj)
+                except TypeError:
+                    hook(_title, _msg)
             else:
                 logger.warning("notify_hook 未挂载，无法弹出气泡")
         except Exception as _he:

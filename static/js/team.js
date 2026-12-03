@@ -910,6 +910,8 @@ async function testSound(kind){
 }
 
 var _sndPatterns = [];
+var _bubbleStyles = [];
+var _pickedBubbleStyle = '';
 
 async function loadSoundConfig(){
   var box = document.getElementById('sndRows');
@@ -917,8 +919,10 @@ async function loadSoundConfig(){
     var d = await api('GET', '/api/_self/notify_sound');
     if(!d || !d.ok){ if(box) box.textContent = '提示音配置加载失败'; return; }
     _sndPatterns = d.patterns || [];
+    _bubbleStyles = d.bubble_styles || [];
     var cfg = d.config || {};
     var map = cfg.map || {};
+    _pickedBubbleStyle = cfg.style || 'dark';
     var en = document.getElementById('sndEnabled');
     if(en) en.checked = cfg.enabled !== false;
     var vol = document.getElementById('sndVolume');
@@ -937,9 +941,43 @@ async function loadSoundConfig(){
         + '</div>';
     }).join('');
     if(box) box.innerHTML = rows || '无可用音型';
+    renderBubbleStyles();
   }catch(e){
     if(box) box.textContent = '提示音配置加载失败: ' + (e.message || e);
   }
+}
+
+function renderBubbleStyles(){
+  var box = document.getElementById('bubbleStyleRows');
+  if(!box) return;
+  if(!_bubbleStyles.length){ box.textContent = '无可用样式'; return; }
+  var SWATCH = {
+    dark:    'linear-gradient(135deg,#2a2a2e,#1e1e20)',
+    light:   'linear-gradient(135deg,#ffffff,#f0f0f3)',
+    glass:   'linear-gradient(135deg,#12314f,#0d1b2a)',
+    minimal: 'linear-gradient(135deg,#fbfbfc,#eeeef2)'
+  };
+  box.innerHTML = _bubbleStyles.map(function(s){
+    var on = (s.id === _pickedBubbleStyle);
+    var bg = SWATCH[s.id] || '#eee';
+    return '<div onclick="pickBubbleStyle(\'' + s.id + '\')" style="cursor:pointer;width:132px;border:2px solid ' + (on?'#0071e3':'#e5e5ea') + ';border-radius:10px;overflow:hidden;background:#fff">'
+      + '<div style="height:44px;background:' + bg + ';display:flex;align-items:center;justify-content:center">'
+      +   '<span style="font-size:10.5px;color:' + (s.id==='light'||s.id==='minimal'?'#444':'#fff') + '">' + s.label + '</span>'
+      + '</div>'
+      + '<div style="padding:5px 6px;display:flex;align-items:center;justify-content:space-between">'
+      +   '<span style="font-size:11px;color:' + (on?'#0071e3':'#6b6b70') + ';font-weight:' + (on?700:400) + '">' + (on?'✓ 已选':'选择') + '</span>'
+      +   '<button class="btn btn-sm" onclick="event.stopPropagation();previewBubbleStyle(\'' + s.id + '\')" style="padding:1px 6px;font-size:10px">预览</button>'
+      + '</div></div>';
+  }).join('');
+}
+
+function pickBubbleStyle(id){
+  _pickedBubbleStyle = id;
+  renderBubbleStyles();
+}
+
+function previewBubbleStyle(id){
+  fetch('/api/_self/bubble_test?style=' + encodeURIComponent(id), { method:'POST' }).catch(function(){});
 }
 
 function previewSound(btn){
@@ -959,7 +997,8 @@ async function saveSoundConfig(){
     var d = await api('POST', '/api/_self/notify_sound', {
       enabled: en ? !!en.checked : true,
       volume: vol ? ((parseInt(vol.value, 10) || 70) / 100) : 0.7,
-      map: map
+      map: map,
+      style: _pickedBubbleStyle || 'dark'
     });
     if(d && d.ok && typeof toast === 'function') toast('✅ 提示音设置已保存', 'success');
     else if(typeof toast === 'function') toast('保存失败', 'error');
