@@ -1060,12 +1060,14 @@ async function renderWorkloadBoard(containerId, month){
     const editorCards = sortedEditors.map(function(e){
       const assigned = e.assigned || 0;
       const quota = e.quota || 0;
-      const reached = quota>0 && assigned>=quota;
+      // 组长（quota=0）没有基准集数，永远算绿色达标，不能显示成红色未达
+      const isLead = quota <= 0;
+      const reached = isLead || (quota > 0 && assigned >= quota);
       const gap = quota>0 ? Math.max(0, quota-assigned) : 0;
       const qpct = quota>0 ? Math.min(100, Math.round(assigned/quota*100)) : (maxAssigned>0?Math.round(assigned/maxAssigned*100):0);
       const barColor = reached ? '#34c759' : '#ff3b30';
       let state;
-      if(quota<=0) state = '<span style="font-size:11px;color:#86868b">组长</span>';
+      if(quota<=0) state = '<span style="font-size:11px;color:#1a8a3a;font-weight:600">✓ 组长（无基准）</span>';
       else if(reached) state = '<span style="color:#34c759;font-weight:700">✓ 达标</span>';
       else state = `<span style="color:#ff3b30;font-weight:700">✗ 差${gap}集</span>`;
       return `<div style="border:1px solid ${reached?'#c8f0d6':'#ffd7d7'};background:${reached?'#f6fff8':'#fff7f7'};border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:5px;cursor:pointer;transition:transform .08s" title="点击查看「${htm(e.name)}」的集数明细" onclick="showEditorDetail('${jsq(e.name)}')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform=''">
