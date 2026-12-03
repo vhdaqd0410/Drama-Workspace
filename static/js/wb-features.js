@@ -127,22 +127,29 @@
     async load(){
       var el = document.getElementById('editorContent');
       if(!el) return;
-      el.innerHTML = '<div style="text-align:center;padding:60px;color:#86868b">⏳ 加载剪辑师视图...</div>';
-      // 首次要逐项目扫 NAS，可能十几秒，5 秒后给个说明避免以为卡死
-      var _slow = setTimeout(function(){
-        var e2 = document.getElementById('editorContent');
-        if(e2 && e2.innerHTML.indexOf('加载剪辑师视图') >= 0){
-          e2.innerHTML = '<div style="text-align:center;padding:60px;color:#86868b">⏳ 正在统计各剪辑师进度...<div style="font-size:12px;margin-top:8px;color:#a1a1a6">首次需要扫描全部项目的成片目录，约 10~20 秒；之后会快得多</div></div>';
-        }
-      }, 5000);
+      // 先出轮廓骨架 + 扫光，再等数据（与首页加载项目卡片同一套 sk-* 效果）
+      var _sk = '';
+      for(var _i = 0; _i < 8; _i++){
+        _sk += '<div class="sk-card">'
+          + '<div class="sk-bar sk-l1"></div>'
+          + '<div class="sk-bar sk-l2"></div>'
+          + '<div class="sk-chips"><div class="sk-bar sk-chip"></div><div class="sk-bar sk-chip"></div><div class="sk-bar sk-chip"></div></div>'
+          + '<div class="sk-bar sk-line"></div>'
+          + '<div class="sk-bar sk-line short"></div>'
+          + '</div>';
+      }
+      el.innerHTML = '<div class="sk-wrap">'
+        + '<div style="display:flex;align-items:center;gap:10px;padding:4px 2px 14px">'
+        +   '<div class="sk-bar" style="height:18px;width:190px"></div>'
+        +   '<div class="sk-bar" style="height:12px;width:120px;margin-left:auto"></div>'
+        + '</div>'
+        + '<div class="sk-grid">' + _sk + '</div></div>';
       try{
         var d = await api('GET','/api/editor/view');
-        clearTimeout(_slow);
         if(!d || !d.ok){ el.innerHTML = '<div style="color:#ff3b30">加载失败</div>'; return; }
         this._data = d.editors || [];
         this._render(el);
       }catch(e){
-        clearTimeout(_slow);
         el.innerHTML = '<div style="color:#ff3b30">加载失败: '+escHtml(e.message)+'</div>';
       }
     },
@@ -190,7 +197,7 @@
       if(!sel){
         // 汇总卡片（按角色排序 + 角色徽章 + 离职称注）
         html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">';
-        editors.forEach(function(ed){
+        editors.forEach(function(ed, _idx){
           var pct = ed.episode_count ? Math.round(ed.done_count*100/ed.episode_count) : 0;
           var miss = ed.episode_count - ed.done_count;
           var resigned = !!ed.resigned;
@@ -199,7 +206,7 @@
             ? '<span style="background:#f0f0f5;color:#8e8e93;border:1px solid #e0e0e6;padding:0 6px;border-radius:8px;font-size:10px;margin-left:4px;white-space:nowrap">已离职</span>'
             : '';
           var barColor = resigned ? '#c7c7cc' : (miss === 0 ? '#34c759' : '#0071e3');
-          html += '<div class="wl-card' + (resigned ? ' resigned' : '') + '" onclick="WB.editor.select(\'' + String(ed.name).replace(/'/g, "\\'") + '\')">'
+          html += '<div class="wl-card' + (resigned ? ' resigned' : '') + '" style="--d:' + (_idx * 70) + 'ms" onclick="WB.editor.select(\'' + String(ed.name).replace(/'/g, "\\'") + '\')">'
             + '<div style="font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;flex-wrap:wrap">👤 '+escHtml(ed.name)+badge+resignTag+'</div>'
             + '<div style="font-size:12px;color:#86868b;margin-top:6px">'+ed.project_count+' 项目 · '+ed.episode_count+' 集</div>'
             + '<div style="margin-top:8px;background:#f0f0f0;border-radius:6px;height:8px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+barColor+';border-radius:6px"></div></div>'

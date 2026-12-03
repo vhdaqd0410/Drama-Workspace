@@ -811,6 +811,9 @@ a{color:var(--blue);text-decoration:none}
 .wl-card:hover::before{opacity:1}
 .wl-card.resigned{background:#fafafa;border-color:#e8e8ed;opacity:.72}
 .wl-card.resigned::before{background:conic-gradient(from var(--wl-angle),transparent 0 76%,rgba(142,142,147,.45) 88%,transparent 94%);opacity:.35;animation-duration:7s}
+/* 入场扫光：卡片轮廓先出来，然后一道高光从左往右扫过（与首页骨架屏同一语言） */
+.wl-card::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(105deg,transparent 28%,rgba(90,200,250,.16) 46%,rgba(255,255,255,.5) 50%,rgba(90,200,250,.16) 54%,transparent 72%);transform:translateX(-130%);animation:wlScan 1.05s ease-out both;animation-delay:var(--d,0ms);pointer-events:none}
+@keyframes wlScan{to{transform:translateX(130%)}}
 
 /* === 响应式：小屏自适应 === */
 @media (max-width:1100px){

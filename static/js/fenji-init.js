@@ -110,7 +110,9 @@ async function loadFenjiProjects(targetName){
   fjRenderHeadTail();
   fjRenderHistSelect();
   // 问题1：指定了目标项目时跳过 session 恢复，避免 setTimeout 覆盖跳转目标
-  if(!targetName) fjRestoreSession();
+  // 2026-12 用户第二次反馈仍会带出上一轮分集：现彻底关闭自动恢复。
+  // 同步后本就不应保留旧内容；仅在用户主动「从历史载入」时才恢复。
+  // if(!targetName) fjRestoreSession();
   fjRenderTable();
   fjUpdateValidation();
 }

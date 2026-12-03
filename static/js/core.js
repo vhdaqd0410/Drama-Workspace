@@ -1004,6 +1004,7 @@ function workloadSort(val){
   if(val === 'assigned'){ _wlSortKey='assigned'; _wlSortDir=1; }
   else if(val === 'assigned_asc'){ _wlSortKey='assigned'; _wlSortDir=-1; }
   else if(val === 'status'){ _wlSortKey='status'; _wlSortDir=1; }
+  else if(val === 'role'){ _wlSortKey='role'; _wlSortDir=1; }
   else if(val === 'name'){ _wlSortKey='name'; _wlSortDir=1; }
   // 重新渲染所有工作量看板（数据洞察/月度报告共用）
   ['workloadBoard','reportWorkloadBoard'].forEach(function(id){

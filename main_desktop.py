@@ -1395,6 +1395,100 @@ def _run_tray():
 
 
 # ============================================================
+# 自绘浮窗通知（不依赖系统通知）
+# 本机 Windows 通知中心被组策略禁用（ToastEnabled=0 / DisableNotificationCenter=1 /
+# NoToastApplicationNotification=1），pystray 的 balloon 和 toast 都弹不出来。
+# 所以用 tkinter 自绘右下角无边框置顶小窗，仿微信/钉钉气泡。
+# ============================================================
+_bubble_lock = threading.Lock()
+_bubble_slots = []
+
+
+def _bubble_popup(title, message, duration_ms=6000):
+    """在屏幕右下角弹一个通知气泡。返回 True 表示已接管。"""
+    try:
+        import tkinter as tk
+    except Exception:
+        return False
+
+    def _run():
+        try:
+            root = tk.Tk()
+            root.overrideredirect(True)
+            root.attributes("-topmost", True)
+            try:
+                root.attributes("-alpha", 0.0)
+            except Exception:
+                pass
+            W, H = 380, 100
+            sw = root.winfo_screenwidth()
+            sh = root.winfo_screenheight()
+            with _bubble_lock:
+                slot = len(_bubble_slots)
+                _bubble_slots.append(root)
+            x = sw - W - 20
+            y = sh - H - 70 - slot * (H + 10)
+            root.geometry("%dx%d+%d+%d" % (W, H, x, y))
+
+            BG = "#1c1c1e"
+            root.configure(bg=BG)
+            tk.Frame(root, bg="#0071e3", height=3).pack(fill="x", side="top")
+            frm = tk.Frame(root, bg=BG)
+            frm.pack(fill="both", expand=True, padx=16, pady=10)
+            tk.Label(frm, text=str(title), fg="#ffffff", bg=BG, anchor="w",
+                     font=("Microsoft YaHei UI", 11, "bold")).pack(fill="x")
+            tk.Label(frm, text=str(message), fg="#d1d1d6", bg=BG, anchor="w",
+                     justify="left", wraplength=W - 40,
+                     font=("Microsoft YaHei UI", 9)).pack(fill="x", pady=(5, 0))
+
+            closed = [False]
+
+            def _close():
+                if closed[0]:
+                    return
+                closed[0] = True
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+                with _bubble_lock:
+                    try:
+                        _bubble_slots.remove(root)
+                    except ValueError:
+                        pass
+
+            root.bind("<Button-1>", lambda e: _close())
+            try:
+                root.deiconify()
+                root.lift()
+                root.attributes("-topmost", True)
+            except Exception:
+                pass
+
+            def _fade(a=0.0):
+                if closed[0]:
+                    return
+                a = min(1.0, a + 0.15)
+                try:
+                    root.attributes("-alpha", a)
+                except Exception:
+                    pass
+                if a < 1.0:
+                    root.after(20, lambda: _fade(a))
+            _fade()
+            root.after(duration_ms, _close)
+            root.mainloop()
+        except Exception as e:
+            print(f"[bubble] 浮窗异常: {e}")
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+        return True
+    except Exception:
+        return False
+
+
+# ============================================================
 # 托盘通知：定期拉取 /api/notifications，交付提醒变化时弹气泡
 # ============================================================
 def _run_tray_notifier():
@@ -1480,6 +1574,16 @@ def _register_quit_api(flask_app):
             return jsonify({"ok": True, "sse_clients": published})
         except Exception:
             return '{"ok":true}', 200
+
+    # 调试：手动弹一个浮窗，验证通知通道
+    @flask_app.route("/api/_self/bubble_test", methods=["POST", "GET"])
+    def _api_self_bubble_test():
+        try:
+            from flask import jsonify
+            ok = _bubble_popup("🔔 通知通道测试", "如果你看到这个气泡，说明后台通知可用")
+            return jsonify({"ok": bool(ok)})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
 
     # 把窗口强制调到前台（托盘/后台时用）：质检完成等需要用户立刻看到的事件
     @flask_app.route("/api/_self/focus", methods=["POST", "GET"])
@@ -1815,6 +1919,9 @@ def _main():
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
             def _tray_bubble(title, message):
+                # 优先自绘浮窗（系统通知被组策略封了，托盘 balloon 弹不出来）
+                if _bubble_popup(title, message):
+                    return
                 tray = _tray_ref[0]
                 if tray is None:
                     return
