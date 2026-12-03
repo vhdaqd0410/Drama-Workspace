@@ -115,6 +115,13 @@ def _port_alive(port):
 
 _MUTEX_NAME = "DramaWorkspace.SingleInstance.Mutex"
 _SERVER_PORT = 8089
+
+# 让任务栏把本进程识别为「视频工作台」而不是 pythonw（图标/分组/通知署名都用它）
+try:
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VH.Workbench")
+except Exception:
+    pass
+
 _mutex = None
 try:
     _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, _MUTEX_NAME)
@@ -672,7 +679,24 @@ _tray_update_pending = False
 # 图标生成（Pillow 动态绘制，无外部资源依赖）
 # ============================================================
 def _build_tray_image(size=64):
-    """渐变深蓝紫底 + 白色胶片符号。失败返回 None。"""
+    """优先用图标包里的官方图标；找不到再回退到自绘版本。"""
+    try:
+        from PIL import Image
+        imgdir = os.path.join(BASE_DIR, "static", "img")
+        exact = os.path.join(imgdir, "icon_%d.png" % size)
+        if os.path.isfile(exact):
+            return Image.open(exact).convert("RGBA")
+        for cand in (256, 128, 512, 96, 64):
+            p = os.path.join(imgdir, "icon_%d.png" % cand)
+            if os.path.isfile(p):
+                return Image.open(p).convert("RGBA").resize((size, size), Image.LANCZOS)
+    except Exception as e:
+        print(f"[icon] 读取图标包失败: {e}")
+    return _build_tray_image_drawn(size)
+
+
+def _build_tray_image_drawn(size=64):
+    """（旧版自绘）渐变色底 + 白色胶片符号，作兵底用。"""
     try:
         from PIL import Image, ImageDraw
         img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -1367,6 +1391,31 @@ def _trigger_global_search():
 # ============================================================
 # 托盘启动（daemon 线程，独立于 WebView 主线程）
 # ============================================================
+def _set_app_icon():
+    """把主窗口（标题栏 + 任务栏）的图标换成图标包里的 app.ico。"""
+    try:
+        import ctypes
+        ico = os.path.join(BASE_DIR, "static", "img", "app.ico")
+        if not os.path.isfile(ico):
+            print("[icon] 找不到 app.ico，跳过窗口图标")
+            return
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, APP_TITLE)
+        if not hwnd:
+            print("[icon] 未找到主窗口，跳过窗口图标")
+            return
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x10
+        WM_SETICON = 0x80
+        for size, which in ((32, 1), (16, 0), (256, 1)):
+            h = user32.LoadImageW(None, ico, IMAGE_ICON, size, size, LR_LOADFROMFILE)
+            if h:
+                user32.SendMessageW(hwnd, WM_SETICON, which, h)
+        print("[icon] 窗口图标已设置")
+    except Exception as e:
+        print(f"[icon] 设置窗口图标失败: {e}")
+
+
 def _run_tray():
     try:
         import pystray
@@ -1409,6 +1458,15 @@ _bubble_root = [None]
 
 # 浮窗样式表（设置里可选）
 _BUBBLE_STYLES = {
+    # 浅色渐变（按状态变色）+ 大图标 + 左侧竖条，最接近系统通知质感
+    "light": {
+        "label": "浅色渐变", "w": 420, "h": 108, "radius": 14,
+        "bg": (255, 255, 255, 255), "border": None,
+        "glow": None,
+        "fg": (28, 28, 30, 255), "sub": (110, 112, 120, 255), "dim": (168, 170, 176, 255),
+        "title": 14, "body": 11, "bar": 3,
+        "theme_light": True,
+    },
     # 深色 + 左上极光光晕
     "luminous": {
         "label": "极光深卡", "w": 402, "h": 104, "radius": 16,
@@ -1457,16 +1515,16 @@ def _strip_emoji(s):
 
 
 def _bubble_style(name=None):
-    st = "luminous"
+    st = "light"
     try:
         cfg = _load_sound_cfg()
-        st = cfg.get("style") or "luminous"
+        st = cfg.get("style") or "light"
     except Exception:
-        st = "luminous"
+        st = "light"
     if name and name in _BUBBLE_STYLES:
         st = name
     if st not in _BUBBLE_STYLES:
-        st = "luminous"
+        st = "light"
     return st, _BUBBLE_STYLES[st]
 
 
@@ -1598,7 +1656,7 @@ def _sound_cfg_path():
 
 
 def _load_sound_cfg():
-    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP), "style": "luminous"}
+    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP), "style": "light"}
     try:
         import json
         p = _sound_cfg_path()
@@ -1741,9 +1799,153 @@ def _fit_text(text, max_len):
     return s if len(s) <= max_len else s[:max_len] + "…"
 
 
+_LIGHT_THEMES = {
+    "info":  {"c1": (244, 248, 255), "c2": (227, 237, 255), "accent": "#2f7cf6", "badge": "info"},
+    "ok":    {"c1": (241, 247, 255), "c2": (223, 235, 255), "accent": "#2f7cf6", "badge": "check"},
+    "green": {"c1": (238, 251, 244), "c2": (213, 243, 227), "accent": "#22b455", "badge": "check"},
+    "warn":  {"c1": (255, 250, 239), "c2": (255, 234, 205), "accent": "#f59300", "badge": "warn"},
+    "error": {"c1": (255, 243, 245), "c2": (255, 223, 229), "accent": "#f5352b", "badge": "cross"},
+}
+
+
+def _theme_for(title):
+    s = str(title or "")
+    if ("失败" in s) or ("错误" in s) or ("异常" in s):
+        return "error"
+    if "质检" in s:
+        return "info"
+    if ("回传" in s) or ("交付" in s):
+        return "ok"
+    if ("完成" in s) or ("同步" in s):
+        return "green"
+    return "info"
+
+
+def _draw_badge(d, cx, cy, r, kind, color, S):
+    """状态徽标：实心圆 + 白色符号。"""
+    white = (255, 255, 255, 255)
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color, outline=white, width=int(r * 0.20) or 1)
+    lw = max(2, int(r * 0.26))
+    if kind == "check":
+        d.line([(cx - r * 0.44, cy + r * 0.02), (cx - r * 0.08, cy + r * 0.38),
+                (cx + r * 0.48, cy - r * 0.34)], fill=white, width=lw, joint="curve")
+    elif kind == "cross":
+        d.line([(cx - r * 0.34, cy - r * 0.34), (cx + r * 0.34, cy + r * 0.34)], fill=white, width=lw)
+        d.line([(cx - r * 0.34, cy + r * 0.34), (cx + r * 0.34, cy - r * 0.34)], fill=white, width=lw)
+    elif kind == "warn":
+        d.line([(cx, cy - r * 0.44), (cx, cy + r * 0.10)], fill=white, width=lw)
+        d.ellipse([cx - lw / 2.0, cy + r * 0.26, cx + lw / 2.0, cy + r * 0.26 + lw], fill=white)
+    else:  # info
+        d.ellipse([cx - lw / 2.0, cy - r * 0.46, cx + lw / 2.0, cy - r * 0.46 + lw], fill=white)
+        d.line([(cx, cy - r * 0.14), (cx, cy + r * 0.44)], fill=white, width=lw)
+
+
+def _load_app_icon_pil(size):
+    """加载图标包里的应用图标（带缓存）。"""
+    try:
+        from PIL import Image
+        key = int(size)
+        cache = getattr(_load_app_icon_pil, "_cache", None)
+        if cache is None:
+            cache = {}
+            _load_app_icon_pil._cache = cache
+        if key in cache:
+            return cache[key]
+        p = os.path.join(BASE_DIR, "static", "img", "icon_128.png")
+        if not os.path.isfile(p):
+            return None
+        im = Image.open(p).convert("RGBA").resize((key, key), Image.LANCZOS)
+        cache[key] = im
+        return im
+    except Exception:
+        return None
+
+
+def _render_light_bubble(st, accent_hex, title, message, tstr, project):
+    """浅色渐变通知：按状态换色系 + 大应用图标 + 状态徽标 + 左侧竖条 + 右上关闭。"""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    S = 3
+    W, H = st["w"], st["h"]
+    w, h = W * S, H * S
+    r = int(st["radius"] * S)
+    th = _LIGHT_THEMES.get(_theme_for(title), _LIGHT_THEMES["info"])
+
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    # 斜向浅色渐变
+    grad = Image.new("RGB", (1, h))
+    for y in range(h):
+        grad.putpixel((0, y), _lerp_rgb(th["c1"], th["c2"], y / max(1, h - 1)))
+    img.paste(grad.resize((w, h)), (0, 0), mask)
+
+    d = ImageDraw.Draw(img)
+
+    # 外描边（很淡）
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r,
+                        outline=(0, 0, 0, 18), width=max(1, S // 2))
+
+    accent = tuple(int(th["accent"][i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+
+    # 左侧竖条（圆角，上下留白）
+    d.rounded_rectangle([2 * S, 12 * S, 7 * S, h - 12 * S], radius=2.5 * S, fill=accent)
+
+    # 应用图标（圆角矩形）
+    ic_size = 50 * S
+    ic_x = 20 * S
+    ic_y = int((h - ic_size) / 2)
+    app_icon = _load_app_icon_pil(ic_size)
+    if app_icon is not None:
+        imask = Image.new("L", (ic_size, ic_size), 0)
+        ImageDraw.Draw(imask).rounded_rectangle([0, 0, ic_size - 1, ic_size - 1],
+                                                radius=int(13 * S), fill=255)
+        img.paste(app_icon, (ic_x, ic_y), imask)
+        d = ImageDraw.Draw(img)
+    else:
+        d.rounded_rectangle([ic_x, ic_y, ic_x + ic_size, ic_y + ic_size],
+                            radius=int(13 * S), fill=accent)
+
+    # 右下角状态徽标
+    br = 11 * S
+    bx = ic_x + ic_size - br * 1.15
+    by = ic_y + ic_size - br * 1.15
+    _draw_badge(d, bx, by, br, th["badge"], accent, S)
+
+    # 文本
+    text_x = ic_x + ic_size + 16 * S
+    try:
+        f_title = ImageFont.truetype(_FONT_BOLD, int(st["title"] * S))
+        f_body = ImageFont.truetype(_FONT_REG, int(st["body"] * S))
+        f_meta = ImageFont.truetype(_FONT_REG, int(9 * S))
+        f_close = ImageFont.truetype(_FONT_REG, int(15 * S))
+    except Exception:
+        f_title = f_body = f_meta = f_close = None
+
+    if f_title:
+        d.text((text_x, h * 0.36), _fit_text(_strip_emoji(title), 18),
+               font=f_title, fill=st["fg"], anchor="lm")
+        d.text((text_x, h * 0.64), _fit_text(_strip_emoji(message), 26),
+               font=f_body, fill=st["sub"], anchor="lm")
+
+    # 右上关闭 ×（浅色样式不显示时间，避免和×重叠）
+    cx = w - 24 * S
+    cy = h * 0.26
+    xr = 5 * S
+    d.line([(cx - xr, cy - xr), (cx + xr, cy + xr)], fill=st["dim"], width=max(2, S))
+    d.line([(cx - xr, cy + xr), (cx + xr, cy - xr)], fill=st["dim"], width=max(2, S))
+
+    return img.resize((W, H), Image.LANCZOS)
+
+
 def _render_bubble_image(st, accent_hex, title, message, tstr, project):
     """用 Pillow 3x 超采样渲染气泡卡片（不含进度条，进度条由 Canvas 动态画）。"""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+    if st.get("theme_light"):
+        return _render_light_bubble(st, accent_hex, title, message, tstr, project)
 
     S = 3
     W, H = st["w"], st["h"]
@@ -2118,6 +2320,23 @@ def _register_quit_api(flask_app):
             _bubble_popup(ev["title"] or "通知",
                           (ev["project"] + "\n" + ev["detail"]).strip())
             return jsonify({"ok": True, "fallback": True})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 调试：把某个样式渲染成 PNG（供预览/排查）
+    @flask_app.route("/api/_self/bubble_render", methods=["GET", "POST"])
+    def _api_self_bubble_render():
+        try:
+            from flask import jsonify, request as _rq
+            style = (_rq.args.get("style") or "light").strip()
+            title = (_rq.args.get("title") or "🔍 质检完成").strip()
+            message = (_rq.args.get("message") or "H0421 萌宝孵龙蛋 · 通过 68 / 失败 0").strip()
+            st_name, st = _bubble_style(style)
+            img = _render_bubble_image(st, _accent_for(title), title, message, "15:30", "项目")
+            outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
+            os.makedirs(os.path.dirname(outp), exist_ok=True)
+            img.save(outp)
+            return jsonify({"ok": True, "style": st_name, "path": outp})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
@@ -2583,6 +2802,13 @@ def _main():
         resizable=True,
     )
     _window_ref[0] = window
+
+    # 窗口标题栏/任务栏图标（Win32）：等窗口真正创建后再设
+    def _apply_window_icon():
+        import time as _t2
+        _t2.sleep(2.0)
+        _set_app_icon()
+    threading.Thread(target=_apply_window_icon, daemon=True).start()
 
     # 注册分秒帧上传完成后的提醒回调（托盘气泡）
     try:

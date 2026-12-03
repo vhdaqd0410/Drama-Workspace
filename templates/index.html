@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>视频工作台 · Video Workbench</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/img/icon_32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="/static/img/icon_64.png">
+<link rel="apple-touch-icon" href="/static/img/icon_128.png">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
@@ -24,6 +27,7 @@ a{color:var(--blue);text-decoration:none}
 .header{display:flex;align-items:center;justify-content:space-between;padding:12px 28px;background:#fff;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:var(--z-sticky)}
 .logo{font-size:17px;font-weight:600;display:flex;align-items:center;gap:8px}
 .logo-icon{width:28px;height:28px;background:linear-gradient(135deg,var(--blue),#5ac8fa);border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff}
+.logo-icon-img{width:26px;height:26px;margin-right:8px;vertical-align:middle;object-fit:contain}
 .header-right{display:flex;align-items:center;gap:10px}
 .h-search{position:relative}
 .h-search input{padding:7px 14px 7px 36px;border:1px solid var(--border);border-radius:8px;width:240px;background:#fafafa;transition:all .15s;outline:none}
@@ -1320,7 +1324,7 @@ a{color:var(--blue);text-decoration:none}
 </div>
 
 <div class="header">
-  <div class="header-left"><div class="logo"><span class="logo-icon">🎬</span>视频工作台</div></div>
+  <div class="header-left"><div class="logo"><img class="logo-icon-img" src="/static/img/icon_64.png" alt="">视频工作台</div></div>
   <div class="header-right">
     <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)">🔍</button>
     <div class="h-search">

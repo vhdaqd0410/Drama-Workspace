@@ -40,7 +40,7 @@ class BubbleStyleTests(unittest.TestCase):
         self.assertIn("_BUBBLE_STYLES", py, "没有样式表")
         i = py.find("_BUBBLE_STYLES = {")
         seg = py[i:i + 1600]
-        for st in ('"luminous"', '"porcelain"', '"onyx"', '"slate"'):
+        for st in ('"light"', '"luminous"', '"porcelain"', '"onyx"', '"slate"'):
             self.assertIn(st, seg, "缺少样式 %s" % st)
 
     def test_style_saved_and_read(self):
