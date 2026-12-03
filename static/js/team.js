@@ -847,6 +847,12 @@ async function teamDeleteMember(id){
 }
 
 /* ============ 通知测试 ============ */
+async function testSound(kind){
+  try{
+    await fetch('/api/_self/sound_test?kind=' + encodeURIComponent(kind), { method:'POST' });
+  }catch(e){}
+}
+
 async function testNotify(kind){
   var urls = kind === 'both'
       ? ['/api/_self/tray_test', '/api/_self/bubble_test']

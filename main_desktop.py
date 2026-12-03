@@ -1463,19 +1463,97 @@ def _accent_for(title):
     return "#0a84ff"
 
 
-def _play_notify_sound(kind="ok"):
-    """播放通知提示音（Python 端，页面在后台/最小化时也能响）。"""
+# 各类通知的提示音音型：[(频率Hz, 时长ms, 间隔ms), ...]
+# 设计原则：用旋律轮廓区分，不用音色——听“上/下、快/慢、长/短”就能分辨
+_SOUND_SPECS = {
+    # 质检完成：三个音上行，最后一个高音拖长（较“叮”）
+    "qa":       [(659, 110, 28), (880, 110, 28), (1047, 190, 0)],
+    # 回传完成：三个音匀速上行，干净利落
+    "deliver":  [(523, 90, 20), (659, 90, 20), (784, 170, 0)],
+    # 交付完成：四个音一路爬升，最“隆重”
+    "delivery": [(523, 78, 14), (659, 78, 14), (784, 78, 14), (1047, 210, 0)],
+    # 剪辑同步：两个音短促上跳，很轻
+    "sync":     [(784, 75, 22), (1047, 140, 0)],
+    # 失败/错误：三个音下行，音低、沉、间隔长
+    "error":    [(392, 150, 34), (311, 150, 34), (233, 240, 0)],
+    # 普通完成：两个音上行
+    "done":     [(784, 100, 24), (988, 180, 0)],
+    "default":  [(880, 120, 0)],
+}
+
+
+def _sound_kind_for(title):
+    s = str(title or "")
+    if ("失败" in s) or ("错误" in s) or ("异常" in s):
+        return "error"
+    if "质检" in s:
+        return "qa"
+    if "交付" in s:
+        return "delivery"
+    if "回传" in s:
+        return "deliver"
+    if ("同步" in s) or ("剪辑" in s):
+        return "sync"
+    if "完成" in s:
+        return "done"
+    return "default"
+
+
+def _ensure_sound(kind):
+    """生成（并缓存）一个 wav 提示音，返回路径。无外部依赖。"""
+    import math
+    import struct
+    import wave
+
+    root = os.path.dirname(os.path.abspath(__file__))
+    sdir = os.path.join(root, "data", "sounds")
+    path = os.path.join(sdir, "notify_%s.wav" % kind)
+    if os.path.isfile(path) and os.path.getsize(path) > 1000:
+        return path
+    spec = _SOUND_SPECS.get(kind) or _SOUND_SPECS["default"]
+    os.makedirs(sdir, exist_ok=True)
+
+    rate = 22050
+    frames = []
+    for freq, dur_ms, gap_ms in spec:
+        n = int(rate * dur_ms / 1000.0)
+        fade_in = max(1, int(rate * 0.006))
+        fade_out = max(1, int(rate * 0.025))
+        for i in range(n):
+            env = 1.0
+            if i < fade_in:
+                env = i / float(fade_in)
+            elif i > n - fade_out:
+                env = max(0.0, (n - i) / float(fade_out))
+            t = i / float(rate)
+            # 加两个谐波，让音色更接近“铃”而不是纯正弦
+            w = (math.sin(2 * math.pi * freq * t)
+                 + 0.28 * math.sin(4 * math.pi * freq * t)
+                 + 0.12 * math.sin(6 * math.pi * freq * t))
+            v = int(15000 * env * w)
+            frames.append(max(-32767, min(32767, v)))
+        frames.extend([0] * int(rate * gap_ms / 1000.0))
+
+    with wave.open(path, "w") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", v) for v in frames))
+    return path
+
+
+def _play_notify_sound(kind="default"):
+    """播放对应类型的提示音（Python 端，后台也能响）。"""
     try:
         import winsound
     except Exception:
         return
-    aliases = ("SystemNotification",) if kind != "error" else ("SystemHand", "SystemNotification")
-    for a in aliases:
-        try:
-            winsound.PlaySound(a, winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-            return
-        except Exception:
-            continue
+    try:
+        p = _ensure_sound(kind)
+        winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+        return
+    except Exception as e:
+        print(f"[sound] 播放失败({kind}): {e}")
     try:
         winsound.MessageBeep(winsound.MB_ICONASTERISK if kind != "error" else winsound.MB_ICONHAND)
     except Exception:
@@ -1483,14 +1561,14 @@ def _play_notify_sound(kind="ok"):
 
 
 def _spawn_bubble(root, title, message, duration_ms, active):
-    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条 + 提示音。"""
+    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条 + 分类提示音。"""
     import tkinter as tk
     import time as _t
 
     accent = _accent_for(title)
-    # 先响一声（与弹窗同步）
+    # 先响一声（与弹窗同步，按通知类型选音型）
     try:
-        _play_notify_sound("error" if accent == "#ff453a" else "ok")
+        _play_notify_sound(_sound_kind_for(title))
     except Exception:
         pass
 
@@ -1760,6 +1838,19 @@ def _register_quit_api(flask_app):
             from flask import jsonify
             ok = _bubble_popup("🔔 通知通道测试", "如果你看到这个气泡，说明后台通知可用")
             return jsonify({"ok": bool(ok)})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 调试：试听某类提示音 ?kind=qa|deliver|delivery|sync|error|done|default
+    @flask_app.route("/api/_self/sound_test", methods=["POST", "GET"])
+    def _api_self_sound_test():
+        try:
+            from flask import jsonify, request as _rq
+            kind = (_rq.args.get("kind") or "default").strip()
+            if kind not in _SOUND_SPECS:
+                kind = "default"
+            _play_notify_sound(kind)
+            return jsonify({"ok": True, "kind": kind})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
