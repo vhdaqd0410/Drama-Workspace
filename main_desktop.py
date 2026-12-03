@@ -1566,10 +1566,10 @@ def _bubble_worker():
         try:
             while True:
                 item = _bubble_queue.get_nowait()
-                title, message, dur, project, style = item
+                title, message, dur, project, style, path = item
                 try:
                     _spawn_bubble(root, title, message, dur, active,
-                                  project=project, style=style)
+                                  project=project, style=style, path=path)
                 except Exception as e:
                     print(f"[bubble] 生成失败: {e}")
         except _queue.Empty:
@@ -1898,12 +1898,87 @@ def _paste_icon(img, x, y, size, radius, accent):
     return img, True
 
 
-def _render_bubble_image(st, accent_hex, title, message, tstr, project):
+def _actions_for(title, path, project):
+    """按通知类型决定浮窗底部按钮。"""
+    s = str(title or "")
+    acts = []
+    if ("回传" in s or "交付" in s) and path:
+        acts.append(("复制路径", "copy"))
+        acts.append(("打开路径", "open"))
+    if "质检" in s:
+        acts.append(("去质检页", "goto_qa"))
+    if ("剪辑完成" in s or "已剪辑" in s) and project:
+        acts.append(("上传到分秒帧", "fm"))
+    return acts
+
+
+def _run_bubble_action(kind, path, project):
+    """执行浮窗按钮动作。"""
+    try:
+        if kind == "copy":
+            if path and os.path.isdir(path):
+                ok = _set_clipboard(path)
+                _bubble_popup("📋 已复制路径", path, 3500)
+                print(f"[bubble] 复制路径{'成功' if ok else '失败'}: {path}")
+            return
+        if kind == "open":
+            if path and os.path.isdir(path):
+                import subprocess
+                subprocess.Popen(["explorer", path])
+                print(f"[bubble] 打开路径: {path}")
+            else:
+                _bubble_popup("⚠️ 路径不存在", str(path), 3500)
+            return
+        if kind == "goto_qa":
+            _goto_tab("qa")
+            return
+        if kind == "fm":
+            _open_fm_upload(project)
+            return
+    except Exception as e:
+        print(f"[bubble] 动作失败({kind}): {e}")
+
+
+def _goto_tab(tab):
+    """唤回窗口并切到指定页签。"""
+    try:
+        _show_window()
+    except Exception:
+        pass
+    try:
+        import urllib.request
+        import urllib.parse
+        url = ("http://127.0.0.1:%d/api/_self/goto_tab?tab=%s"
+               % (_SERVER_PORT, urllib.parse.quote(tab)))
+        threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=8).read(),
+                         daemon=True).start()
+        print(f"[bubble] 跳转页签: {tab}")
+    except Exception as e:
+        print(f"[bubble] 跳转页签失败: {e}")
+
+
+def _open_fm_upload(project):
+    """成片完成后：打开分秒帧窗口 + 资源管理器定位成片目录 + 复制路径。"""
+    try:
+        import urllib.request
+        import urllib.parse
+        url = ("http://127.0.0.1:%d/api/_self/fm_open?project=%s"
+               % (_SERVER_PORT, urllib.parse.quote(project)))
+        threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=20).read(),
+                         daemon=True).start()
+        print(f"[bubble] 上传到分秒帧: {project}")
+    except Exception as e:
+        print(f"[bubble] 上传到分秒帧失败: {e}")
+
+
+def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=None):
     """统一渲染：浅色款用斜向渐变，其余款用其自身底色；五款都带应用图标 + 状态徽标。"""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     S = 3
-    W, H = st["w"], st["h"]
+    actions = actions or []
+    W = st["w"]
+    H = st["h"] + (34 if actions else 0)      # 有按钮时卡片加高
     w, h = W * S, H * S
     r = int(st["radius"] * S)
 
@@ -2017,15 +2092,59 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project):
         except Exception:
             pass
 
-    return img.resize((W, H), Image.LANCZOS)
+    # ---- 底部按钮区 ----
+    rects = []
+    if actions:
+        content_h = int(st["h"] * S)
+        sep_y = content_h + 4 * S
+        sep_c = (0, 0, 0, 26) if theme_light else (255, 255, 255, 28)
+        d.line([(16 * S, sep_y), (w - 16 * S, sep_y)], fill=sep_c, width=max(1, S // 2))
+
+        btn_y = content_h + 10 * S
+        btn_h = 18 * S
+        bx = 16 * S
+        try:
+            f_btn = ImageFont.truetype(_FONT_REG, int(9.5 * S))
+        except Exception:
+            f_btn = None
+
+        for label, kind in actions:
+            tw = 0
+            if f_btn:
+                try:
+                    tw = int(d.textlength(label, font=f_btn))
+                except Exception:
+                    tw = len(label) * int(9.5 * S)
+            bw = tw + 18 * S
+            if bx + bw > w - 16 * S:
+                break
+            if theme_light:
+                fill_c = (255, 255, 255, 180)
+                line_c = accent[:3] + (90,)
+                txt_c = accent
+            else:
+                fill_c = (255, 255, 255, 20)
+                line_c = (255, 255, 255, 40)
+                txt_c = st["fg"]
+            d.rounded_rectangle([bx, btn_y, bx + bw, btn_y + btn_h],
+                                radius=btn_h / 2.0, fill=fill_c, outline=line_c,
+                                width=max(1, S // 2))
+            if f_btn:
+                d.text((bx + bw / 2.0, btn_y + btn_h / 2.0 - 0.5 * S), label,
+                       font=f_btn, fill=txt_c, anchor="mm")
+            rects.append((int(bx / S), int(btn_y / S), int((bx + bw) / S), int((btn_y + btn_h) / S), kind))
+            bx += bw + 8 * S
+
+    return img.resize((W, H), Image.LANCZOS), rects
 
 
-def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None):
+def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None, path=""):
     """浮窗卡片：Pillow 渲染 + 点击跳转项目。"""
     import tkinter as tk
     import time as _t
 
     st_name, st = _bubble_style(style)
+    chain_path = str(path or "")
     print("[bubble] 弹出(%s): %s | %s" % (st_name, title, str(message)[:40]))
 
     accent = _accent_for(title)
@@ -2056,12 +2175,16 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
 
     photo = None
     bar_h = 0
+    btn_rects = []
+    actions = _actions_for(title, chain_path, project)
     try:
         from PIL import ImageTk
-        img = _render_bubble_image(st, accent, title, message,
-                                   _t.strftime("%H:%M"), project)
-        bar_h = st.get("bar", 0)
+        img, btn_rects = _render_bubble_image(st, accent, title, message,
+                                              _t.strftime("%H:%M"), project, actions)
+        H = img.height
+        top.geometry("%dx%d+%d+%d" % (W, H, x, y_final))
         photo = ImageTk.PhotoImage(img)
+        cv.configure(width=W, height=H)
         cv.create_image(0, 0, anchor="nw", image=photo)
         cv._keep = photo          # 防 GC
     except Exception as e:
@@ -2113,7 +2236,17 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         _out()
 
     def _on_click(_e=None):
-        # 浅色款右上角是关闭 ×：点它只关闭，不跳转
+        # 1) 命中按钮 → 执行动作
+        try:
+            if _e is not None:
+                for (bx0, by0, bx1, by1, kind) in btn_rects:
+                    if bx0 <= _e.x <= bx1 and by0 <= _e.y <= by1:
+                        _close()
+                        _run_bubble_action(kind, chain_path, project)
+                        return
+        except Exception:
+            pass
+        # 2) 浅色款右上角关闭 ×：只关闭不跳转
         close_only = False
         try:
             if _e is not None and st.get("theme_light"):
@@ -2160,13 +2293,13 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     top.after(60, _tick)
 
 
-def _bubble_popup(title, message, duration_ms=6000, project="", style=None):
+def _bubble_popup(title, message, duration_ms=6000, project="", style=None, path=""):
     """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
     try:
         if not _bubble_worker_started[0]:
             _bubble_worker_started[0] = True
             threading.Thread(target=_bubble_worker, daemon=True).start()
-        _bubble_queue.put((title, message, duration_ms, project, style))
+        _bubble_queue.put((title, message, duration_ms, project, style, path))
         return True
     except Exception as e:
         print(f"[bubble] 入队失败: {e}")
@@ -2328,6 +2461,90 @@ def _register_quit_api(flask_app):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
+    # 唤回窗口并切到指定页签（浮窗按钮用）
+    @flask_app.route("/api/_self/goto_tab", methods=["POST", "GET"])
+    def _api_self_goto_tab():
+        try:
+            from flask import jsonify, request as _rq
+            tab = (_rq.args.get("tab") or "dashboard").strip() or "dashboard"
+            try:
+                _show_window()
+            except Exception:
+                pass
+            published = False
+            try:
+                from backend.app import sync_engine as _se
+                if _se is not None:
+                    _se._sse_publish({"type": "goto_tab", "tab": tab})
+                    published = len(_se._sse_clients) > 0
+            except Exception:
+                pass
+            return jsonify({"ok": True, "tab": tab, "sse_clients": published})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 成片完成后一键上传分秒帧：开窗 + 开资源管理器定位成片目录 + 复制路径
+    @flask_app.route("/api/_self/fm_open", methods=["POST", "GET"])
+    def _api_self_fm_open():
+        try:
+            from flask import jsonify, request as _rq
+            import urllib.parse as _up
+            project = (_rq.args.get("project") or "").strip()
+            if not project:
+                return jsonify({"ok": False, "message": "缺少 project"}), 400
+
+            # 1) 成片目录
+            out_dir = ""
+            try:
+                from backend.app import sync_engine as _se
+                _p = _se.db.get_project(project) or {}
+                _base = (_p.get("group_path") or "").strip()
+                if not (_base and os.path.isdir(_base)):
+                    _base = (_p.get("production_path") or "").strip()
+                if _base and os.path.isdir(_base):
+                    _dirs = _se._find_output_dirs(_base, project) or []
+                    out_dir = _dirs[0] if _dirs else _base
+            except Exception as _e:
+                print(f"[fm] 解析成片目录失败: {_e}")
+
+            # 2) 分秒帧链接
+            fm_url = ""
+            try:
+                import json as _j
+                lp = os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")
+                if os.path.isfile(lp):
+                    with open(lp, "r", encoding="utf-8") as _f:
+                        _d = _j.load(_f) or {}
+                    fm_url = (_d.get(project) or "").strip()
+            except Exception:
+                fm_url = ""
+            if not fm_url:
+                fm_url = "https://app.mediatrack.cn/"
+
+            # 3) 开窗 + 复制路径 + 开资源管理器
+            copied = False
+            if out_dir and os.path.isdir(out_dir):
+                try:
+                    copied = _set_clipboard(out_dir)
+                except Exception:
+                    copied = False
+            msg = "已打开分秒帧"
+            try:
+                ok, m = _open_fm_window(fm_url, "分秒帧 - " + project, project)
+                msg = m or msg
+            except Exception as _e:
+                ok, msg = False, str(_e)
+            if out_dir and os.path.isdir(out_dir):
+                try:
+                    import subprocess as _sp
+                    _sp.Popen(["explorer", out_dir])
+                except Exception:
+                    pass
+            return jsonify({"ok": bool(ok), "message": msg,
+                            "path": out_dir, "path_copied": copied})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
     # 调试：把某个样式渲染成 PNG（供预览/排查）
     @flask_app.route("/api/_self/bubble_render", methods=["GET", "POST"])
     def _api_self_bubble_render():
@@ -2337,11 +2554,21 @@ def _register_quit_api(flask_app):
             title = (_rq.args.get("title") or "🔍 质检完成").strip()
             message = (_rq.args.get("message") or "H0421 萌宝孵龙蛋 · 通过 68 / 失败 0").strip()
             st_name, st = _bubble_style(style)
-            img = _render_bubble_image(st, _accent_for(title), title, message, "15:30", "项目")
+            acts = []
+            _raw = (_rq.args.get("actions") or "").strip()
+            _map = {"copy": ("复制路径", "copy"), "open": ("打开路径", "open"),
+                    "goto_qa": ("去质检页", "goto_qa"), "fm": ("上传到分秒帧", "fm")}
+            for _n in _raw.split(","):
+                _k = _n.strip()
+                if _k in _map:
+                    acts.append(_map[_k])
+            img, _rects = _render_bubble_image(st, _accent_for(title), title, message,
+                                               "15:30", (_rq.args.get("project") or ""), acts)
             outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
             os.makedirs(os.path.dirname(outp), exist_ok=True)
             img.save(outp)
-            return jsonify({"ok": True, "style": st_name, "path": outp})
+            return jsonify({"ok": True, "style": st_name, "path": outp,
+                            "buttons": [a[0] for a in acts]})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
@@ -2781,11 +3008,11 @@ def _main():
     try:
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
-            def _tray_bubble(title, message, project=""):
+            def _tray_bubble(title, message, project="", path=""):
                 # 1) Windows 原生 toast（独立子进程，崩也崩不到主程序）
                 _win_toast(title, message)
-                # 2) 自绘浮窗（单线程队列，点击可跳转项目）
-                _bubble_popup(title, message, project=project)
+                # 2) 自绘浮窗（单线程队列，带按钮 + 点击跳转）
+                _bubble_popup(title, message, project=project, path=path)
             _se_for_tray.notify_hook = _tray_bubble
             print("✅ 完成事件托盘气泡已挂载")
     except Exception as e:

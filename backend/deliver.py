@@ -1169,7 +1169,8 @@ class DeliverMixin:
                     task["current"] = src_count
                     task["message"] = "交付完成: " + folder_name
                     task["finished_at"] = now
-                self._sse_publish({"type": "deliver", "project": project_name, "status": "done"})
+                self._sse_publish({"type": "deliver", "project": project_name, "status": "done",
+                                   "path": dst_folder})
                 self._notify_desktop("✅ 交付文件夹回传完成", project_name + " / " + folder_name)
 
                 return True, "交付文件夹回传成功: " + folder_name + " (" + str(file_count) + " 个文件)"
@@ -1357,7 +1358,8 @@ class DeliverMixin:
                 delivery_status="delivered",
                 last_delivered_at=now,
                 sync_progress="批量回传完成 (" + str(len(folder_names)) + " 个文件夹)")
-            self._sse_publish({"type": "deliver", "project": project_name, "status": "done"})
+            self._sse_publish({"type": "deliver", "project": project_name, "status": "done",
+                               "path": dst_parent})
             self._notify_desktop("✅ 批量交付完成", project_name + " — " + str(len(folder_names)) + " 个文件夹已回传")
         else:
             self.db.update_project_status(project_name, sync_progress="批量回传失败")
@@ -1642,7 +1644,8 @@ class DeliverMixin:
                 with self._lock:
                     task["current"] = task["total"]
                     task["pct"] = 100
-                    self._sse_publish({"type":"deliver","project":project_name,"status":"done","mode":"delivery"})
+                    self._sse_publish({"type":"deliver","project":project_name,"status":"done","mode":"delivery",
+                                       "path": dst})
                     task["status"] = "done"
                     task["message"] = "交付完成（系统复制）"
                     task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

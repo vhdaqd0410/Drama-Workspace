@@ -167,6 +167,11 @@ function initDesktopSSE(){
             try{ _showQaDoneModal(payload); }catch(_){}
           }
           _scheduleSseRefresh();
+        } else if(payload.type==='goto_tab'){
+          // 浮窗按钮「去质检页」等：切到指定页签
+          try{
+            if(payload.tab && typeof switchTab === 'function') switchTab(payload.tab);
+          }catch(_){}
         } else if(payload.type==='search'){
           // 全局搜索热键按下 → 打开搜索框
           if(typeof openSearchModal === 'function'){
@@ -272,6 +277,20 @@ async function checkEditCompleteProjects(){
     }
   }catch(_){}
 }
+// 成片剪辑完成后：打开分秒帧 + 资源管理器定位成片目录 + 复制路径
+async function fmUploadFromComplete(name){
+  try{
+    var r = await api('POST', '/api/_self/fm_open?project=' + encodeURIComponent(name));
+    if(r && r.ok){
+      toast('✅ 已打开分秒帧窗口，成片路径已复制并在资源管理器中定位', 'success');
+    } else {
+      toast((r && r.message) || '打开分秒帧失败', 'error');
+    }
+  }catch(e){
+    toast('打开分秒帧失败: ' + (e.message || e), 'error');
+  }
+}
+
 function showEditCompleteDialog(name, total, current){
   // 不管前台后台都走后端通知通道：右下角浮窗 + 提示音（前台也不会漏）
   try{
@@ -295,8 +314,15 @@ function showEditCompleteDialog(name, total, current){
       <div style="font-size:14px;margin-bottom:6px">项目「<b>${htm(name)}</b>」已剪辑完成</div>
       <div style="font-size:12px;color:#666">已产出 <b>${current}</b> / ${total} 集，是否进入审核？</div>
     </div>
-    <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:8px">
+    <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
       <button class="btn btn-sm" onclick="closeEditCompleteDialog(this)">稍后</button>
+      ${(function(){
+        var p = (projects || []).find(function(x){ return x.name === name; });
+        var dept = p ? String(p.department || '') : '';
+        // 二部有自己的流程，不提供分秒帧上传
+        if (dept.indexOf('二部') >= 0) return '';
+        return '<button class="btn btn-sm" style="background:#0071e3;color:#fff" onclick="fmUploadFromComplete(\'' + jsq(name) + '\')">📤 上传到分秒帧</button>';
+      })()}
       <button class="btn btn-sm btn-primary" onclick="confirmEditComplete('${jsq(name)}', this)">✅ 进入审核</button>
     </div>
   </div>`;

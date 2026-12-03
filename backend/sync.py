@@ -1079,6 +1079,9 @@ class SyncMixin:
             "ts": time.time(),
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        _path = str(event.get("path") or "").strip()
+        if _path:
+            item["path"] = _path
         if t == "qa_done":
             item["title"] = "质检完成"
             item["detail"] = "通过 %s / 警告 %s / 失败 %s" % (
@@ -1112,10 +1115,14 @@ class SyncMixin:
                 _title = item.get("title") or "完成"
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
                 _proj = item.get("project") or ""
+                _pth = item.get("path") or ""
                 try:
-                    hook(_title, _msg, _proj)
+                    hook(_title, _msg, _proj, _pth)
                 except TypeError:
-                    hook(_title, _msg)
+                    try:
+                        hook(_title, _msg, _proj)
+                    except TypeError:
+                        hook(_title, _msg)
             else:
                 logger.warning("notify_hook 未挂载，无法弹出气泡")
         except Exception as _he:
