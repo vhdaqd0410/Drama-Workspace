@@ -1841,6 +1841,18 @@ a{color:var(--blue);text-decoration:none}
         <span style="font-size:11px;color:var(--text-sec)">没配置时默认用全局交付目录</span>
       </div>
     </div>
+    <div class="panel settings-section" style="grid-column:1/-1"><h3>🔔 通知测试</h3>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+        工作台在质检完成 / 成片回传完成 / 交付完成 / 剪辑同步完成时会自动发通知。<br>
+        这里可以手动触发一条，确认通知到底能不能弹出来。
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" onclick="testNotify('toast')">📢 测试系统通知</button>
+        <button class="btn btn-sm" onclick="testNotify('bubble')" style="background:#1e1e20;color:#fff;border-color:#1e1e20">💬 测试软件浮窗</button>
+        <button class="btn btn-sm" onclick="testNotify('both')">🔔 两个都发</button>
+      </div>
+      <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
+    </div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>👤 分集默认</h3>
       <div class="form-group"><label>建议剪辑师名字 (每行一个)</label><textarea id="cfgNames"></textarea></div>
     </div>

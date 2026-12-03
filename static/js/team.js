@@ -846,4 +846,30 @@ async function teamDeleteMember(id){
   }
 }
 
+/* ============ 通知测试 ============ */
+async function testNotify(kind){
+  var urls = kind === 'both'
+      ? ['/api/_self/tray_test', '/api/_self/bubble_test']
+      : (kind === 'toast' ? ['/api/_self/tray_test'] : ['/api/_self/bubble_test']);
+  var box = document.getElementById('notifyTestResult');
+  if(box) box.textContent = '正在发送...';
+  var okCount = 0;
+  var errs = [];
+  for(var i = 0; i < urls.length; i++){
+    try{
+      var r = await fetch(urls[i], { method:'POST' });
+      var d = await r.json();
+      if(d && d.ok){ okCount++; }
+      else { errs.push((d && d.message) || '未知'); }
+      if(urls.length > 1 && i === 0){
+        await new Promise(function(res){ setTimeout(res, 900); });
+      }
+    }catch(e){ errs.push(e.message || String(e)); }
+  }
+  var msg = '已发 ' + okCount + '/' + urls.length + ' 条（' + new Date().toLocaleTimeString() + '）'
+          + (errs.length ? ' · 错误：' + errs.join('; ') : '');
+  if(box) box.textContent = msg;
+  if(typeof toast === 'function') toast(msg, okCount ? 'success' : 'error');
+}
+
 /* ============ Init ============ */
