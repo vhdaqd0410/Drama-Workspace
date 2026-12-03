@@ -1439,63 +1439,155 @@ def _bubble_worker():
     root.mainloop()
 
 
+def _round_rect(cv, x1, y1, x2, y2, r, **kw):
+    """在 Canvas 上画圆角矩形。"""
+    pts = [
+        x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+        x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+        x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+    ]
+    return cv.create_polygon(pts, smooth=True, **kw)
+
+
+def _accent_for(title):
+    """按通知类型取主色。"""
+    s = str(title or "")
+    if ("失败" in s) or ("错误" in s) or ("异常" in s):
+        return "#ff453a"
+    if "质检" in s:
+        return "#ff9f0a"
+    if ("回传" in s) or ("交付" in s):
+        return "#0a84ff"
+    if ("完成" in s) or ("同步" in s):
+        return "#30d158"
+    return "#0a84ff"
+
+
 def _spawn_bubble(root, title, message, duration_ms, active):
+    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条。"""
     import tkinter as tk
+    import time as _t
+
+    W, H = 392, 112
+    TR = "#0a0b0d"          # 透明键色
     top = tk.Toplevel(root)
     top.overrideredirect(True)
     top.attributes("-topmost", True)
+    top.configure(bg=TR)
     try:
-        top.attributes("-alpha", 0.0)
+        top.attributes("-transparentcolor", TR)
     except Exception:
         pass
-    W, H = 380, 100
+
     sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
     slot = len(active)
-    x = sw - W - 20
-    y = sh - H - 70 - slot * (H + 10)
-    top.geometry("%dx%d+%d+%d" % (W, H, x, y))
+    x = sw - W - 22
+    y_final = sh - H - 72 - slot * (H + 12)
+    top.geometry("%dx%d+%d+%d" % (W, H, x, y_final + 28))
 
-    BG = "#1c1c1e"
-    top.configure(bg=BG)
-    tk.Frame(top, bg="#0071e3", height=3).pack(fill="x", side="top")
-    frm = tk.Frame(top, bg=BG)
-    frm.pack(fill="both", expand=True, padx=16, pady=10)
-    tk.Label(frm, text=str(title), fg="#ffffff", bg=BG, anchor="w",
-             font=("Microsoft YaHei UI", 11, "bold")).pack(fill="x")
-    tk.Label(frm, text=str(message), fg="#d1d1d6", bg=BG, anchor="w",
-             justify="left", wraplength=W - 40,
-             font=("Microsoft YaHei UI", 9)).pack(fill="x", pady=(5, 0))
+    accent = _accent_for(title)
+    cv = tk.Canvas(top, width=W, height=H, bg=TR, highlightthickness=0)
+    cv.pack()
+
+    # 卡片本体（圆角 + 细边）
+    _round_rect(cv, 1, 1, W - 2, H - 2, 16, fill="#1e1e20", outline="#35353b")
+    # 左侧类型色条
+    _round_rect(cv, 1, 1, 8, H - 2, 4, fill=accent, outline=accent)
+
+    # 图标圆点
+    cv.create_oval(24, 22, 52, 50, fill=accent, outline="")
+    cv.create_text(38, 36, text="!", fill="#ffffff",
+                   font=("Microsoft YaHei UI", 13, "bold"))
+
+    # 标题
+    t = str(title or "通知")
+    if len(t) > 22:
+        t = t[:22] + "…"
+    cv.create_text(64, 28, text=t, fill="#ffffff", anchor="w",
+                   font=("Microsoft YaHei UI", 12, "bold"))
+
+    # 正文（压成一行，过长截断）
+    body = str(message or "").replace("\n", " · ").strip()
+    if len(body) > 34:
+        body = body[:34] + "…"
+    cv.create_text(64, 51, text=body, fill="#a6a6ad", anchor="w",
+                   font=("Microsoft YaHei UI", 9))
+
+    # 时间
+    cv.create_text(W - 18, 24, text=_t.strftime("%H:%M"), fill="#6e6e73", anchor="e",
+                   font=("Microsoft YaHei UI", 8))
+
+    # 底部倒计时条
+    track = cv.create_rectangle(17, H - 9, W - 18, H - 6, fill="#2b2b30", outline="")
 
     closed = [False]
+    total = [duration_ms]
+    left = [duration_ms]
 
-    def _close():
+    def _close(animated=True):
         if closed[0]:
             return
         closed[0] = True
         try:
-            top.destroy()
-        except Exception:
-            pass
-        try:
             active.remove(top)
         except ValueError:
             pass
+        if not animated:
+            try:
+                top.destroy()
+            except Exception:
+                pass
+            return
+
+        def _out(i=0):
+            if i >= 6:
+                try:
+                    top.destroy()
+                except Exception:
+                    pass
+                return
+            try:
+                top.attributes("-alpha", 1.0 - (i + 1) / 6.0)
+                top.geometry("%dx%d+%d+%d" % (W, H, x + int((i + 1) * 5), y_final))
+            except Exception:
+                pass
+            top.after(24, lambda: _out(i + 1))
+        _out()
 
     top.bind("<Button-1>", lambda e: _close())
     active.append(top)
 
-    def _fade(a=0.0):
+    # 滑入
+    steps = 9
+
+    def _slide(i=0):
         if closed[0]:
             return
-        a = min(1.0, a + 0.15)
         try:
-            top.attributes("-alpha", a)
+            yy = y_final + int(28 * (1 - i / float(steps)))
+            top.geometry("%dx%d+%d+%d" % (W, H, x, yy))
         except Exception:
             pass
-        if a < 1.0:
-            top.after(20, lambda: _fade(a))
-    _fade()
-    top.after(duration_ms, _close)
+        if i < steps:
+            top.after(16, lambda: _slide(i + 1))
+    _slide()
+
+    # 倒计时条
+    def _tick():
+        if closed[0]:
+            return
+        left[0] -= 60
+        p = max(0.0, left[0] / float(total[0]))
+        try:
+            cv.coords(track, 17, H - 9, 17 + (W - 35) * p, H - 6)
+            cv.itemconfigure(track, fill=accent)
+        except Exception:
+            return
+        if left[0] <= 0:
+            _close()
+        else:
+            top.after(60, _tick)
+    top.after(60, _tick)
 
 
 def _bubble_popup(title, message, duration_ms=6000):
@@ -1512,7 +1604,6 @@ def _bubble_popup(title, message, duration_ms=6000):
 
 
 def _win_toast(title, message):
-    """用独立 PowerShell 进程发 Windows 原生 toast（隔离崩溃风险）。"""
     try:
         import subprocess
 
@@ -1527,7 +1618,7 @@ def _win_toast(title, message):
             "$x.Item(0).InnerText = '%s';"
             "$x.Item(1).InnerText = '%s';"
             "$toast = [Windows.UI.Notifications.ToastNotification]::new($t);"
-            "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe');"
+            "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('VH.Workbench');"
             "$n.Show($toast);"
         ) % (_esc(title), _esc(message))
         flags = 0x08000000  # CREATE_NO_WINDOW
@@ -1543,6 +1634,20 @@ def _win_toast(title, message):
 # ============================================================
 # 托盘通知：定期拉取 /api/notifications，交付提醒变化时弹气泡
 # ============================================================
+def _ensure_aumid(app_id="VH.Workbench", display_name="视频工作台"):
+    """确保自己的 AppUserModelID 已注册（系统 toast 必须要有）。"""
+    try:
+        import winreg
+        key = r"Software\Classes\AppUserModelId\%s" % app_id
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE) as k:
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, display_name)
+            winreg.SetValueEx(k, "ShowInSettings", 0, winreg.REG_DWORD, 1)
+        return True
+    except Exception as e:
+        print(f"[toast] AUMID 注册失败: {e}")
+        return False
+
+
 def _run_tray_notifier():
     import time as _time
     import json as _j
@@ -1961,6 +2066,11 @@ def _main():
     print(f"✅ 服务就绪 http://127.0.0.1:{_SERVER_PORT}")
 
     # 3. 托盘 daemon（后台线程跑 pystray 主循环）
+    try:
+        _ensure_aumid()
+        print("✅ 通知应用标识(AUMID)已就绪")
+    except Exception as e:
+        print(f"[toast] AUMID 初始化异常: {e}")
     threading.Thread(target=_run_tray, daemon=True).start()
     print("✅ 系统托盘已就绪")
 
