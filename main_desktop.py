@@ -1461,6 +1461,7 @@ _BUBBLE_STYLES = {
     # 浅色渐变（按状态变色）+ 大图标 + 左侧竖条，最接近系统通知质感
     "light": {
         "label": "浅色渐变", "w": 420, "h": 108, "radius": 14,
+        "icon_size": 50,
         "bg": (255, 255, 255, 255), "border": None,
         "glow": None,
         "fg": (28, 28, 30, 255), "sub": (110, 112, 120, 255), "dim": (168, 170, 176, 255),
@@ -1470,6 +1471,7 @@ _BUBBLE_STYLES = {
     # 深色 + 左上极光光晕
     "luminous": {
         "label": "极光深卡", "w": 402, "h": 104, "radius": 16,
+        "icon_size": 46,
         "bg": (23, 24, 29, 255), "border": (255, 255, 255, 20),
         "glow": (88, 112, 255, 78), "glow2": (150, 78, 255, 44),
         "fg": (255, 255, 255, 255), "sub": (142, 148, 163, 255), "dim": (95, 101, 112, 255),
@@ -1478,6 +1480,7 @@ _BUBBLE_STYLES = {
     # 白瓷卡片
     "porcelain": {
         "label": "瓷白卡片", "w": 398, "h": 100, "radius": 14,
+        "icon_size": 46,
         "bg": (255, 255, 255, 255), "border": (233, 233, 238, 255),
         "glow": None,
         "fg": (28, 28, 30, 255), "sub": (129, 129, 136, 255), "dim": (166, 166, 172, 255),
@@ -1486,6 +1489,7 @@ _BUBBLE_STYLES = {
     # 黑曜石：垂直渐变
     "onyx": {
         "label": "黑曜石", "w": 390, "h": 100, "radius": 14,
+        "icon_size": 42,
         "bg": (16, 16, 20, 255), "border": (38, 38, 46, 255),
         "grad": ((26, 26, 32), (10, 10, 13)),
         "glow": None,
@@ -1495,6 +1499,7 @@ _BUBBLE_STYLES = {
     # 石板灰：最克制
     "slate": {
         "label": "石板极简", "w": 378, "h": 92, "radius": 12,
+        "icon_size": 36,
         "bg": (46, 48, 55, 255), "border": (62, 65, 74, 255),
         "glow": None,
         "fg": (240, 241, 243, 255), "sub": (141, 147, 157, 255), "dim": (100, 106, 116, 255),
@@ -1800,12 +1805,16 @@ def _fit_text(text, max_len):
 
 
 _LIGHT_THEMES = {
-    "info":  {"c1": (244, 248, 255), "c2": (227, 237, 255), "accent": "#2f7cf6", "badge": "info"},
-    "ok":    {"c1": (241, 247, 255), "c2": (223, 235, 255), "accent": "#2f7cf6", "badge": "check"},
-    "green": {"c1": (238, 251, 244), "c2": (213, 243, 227), "accent": "#22b455", "badge": "check"},
-    "warn":  {"c1": (255, 250, 239), "c2": (255, 234, 205), "accent": "#f59300", "badge": "warn"},
-    "error": {"c1": (255, 243, 245), "c2": (255, 223, 229), "accent": "#f5352b", "badge": "cross"},
+    # 浅色系：c1 靠白，c2 明显带色，斜向过渡
+    "info":  {"c1": (250, 252, 255), "c2": (198, 220, 255), "accent": "#2f7cf6", "badge": "info"},
+    "ok":    {"c1": (249, 252, 255), "c2": (196, 219, 255), "accent": "#2f7cf6", "badge": "check"},
+    "green": {"c1": (248, 255, 251), "c2": (186, 238, 210), "accent": "#1aad52", "badge": "check"},
+    "warn":  {"c1": (255, 252, 246), "c2": (255, 220, 168), "accent": "#f08c00", "badge": "warn"},
+    "error": {"c1": (255, 249, 250), "c2": (255, 200, 210), "accent": "#f5352b", "badge": "cross"},
 }
+
+# 各款式图标尺寸（实际像素）
+_ICON_SIZES = {"light": 50, "luminous": 46, "porcelain": 46, "onyx": 42, "slate": 36}
 
 
 def _theme_for(title):
@@ -1821,17 +1830,32 @@ def _theme_for(title):
     return "info"
 
 
-def _draw_badge(d, cx, cy, r, kind, color, S):
+def _diag_gradient(size, c1, c2):
+    """斜向渐变（左上偏 c1 → 右下偏 c2）。先小图算再放大，快且平滑。"""
+    from PIL import Image
+    w, h = size
+    sw, sh = 72, max(18, int(72 * h / max(1, w)))
+    small = Image.new("RGB", (sw, sh))
+    px = small.load()
+    for y in range(sh):
+        for x in range(sw):
+            t = (x / float(sw - 1)) * 0.58 + (y / float(sh - 1)) * 0.42
+            px[x, y] = _lerp_rgb(c1, c2, t)
+    return small.resize((w, h), Image.BICUBIC)
+
+
+def _draw_badge(d, cx, cy, r, kind, color):
     """状态徽标：实心圆 + 白色符号。"""
     white = (255, 255, 255, 255)
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color, outline=white, width=int(r * 0.20) or 1)
-    lw = max(2, int(r * 0.26))
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=color,
+              outline=white, width=max(1, int(r * 0.22)))
+    lw = max(2, int(r * 0.28))
     if kind == "check":
-        d.line([(cx - r * 0.44, cy + r * 0.02), (cx - r * 0.08, cy + r * 0.38),
-                (cx + r * 0.48, cy - r * 0.34)], fill=white, width=lw, joint="curve")
+        d.line([(cx - r * 0.42, cy + r * 0.02), (cx - r * 0.06, cy + r * 0.38),
+                (cx + r * 0.46, cy - r * 0.32)], fill=white, width=lw, joint="curve")
     elif kind == "cross":
-        d.line([(cx - r * 0.34, cy - r * 0.34), (cx + r * 0.34, cy + r * 0.34)], fill=white, width=lw)
-        d.line([(cx - r * 0.34, cy + r * 0.34), (cx + r * 0.34, cy - r * 0.34)], fill=white, width=lw)
+        d.line([(cx - r * 0.32, cy - r * 0.32), (cx + r * 0.32, cy + r * 0.32)], fill=white, width=lw)
+        d.line([(cx - r * 0.32, cy + r * 0.32), (cx + r * 0.32, cy - r * 0.32)], fill=white, width=lw)
     elif kind == "warn":
         d.line([(cx, cy - r * 0.44), (cx, cy + r * 0.10)], fill=white, width=lw)
         d.ellipse([cx - lw / 2.0, cy + r * 0.26, cx + lw / 2.0, cy + r * 0.26 + lw], fill=white)
@@ -1841,7 +1865,6 @@ def _draw_badge(d, cx, cy, r, kind, color, S):
 
 
 def _load_app_icon_pil(size):
-    """加载图标包里的应用图标（带缓存）。"""
     try:
         from PIL import Image
         key = int(size)
@@ -1861,164 +1884,134 @@ def _load_app_icon_pil(size):
         return None
 
 
-def _render_light_bubble(st, accent_hex, title, message, tstr, project):
-    """浅色渐变通知：按状态换色系 + 大应用图标 + 状态徽标 + 左侧竖条 + 右上关闭。"""
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont
-
-    S = 3
-    W, H = st["w"], st["h"]
-    w, h = W * S, H * S
-    r = int(st["radius"] * S)
-    th = _LIGHT_THEMES.get(_theme_for(title), _LIGHT_THEMES["info"])
-
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
-
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-
-    # 斜向浅色渐变
-    grad = Image.new("RGB", (1, h))
-    for y in range(h):
-        grad.putpixel((0, y), _lerp_rgb(th["c1"], th["c2"], y / max(1, h - 1)))
-    img.paste(grad.resize((w, h)), (0, 0), mask)
-
-    d = ImageDraw.Draw(img)
-
-    # 外描边（很淡）
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r,
-                        outline=(0, 0, 0, 18), width=max(1, S // 2))
-
-    accent = tuple(int(th["accent"][i:i + 2], 16) for i in (1, 3, 5)) + (255,)
-
-    # 左侧竖条（圆角，上下留白）
-    d.rounded_rectangle([2 * S, 12 * S, 7 * S, h - 12 * S], radius=2.5 * S, fill=accent)
-
-    # 应用图标（圆角矩形）
-    ic_size = 50 * S
-    ic_x = 20 * S
-    ic_y = int((h - ic_size) / 2)
-    app_icon = _load_app_icon_pil(ic_size)
-    if app_icon is not None:
-        imask = Image.new("L", (ic_size, ic_size), 0)
-        ImageDraw.Draw(imask).rounded_rectangle([0, 0, ic_size - 1, ic_size - 1],
-                                                radius=int(13 * S), fill=255)
-        img.paste(app_icon, (ic_x, ic_y), imask)
+def _paste_icon(img, x, y, size, radius, accent):
+    """把应用图标以圆角贴到图上；没有图标就画个色块代替。返回 (img, 实际是否贴图)。"""
+    from PIL import Image, ImageDraw
+    ic = _load_app_icon_pil(size)
+    if ic is None:
         d = ImageDraw.Draw(img)
-    else:
-        d.rounded_rectangle([ic_x, ic_y, ic_x + ic_size, ic_y + ic_size],
-                            radius=int(13 * S), fill=accent)
-
-    # 右下角状态徽标
-    br = 11 * S
-    bx = ic_x + ic_size - br * 1.15
-    by = ic_y + ic_size - br * 1.15
-    _draw_badge(d, bx, by, br, th["badge"], accent, S)
-
-    # 文本
-    text_x = ic_x + ic_size + 16 * S
-    try:
-        f_title = ImageFont.truetype(_FONT_BOLD, int(st["title"] * S))
-        f_body = ImageFont.truetype(_FONT_REG, int(st["body"] * S))
-        f_meta = ImageFont.truetype(_FONT_REG, int(9 * S))
-        f_close = ImageFont.truetype(_FONT_REG, int(15 * S))
-    except Exception:
-        f_title = f_body = f_meta = f_close = None
-
-    if f_title:
-        d.text((text_x, h * 0.36), _fit_text(_strip_emoji(title), 18),
-               font=f_title, fill=st["fg"], anchor="lm")
-        d.text((text_x, h * 0.64), _fit_text(_strip_emoji(message), 26),
-               font=f_body, fill=st["sub"], anchor="lm")
-
-    # 右上关闭 ×（浅色样式不显示时间，避免和×重叠）
-    cx = w - 24 * S
-    cy = h * 0.26
-    xr = 5 * S
-    d.line([(cx - xr, cy - xr), (cx + xr, cy + xr)], fill=st["dim"], width=max(2, S))
-    d.line([(cx - xr, cy + xr), (cx + xr, cy - xr)], fill=st["dim"], width=max(2, S))
-
-    return img.resize((W, H), Image.LANCZOS)
+        d.rounded_rectangle([x, y, x + size, y + size], radius=radius, fill=accent)
+        return img, False
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=255)
+    img.paste(ic, (x, y), mask)
+    return img, True
 
 
 def _render_bubble_image(st, accent_hex, title, message, tstr, project):
-    """用 Pillow 3x 超采样渲染气泡卡片（不含进度条，进度条由 Canvas 动态画）。"""
+    """统一渲染：浅色款用斜向渐变，其余款用其自身底色；五款都带应用图标 + 状态徽标。"""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
-
-    if st.get("theme_light"):
-        return _render_light_bubble(st, accent_hex, title, message, tstr, project)
 
     S = 3
     W, H = st["w"], st["h"]
     w, h = W * S, H * S
     r = int(st["radius"] * S)
 
+    theme_light = bool(st.get("theme_light"))
+    th = _LIGHT_THEMES.get(_theme_for(title), _LIGHT_THEMES["info"]) if theme_light else None
+    accent = tuple(int((th["accent"] if th else accent_hex)[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+    badge_kind = th["badge"] if th else ("cross" if _theme_for(title) == "error" else "check")
+
     mask = Image.new("L", (w, h), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
 
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=st["bg"])
 
-    if st.get("grad"):
-        line = Image.new("RGB", (1, h))
+    # ---- 背景 ----
+    if theme_light:
+        img.paste(_diag_gradient((w, h), th["c1"], th["c2"]), (0, 0), mask)
+    elif st.get("grad"):
+        grad = Image.new("RGB", (1, h))
         for y in range(h):
-            line.putpixel((0, y), _lerp_rgb(st["grad"][0], st["grad"][1], y / max(1, h - 1)))
-        img.paste(line.resize((w, h)), (0, 0), mask)
+            grad.putpixel((0, y), _lerp_rgb(st["grad"][0], st["grad"][1], y / max(1, h - 1)))
+        img.paste(grad.resize((w, h)), (0, 0), mask)
+    else:
+        d0 = ImageDraw.Draw(img)
+        d0.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=st["bg"])
 
+    d = ImageDraw.Draw(img)
+
+    # ---- 光晕（仅 luminous）----
     if st.get("glow"):
         glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
         gd.ellipse([-w * 0.45, -h * 1.5, w * 0.55, h * 0.45], fill=st["glow"])
-        gd.ellipse([w * 0.30, -h * 1.7, w * 1.2, h * 0.20], fill=st["glow2"])
+        gd.ellipse([w * 0.30, -h * 1.7, w * 1.2, h * 0.20], fill=st.get("glow2") or st["glow"])
         glow = glow.filter(ImageFilter.GaussianBlur(int(30 * S)))
         clipped = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         clipped.paste(glow, (0, 0), mask)
         img = Image.alpha_composite(img, clipped)
         d = ImageDraw.Draw(img)
 
-    if st.get("border"):
+    # ---- 边框 ----
+    if theme_light:
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, outline=(0, 0, 0, 16),
+                            width=max(1, S // 2))
+    elif st.get("border"):
         d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, outline=st["border"],
                             width=max(1, S // 2))
-    if st["bg"][0] < 95:
+    if not theme_light and st["bg"][0] < 95:
         d.line([(r * 0.7, 1.2 * S), (w - r * 0.7, 1.2 * S)],
-               fill=(255, 255, 255, 20), width=max(1, S // 2))
+               fill=(255, 255, 255, 22), width=max(1, S // 2))
 
-    accent = tuple(int(accent_hex[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
-    padl = 20 * S
-    text_x = padl
+    # ---- 左侧竖条（浅色款贴边胶囊，其余款短竖线）----
+    icon_size = int(st.get("icon_size", 46) * S)
+    icon_x = int(20 * S)
+    icon_y = int((h - icon_size) / 2)
 
-    if st.get("side"):
-        line_h = h * 0.44
+    if theme_light:
+        # 参考图：贴左的圆角胶囊，宽 5px，上下各留 14
+        bw = int(5 * S)
+        bx = int(4 * S)
+        by0 = int(10 * S)
+        by1 = h - int(10 * S)
+        bar_col = _lerp_rgb(accent[:3], (255, 255, 255), 0.24)
+        d.rounded_rectangle([bx, by0, bx + bw, by1], radius=bw / 2.0, fill=bar_col + (255,))
+    elif st.get("side"):
+        line_h = h * 0.42
         cy = h / 2
-        d.rounded_rectangle([padl - 9 * S, cy - line_h / 2, padl - 6 * S, cy + line_h / 2],
+        d.rounded_rectangle([16 * S, cy - line_h / 2, 19 * S, cy + line_h / 2],
                             radius=1.5 * S, fill=accent)
+        icon_x = int(28 * S)
 
-    if st.get("dot"):
-        cy = h * 0.40
-        rad = 5.5 * S
-        cx = text_x + rad
-        if st["bg"][0] > 200:
-            d.ellipse([cx - rad * 1.9, cy - rad * 1.9, cx + rad * 1.9, cy + rad * 1.9],
-                      fill=accent[:3] + (38,))
-        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=accent)
-        text_x = cx + rad + 13 * S
+    # ---- 应用图标 + 状态徽标 ----
+    img, ok_icon = _paste_icon(img, icon_x, icon_y, icon_size, int(icon_size * 0.26), accent)
+    d = ImageDraw.Draw(img)
+    br = int(icon_size * 0.26)
+    bx2 = icon_x + icon_size - br * 0.92
+    by2 = icon_y + icon_size - br * 0.92
+    _draw_badge(d, bx2, by2, br, badge_kind, accent)
 
+    # ---- 文本 ----
+    text_x = icon_x + icon_size + int(15 * S)
     try:
         f_title = ImageFont.truetype(_FONT_BOLD, int(st["title"] * S))
         f_body = ImageFont.truetype(_FONT_REG, int(st["body"] * S))
-        f_meta = ImageFont.truetype(_FONT_REG, int(8 * S))
-        f_arrow = ImageFont.truetype(_FONT_REG, int(13 * S))
     except Exception:
-        f_title = f_body = f_meta = f_arrow = None
+        f_title = f_body = None
 
     if f_title:
-        d.text((text_x, h * 0.34), _fit_text(_strip_emoji(title), 22),
+        d.text((text_x, h * 0.36), _fit_text(_strip_emoji(title), 17),
                font=f_title, fill=st["fg"], anchor="lm")
-        d.text((text_x, h * 0.58), _fit_text(_strip_emoji(message), 30),
+        d.text((text_x, h * 0.65), _fit_text(_strip_emoji(message), 24),
                font=f_body, fill=st["sub"], anchor="lm")
-        d.text((w - 18 * S, h * 0.28), tstr, font=f_meta, fill=st["dim"], anchor="rm")
-        if project:
-            d.text((w - 18 * S, h * 0.56), "›", font=f_arrow, fill=st["dim"], anchor="rm")
+
+    if theme_light:
+        cx = w - 24 * S
+        cy = h * 0.26
+        xr = 5 * S
+        d.line([(cx - xr, cy - xr), (cx + xr, cy + xr)], fill=st["dim"], width=max(2, S))
+        d.line([(cx - xr, cy + xr), (cx + xr, cy - xr)], fill=st["dim"], width=max(2, S))
+    else:
+        try:
+            f_meta = ImageFont.truetype(_FONT_REG, int(8 * S))
+            d.text((w - 18 * S, h * 0.26), tstr, font=f_meta, fill=st["dim"], anchor="rm")
+            if project:
+                d.text((w - 18 * S, h * 0.62), "›",
+                       font=ImageFont.truetype(_FONT_REG, int(13 * S)),
+                       fill=st["dim"], anchor="rm")
+        except Exception:
+            pass
 
     return img.resize((W, H), Image.LANCZOS)
 
