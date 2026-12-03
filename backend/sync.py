@@ -1064,12 +1064,13 @@ class SyncMixin:
 
     def _record_notify_event(self, event):
         """只记录用户真正关心的完成类事件，供通知中心展示。"""
-        t = (event or {}).get("type")
-        if t not in ("qa_done", "deliver", "sync"):
-            return
+        t = (event or {}).get("type") or "done"
+        # 允许前端自定义类型（如剪辑完成 done），未知类型统一当普通完成
+        if t not in ("qa_done", "deliver", "sync", "done", "delivery"):
+            t = "done"
         status = event.get("status") or ("done" if t == "qa_done" else "")
         if t in ("deliver", "sync") and status not in ("done", "error"):
-            return
+            return False
         project = event.get("project") or event.get("project_name") or ""
         item = {
             "type": t,
@@ -1104,15 +1105,18 @@ class SyncMixin:
             lst = lst[-self._NOTIFY_EVENT_MAX:]
         self._notify_events = lst
         self._save_notify_events(lst)
-        # 托盘气泡通知：软件在后台/托盘时这是唯一能“跳出来”的通道
+        # 托盘气泡通知：软件在后台/托盘/前台时都能“跳出来”
         try:
             hook = getattr(self, "notify_hook", None)
             if hook:
                 _title = item.get("title") or "完成"
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
                 hook(_title, _msg)
-        except Exception:
-            pass
+            else:
+                logger.warning("notify_hook 未挂载，无法弹出气泡")
+        except Exception as _he:
+            logger.warning("通知气泡 hook 异常: %s", _he)
+        return True
 
     def get_notify_events(self, limit=50):
         """返回最近的完成类事件（新的在前）。"""

@@ -1414,6 +1414,7 @@ def _bubble_worker():
         root = tk.Tk()
         root.withdraw()
         _bubble_root[0] = root
+        print("[bubble] Tk 根窗口已创建，浮窗线程就绪")
     except Exception as e:
         print(f"[bubble] Tk 初始化失败: {e}")
         return
@@ -1651,6 +1652,7 @@ def _spawn_bubble(root, title, message, duration_ms, active):
     import tkinter as tk
     import time as _t
 
+    print("[bubble] 弹出: %s | %s" % (title, str(message)[:40]))
     accent = _accent_for(title)
     try:
         _play_notify_sound(_sound_kind_for(title))
@@ -1933,11 +1935,13 @@ def _register_quit_api(flask_app):
             try:
                 from backend.app import sync_engine as _se
                 if _se is not None:
-                    _se._record_notify_event(ev)
-                    return jsonify({"ok": True})
+                    _ok = _se._record_notify_event(ev)
+                    if _ok:
+                        return jsonify({"ok": True})
+                    print("[notify] _record_notify_event 未生效，改走 direct bubble")
             except Exception as _e:
                 print(f"[notify] 记录失败: {_e}")
-            # 备选：直接弹浮窗
+            # 备选：直接弹浮窗（带声音）
             _bubble_popup(ev["title"] or "通知",
                           (ev["project"] + "\n" + ev["detail"]).strip())
             return jsonify({"ok": True, "fallback": True})

@@ -849,6 +849,40 @@ async function teamDeleteMember(id){
 }
 
 /* ============ 通知测试 ============ */
+var _NOTIFY_KIND_SAMPLES = {
+  qa:       ['🔍 质检完成', '通过 68 / 警告 2 / 失败 0'],
+  deliver:  ['📦 回传完成', '已回传 70 个文件'],
+  delivery: ['🎬 交付完成', '已交付到制作部 000交付'],
+  done:     ['✂️ 项目已剪辑完成', '已产出 70/70 集'],
+  error:    ['⚠️ 质检失败', '失败 3 项，需返修']
+};
+
+async function testNotifyKind(kind){
+  var s = _NOTIFY_KIND_SAMPLES[kind] || ['通知', ''];
+  var box = document.getElementById('notifyTestResult');
+  try{
+    var r = await fetch('/api/_self/notify_event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: kind,
+        project: '测试项目 · ' + s[0],
+        title: s[0],
+        detail: s[1]
+      })
+    });
+    var d = await r.json();
+    var msg = (d && d.ok)
+      ? ('已发送「' + s[0] + '」（' + new Date().toLocaleTimeString() + '）' + (d.fallback ? ' [fallback]' : ''))
+      : ('发送失败：' + ((d && d.message) || '未知'));
+    if(box) box.textContent = msg;
+    if(typeof toast === 'function') toast(msg, (d && d.ok) ? 'success' : 'error');
+  }catch(e){
+    if(box) box.textContent = '发送失败: ' + (e.message || e);
+    if(typeof toast === 'function') toast('发送失败: ' + (e.message || e), 'error');
+  }
+}
+
 async function pickFolderInto(inputId, title){
   try{
     var inp = document.getElementById(inputId);
