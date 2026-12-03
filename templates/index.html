@@ -380,7 +380,10 @@ a{color:var(--blue);text-decoration:none}
 .history-item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;cursor:pointer}
 .history-item:hover{background:#f5f5f7}.history-item .ts{color:var(--text-sec)}
 .settings-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:20px}
-.settings-section h3{margin-bottom:12px;font-size:15px}
+.settings-section{padding:16px 18px}
+.settings-section h3{margin:0 0 12px;font-size:14px;padding-bottom:8px;border-bottom:1px solid var(--border,#f0f0f2)}
+.settings-group-title{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;color:var(--text-sec);letter-spacing:.4px;margin:4px 0 -6px 2px}
+.settings-group-title::after{content:'';flex:1;height:1px;background:var(--border,#e5e5ea)}
 .empty-state{text-align:center;padding:60px 20px;color:var(--text-sec)}
 .empty-state svg{margin-bottom:12px;opacity:.5}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:4px}::-webkit-scrollbar-thumb:hover{background:#a1a1a6}
@@ -1724,6 +1727,7 @@ a{color:var(--blue);text-decoration:none}
 
 <div class="tab-panel" id="tab-settings">
   <div class="settings-grid">
+    <div class="settings-group-title">基础配置</div>
     <div class="panel settings-section"><h3>🏢 NAS 路径</h3>
       <div class="form-group">
         <label>组内 NAS（group_root）</label>
@@ -1789,6 +1793,8 @@ a{color:var(--blue);text-decoration:none}
       <div class="form-group"><label>PR 可执行文件</label><input type="text" id="cfgPrExe" placeholder="例如 C:\Program Files\Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe（留空自动探测）"></div>
       <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 选择项目后点「📁 创建本地项目」，会在本地项目盘创建同名项目文件夹，复制模板结构，拉取你负责集数的抽卡素材/粗剪（扁平放入 01原素材），剧本文件扁平放入「剧本」文件夹，并复制 PR 模板工程改名后用 PR 打开。</div>
     </div>
+
+    <div class="settings-group-title">工作流</div>
     <div class="panel settings-section"><h3>⚡ 快捷键设置</h3>
       <div class="form-group">
         <label>🌐 全局搜索项目</label>
@@ -1827,6 +1833,9 @@ a{color:var(--blue);text-decoration:none}
         <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。⚠️ 重启软件生效。</div>
       </div>
     </div>
+    <div class="panel settings-section"><h3>👤 分集默认</h3>
+      <div class="form-group"><label>建议剪辑师名字 (每行一个)</label><textarea id="cfgNames"></textarea></div>
+    </div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>📦 部门交付模板</h3>
       <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
         项目状态改为「待交付」时，会把对应的模板文件夹复制到项目目录。不同部门可用不同模板。<br>
@@ -1841,46 +1850,41 @@ a{color:var(--blue);text-decoration:none}
         <span style="font-size:11px;color:var(--text-sec)">没配置时默认用全局交付目录</span>
       </div>
     </div>
+
+    <div class="settings-group-title">通知与提示音</div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>🔔 通知测试</h3>
       <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
         工作台在质检完成 / 成片回传完成 / 交付完成 / 剪辑同步完成时会自动发通知。<br>
         这里可以手动触发一条，确认通知到底能不能弹出来。
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-sm btn-primary" onclick="testNotify('toast')">📢 测试系统通知</button>
-        <button class="btn btn-sm" onclick="testNotify('bubble')" style="background:#1e1e20;color:#fff;border-color:#1e1e20">💬 测试软件浮窗</button>
+        <button class="btn btn-sm btn-primary" onclick="testNotify('bubble')">💬 测试通知（推荐）</button>
+        <button class="btn btn-sm" onclick="testNotify('toast')">📢 测试系统通知</button>
         <button class="btn btn-sm" onclick="testNotify('both')">🔔 两个都发</button>
       </div>
       <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border,#e5e5ea)">
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
-          <b style="font-size:12.5px">🎵 提示音设置</b>
-          <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
-            <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
-          </label>
-          <span style="font-size:12px;color:var(--text-sec)">音量</span>
-          <input type="range" id="sndVolume" min="10" max="100" value="70" style="width:110px"
-                 oninput="document.getElementById('sndVolumeVal').textContent=this.value+'%'">
-          <span id="sndVolumeVal" style="font-size:11px;color:var(--text-sec);width:34px">70%</span>
-        </div>
-        <div id="sndRows" style="font-size:12px;color:var(--text-sec)">正在加载提示音配置...</div>
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">💾 保存提示音设置</button>
-          <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
-        </div>
+    </div>
+    <div class="panel settings-section" style="grid-column:1/-1"><h3>🎵 提示音设置</h3>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+        按通知类型自选音型，点「▶ 试听」立刻听效果。改完记得保存。
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:8px 12px;background:#f7f8fa;border-radius:8px">
+        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+          <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
+        </label>
+        <span style="font-size:12px;color:var(--text-sec)">音量</span>
+        <input type="range" id="sndVolume" min="10" max="100" value="70" style="width:110px"
+               oninput="document.getElementById('sndVolumeVal').textContent=this.value+'%'">
+        <span id="sndVolumeVal" style="font-size:11px;color:var(--text-sec);width:34px">70%</span>
+      </div>
+      <div id="sndRows" style="font-size:12px;color:var(--text-sec)">正在加载提示音配置...</div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">💾 保存提示音设置</button>
+        <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
       </div>
     </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>👤 分集默认</h3>
-      <div class="form-group"><label>建议剪辑师名字 (每行一个)</label><textarea id="cfgNames"></textarea></div>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>💾 数据备份</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份数据库到 data/backups/（保留 7 份），也可手动备份或从历史备份恢复。</div>
-      <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">🛡️ 打开备份/恢复</button>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>📴 离线只读模式</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
-      <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">📴 切换离线模式</button>
-    </div>
+
+    <div class="settings-group-title">数据与规则</div>
     <div class="panel settings-section" style="grid-column:1/-1"><h3>💰 提成规则</h3>
       <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">卡前/卡后/助理/组长的提成计算方法。此处修改与「提成工具」共用同一份配置（plugins/commission/config.json），改完两边同时生效。金额单位：元，集数单位：集。</div>
       <div id="commissionRulesBox" style="display:flex;flex-direction:column;gap:10px"></div>
@@ -1889,6 +1893,14 @@ a{color:var(--blue);text-decoration:none}
         <button class="btn btn-sm" onclick="loadCommissionRules()">↻ 重新载入</button>
         <span id="commissionRulesStatus" style="font-size:12px;color:var(--text-sec)"></span>
       </div>
+    </div>
+    <div class="panel settings-section" style="grid-column:1/-1"><h3>💾 数据备份</h3>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份数据库到 data/backups/（保留 7 份），也可手动备份或从历史备份恢复。</div>
+      <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">🛡️ 打开备份/恢复</button>
+    </div>
+    <div class="panel settings-section" style="grid-column:1/-1"><h3>📴 离线只读模式</h3>
+      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
+      <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">📴 切换离线模式</button>
     </div>
     <div class="panel settings-section" style="grid-column:1/-1">
       <h3>🚫 已忽略项目（误删恢复）</h3>
@@ -1907,9 +1919,7 @@ a{color:var(--blue);text-decoration:none}
       <button class="btn btn-primary" onclick="saveConfig()">🔄 保存设置</button>
     </div>
   </div>
-</div>
-  <!-- ===== 工具箱 ===== -->
-  <div class="tab-panel" id="tab-nameplate">
+<div class="tab-panel" id="tab-nameplate">
     <div class="tb-wrap">
       <!-- 顶部 Hero -->
       <div class="tb-hero">
