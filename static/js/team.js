@@ -314,6 +314,8 @@ async function loadConfig(){
       await loadDeliveryTemplates(cfg.delivery_templates || [], _depts);
     }catch(_e){ await loadDeliveryTemplates(cfg.delivery_templates || [], []); }
   }catch(e){}
+  // 加载提示音配置（音型映射 + 音量）
+  try{ await loadSoundConfig(); }catch(_){}
   // 加载 NAS 路径列表（组内 + 制作部）
   try{ await loadNasPaths(); }catch(_){}
   // 加载「已忽略项目」清单（误删恢复）
@@ -851,6 +853,65 @@ async function testSound(kind){
   try{
     await fetch('/api/_self/sound_test?kind=' + encodeURIComponent(kind), { method:'POST' });
   }catch(e){}
+}
+
+var _sndPatterns = [];
+
+async function loadSoundConfig(){
+  var box = document.getElementById('sndRows');
+  try{
+    var d = await api('GET', '/api/_self/notify_sound');
+    if(!d || !d.ok){ if(box) box.textContent = '提示音配置加载失败'; return; }
+    _sndPatterns = d.patterns || [];
+    var cfg = d.config || {};
+    var map = cfg.map || {};
+    var en = document.getElementById('sndEnabled');
+    if(en) en.checked = cfg.enabled !== false;
+    var vol = document.getElementById('sndVolume');
+    var vv = document.getElementById('sndVolumeVal');
+    var v = Math.round(((cfg.volume == null) ? 0.7 : cfg.volume) * 100);
+    if(vol) vol.value = v;
+    if(vv) vv.textContent = v + '%';
+    var rows = (d.kinds || []).map(function(k){
+      var opts = _sndPatterns.map(function(p){
+        return '<option value="' + p.id + '"' + (map[k.id] === p.id ? ' selected' : '') + '>' + p.label + '</option>';
+      }).join('');
+      return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">'
+        + '<span style="width:104px;flex:0 0 104px">' + k.label + '</span>'
+        + '<select class="snd-sel" data-kind="' + k.id + '" style="flex:1;padding:5px 8px;border:1px solid var(--border,#e5e5ea);border-radius:6px;font-size:12px">' + opts + '</select>'
+        + '<button class="btn btn-sm" onclick="previewSound(this)">▶ 试听</button>'
+        + '</div>';
+    }).join('');
+    if(box) box.innerHTML = rows || '无可用音型';
+  }catch(e){
+    if(box) box.textContent = '提示音配置加载失败: ' + (e.message || e);
+  }
+}
+
+function previewSound(btn){
+  var sel = btn.parentNode.querySelector('.snd-sel');
+  var p = sel ? sel.value : 'up2';
+  fetch('/api/_self/sound_test?pattern=' + encodeURIComponent(p), { method:'POST' }).catch(function(){});
+}
+
+async function saveSoundConfig(){
+  var map = {};
+  document.querySelectorAll('.snd-sel').forEach(function(s){
+    map[s.getAttribute('data-kind')] = s.value;
+  });
+  var en = document.getElementById('sndEnabled');
+  var vol = document.getElementById('sndVolume');
+  try{
+    var d = await api('POST', '/api/_self/notify_sound', {
+      enabled: en ? !!en.checked : true,
+      volume: vol ? ((parseInt(vol.value, 10) || 70) / 100) : 0.7,
+      map: map
+    });
+    if(d && d.ok && typeof toast === 'function') toast('✅ 提示音设置已保存', 'success');
+    else if(typeof toast === 'function') toast('保存失败', 'error');
+  }catch(e){
+    if(typeof toast === 'function') toast('保存失败: ' + e.message, 'error');
+  }
 }
 
 async function testNotify(kind){

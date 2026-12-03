@@ -1853,14 +1853,20 @@ a{color:var(--blue);text-decoration:none}
       </div>
       <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border,#e5e5ea)">
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:6px">🎵 试听各类提示音（每种状态一个音型，听旋律就能分辨）：</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button class="btn btn-sm" onclick="testSound('qa')">🔍 质检完成</button>
-          <button class="btn btn-sm" onclick="testSound('deliver')">📦 回传完成</button>
-          <button class="btn btn-sm" onclick="testSound('delivery')">🎬 交付完成</button>
-          <button class="btn btn-sm" onclick="testSound('sync')">✂️ 剪辑同步</button>
-          <button class="btn btn-sm" onclick="testSound('done')">✅ 普通完成</button>
-          <button class="btn btn-sm" onclick="testSound('error')" style="color:#c5221f;border-color:#f5c6c4">⚠️ 失败</button>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+          <b style="font-size:12.5px">🎵 提示音设置</b>
+          <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
+          </label>
+          <span style="font-size:12px;color:var(--text-sec)">音量</span>
+          <input type="range" id="sndVolume" min="10" max="100" value="70" style="width:110px"
+                 oninput="document.getElementById('sndVolumeVal').textContent=this.value+'%'">
+          <span id="sndVolumeVal" style="font-size:11px;color:var(--text-sec);width:34px">70%</span>
+        </div>
+        <div id="sndRows" style="font-size:12px;color:var(--text-sec)">正在加载提示音配置...</div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">💾 保存提示音设置</button>
+          <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
         </div>
       </div>
     </div>

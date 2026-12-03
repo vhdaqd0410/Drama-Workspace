@@ -1463,23 +1463,95 @@ def _accent_for(title):
     return "#0a84ff"
 
 
-# 各类通知的提示音音型：[(频率Hz, 时长ms, 间隔ms), ...]
-# 设计原则：用旋律轮廓区分，不用音色——听“上/下、快/慢、长/短”就能分辨
-_SOUND_SPECS = {
-    # 质检完成：三个音上行，最后一个高音拖长（较“叮”）
-    "qa":       [(659, 110, 28), (880, 110, 28), (1047, 190, 0)],
-    # 回传完成：三个音匀速上行，干净利落
-    "deliver":  [(523, 90, 20), (659, 90, 20), (784, 170, 0)],
-    # 交付完成：四个音一路爬升，最“隆重”
-    "delivery": [(523, 78, 14), (659, 78, 14), (784, 78, 14), (1047, 210, 0)],
-    # 剪辑同步：两个音短促上跳，很轻
-    "sync":     [(784, 75, 22), (1047, 140, 0)],
-    # 失败/错误：三个音下行，音低、沉、间隔长
-    "error":    [(392, 150, 34), (311, 150, 34), (233, 240, 0)],
-    # 普通完成：两个音上行
-    "done":     [(784, 100, 24), (988, 180, 0)],
-    "default":  [(880, 120, 0)],
+# 音型库：[(频率Hz, 时长ms, 间隔ms), ...]
+_SOUND_PATTERNS = {
+    "up2":     [(784, 100, 24), (988, 180, 0)],
+    "up3":     [(523, 90, 20), (659, 90, 20), (784, 170, 0)],
+    "up3long": [(659, 110, 28), (880, 110, 28), (1047, 190, 0)],
+    "up4":     [(523, 78, 14), (659, 78, 14), (784, 78, 14), (1047, 210, 0)],
+    "down2":   [(659, 120, 26), (440, 200, 0)],
+    "down3":   [(392, 150, 34), (311, 150, 34), (233, 240, 0)],
+    "tick2":   [(784, 75, 22), (1047, 140, 0)],
+    "bell":    [(1047, 320, 0)],
+    "chime":   [(523, 300, 0), (784, 300, 0)],
+    "alert":   [(880, 70, 40), (880, 70, 40), (880, 150, 0)],
+    "soft":    [(440, 140, 30), (523, 220, 0)],
 }
+
+_PATTERN_LABELS = {
+    "up2": "双音上行（轻）",
+    "up3": "三音上行",
+    "up3long": "三音上行 + 高音拖长",
+    "up4": "四音爬升（隆重）",
+    "down2": "双音下行",
+    "down3": "三音下行（低沉）",
+    "tick2": "短促双击",
+    "bell": "单音铃",
+    "chime": "双音铃",
+    "alert": "急促三连",
+    "soft": "柔和双音",
+}
+
+# 通知类型 → 中文名
+_SOUND_KINDS = {
+    "qa": "🔍 质检完成",
+    "deliver": "📦 回传完成",
+    "delivery": "🎬 交付完成",
+    "sync": "✂️ 剪辑同步",
+    "done": "✅ 普通完成",
+    "error": "⚠️ 失败/错误",
+}
+
+_DEFAULT_SOUND_MAP = {
+    "qa": "up3long",
+    "deliver": "up3",
+    "delivery": "up4",
+    "sync": "tick2",
+    "done": "up2",
+    "error": "down3",
+}
+
+
+def _sound_cfg_path():
+    root = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(root, "data", "notify_sound.json")
+
+
+def _load_sound_cfg():
+    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP)}
+    try:
+        import json
+        p = _sound_cfg_path()
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                if isinstance(d.get("enabled"), bool):
+                    base["enabled"] = d["enabled"]
+                try:
+                    base["volume"] = max(0.0, min(1.0, float(d.get("volume", 0.7))))
+                except Exception:
+                    pass
+                if isinstance(d.get("map"), dict):
+                    for k, v in d["map"].items():
+                        if k in _DEFAULT_SOUND_MAP and v in _SOUND_PATTERNS:
+                            base["map"][k] = v
+    except Exception:
+        pass
+    return base
+
+
+def _save_sound_cfg(cfg):
+    try:
+        import json
+        p = _sound_cfg_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        print(f"[sound] 保存失败: {e}")
+        return False
 
 
 def _sound_kind_for(title):
@@ -1496,24 +1568,27 @@ def _sound_kind_for(title):
         return "sync"
     if "完成" in s:
         return "done"
-    return "default"
+    return "done"
 
 
-def _ensure_sound(kind):
-    """生成（并缓存）一个 wav 提示音，返回路径。无外部依赖。"""
+def _ensure_sound(pattern, volume=0.7):
+    """按音型 + 音量生成（并缓存）一个 wav，返回路径。无外部依赖。"""
     import math
     import struct
     import wave
 
     root = os.path.dirname(os.path.abspath(__file__))
     sdir = os.path.join(root, "data", "sounds")
-    path = os.path.join(sdir, "notify_%s.wav" % kind)
+    vpct = int(round(max(0.05, min(1.0, volume)) * 100))
+    name = "p_%s_v%d.wav" % (pattern, vpct)
+    path = os.path.join(sdir, name)
     if os.path.isfile(path) and os.path.getsize(path) > 1000:
         return path
-    spec = _SOUND_SPECS.get(kind) or _SOUND_SPECS["default"]
-    os.makedirs(sdir, exist_ok=True)
 
+    spec = _SOUND_PATTERNS.get(pattern) or _SOUND_PATTERNS["up2"]
+    os.makedirs(sdir, exist_ok=True)
     rate = 22050
+    amp = 15000 * max(0.05, min(1.0, volume))
     frames = []
     for freq, dur_ms, gap_ms in spec:
         n = int(rate * dur_ms / 1000.0)
@@ -1526,11 +1601,10 @@ def _ensure_sound(kind):
             elif i > n - fade_out:
                 env = max(0.0, (n - i) / float(fade_out))
             t = i / float(rate)
-            # 加两个谐波，让音色更接近“铃”而不是纯正弦
             w = (math.sin(2 * math.pi * freq * t)
                  + 0.28 * math.sin(4 * math.pi * freq * t)
                  + 0.12 * math.sin(6 * math.pi * freq * t))
-            v = int(15000 * env * w)
+            v = int(amp * env * w)
             frames.append(max(-32767, min(32767, v)))
         frames.extend([0] * int(rate * gap_ms / 1000.0))
 
@@ -1542,22 +1616,34 @@ def _ensure_sound(kind):
     return path
 
 
-def _play_notify_sound(kind="default"):
-    """播放对应类型的提示音（Python 端，后台也能响）。"""
+def _play_pattern(pattern, volume=0.7):
     try:
         import winsound
     except Exception:
-        return
+        return False
     try:
-        p = _ensure_sound(kind)
+        p = _ensure_sound(pattern, volume)
         winsound.PlaySound(p, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-        return
+        return True
     except Exception as e:
-        print(f"[sound] 播放失败({kind}): {e}")
+        print(f"[sound] 播放失败({pattern}): {e}")
     try:
-        winsound.MessageBeep(winsound.MB_ICONASTERISK if kind != "error" else winsound.MB_ICONHAND)
+        winsound.MessageBeep(winsound.MB_ICONASTERISK)
     except Exception:
         pass
+    return False
+
+
+def _play_notify_sound(kind="done"):
+    """按用户配置播放对应类型的提示音。"""
+    try:
+        cfg = _load_sound_cfg()
+        if not cfg.get("enabled", True):
+            return
+        pattern = (cfg.get("map") or {}).get(kind) or _DEFAULT_SOUND_MAP.get(kind) or "up2"
+        _play_pattern(pattern, cfg.get("volume", 0.7))
+    except Exception as e:
+        print(f"[sound] 通知音异常: {e}")
 
 
 def _spawn_bubble(root, title, message, duration_ms, active):
@@ -1566,7 +1652,6 @@ def _spawn_bubble(root, title, message, duration_ms, active):
     import time as _t
 
     accent = _accent_for(title)
-    # 先响一声（与弹窗同步，按通知类型选音型）
     try:
         _play_notify_sound(_sound_kind_for(title))
     except Exception:
@@ -1841,14 +1926,52 @@ def _register_quit_api(flask_app):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
-    # 调试：试听某类提示音 ?kind=qa|deliver|delivery|sync|error|done|default
+    # 提示音配置：读 / 保存
+    @flask_app.route("/api/_self/notify_sound", methods=["GET", "POST"])
+    def _api_notify_sound():
+        try:
+            from flask import jsonify, request as _rq
+            if _rq.method == "POST":
+                body = _rq.get_json(silent=True) or {}
+                cfg = _load_sound_cfg()
+                if isinstance(body.get("enabled"), bool):
+                    cfg["enabled"] = body["enabled"]
+                if "volume" in body:
+                    try:
+                        cfg["volume"] = max(0.0, min(1.0, float(body["volume"])))
+                    except Exception:
+                        pass
+                if isinstance(body.get("map"), dict):
+                    for k, v in body["map"].items():
+                        if k in _DEFAULT_SOUND_MAP and v in _SOUND_PATTERNS:
+                            cfg["map"][k] = v
+                _save_sound_cfg(cfg)
+                return jsonify({"ok": True, "config": cfg})
+            cfg = _load_sound_cfg()
+            return jsonify({
+                "ok": True,
+                "config": cfg,
+                "patterns": [{"id": k, "label": v} for k, v in _PATTERN_LABELS.items()],
+                "kinds": [{"id": k, "label": v} for k, v in _SOUND_KINDS.items()],
+            })
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 调试：试听提示音 ?kind=qa（按配置） 或 ?pattern=up3（指定音型预览）
     @flask_app.route("/api/_self/sound_test", methods=["POST", "GET"])
     def _api_self_sound_test():
         try:
             from flask import jsonify, request as _rq
-            kind = (_rq.args.get("kind") or "default").strip()
-            if kind not in _SOUND_SPECS:
-                kind = "default"
+            pattern = (_rq.args.get("pattern") or "").strip()
+            if pattern:
+                if pattern not in _SOUND_PATTERNS:
+                    pattern = "up2"
+                cfg = _load_sound_cfg()
+                _play_pattern(pattern, cfg.get("volume", 0.7))
+                return jsonify({"ok": True, "pattern": pattern})
+            kind = (_rq.args.get("kind") or "done").strip()
+            if kind not in _SOUND_KINDS:
+                kind = "done"
             _play_notify_sound(kind)
             return jsonify({"ok": True, "kind": kind})
         except Exception as e:
