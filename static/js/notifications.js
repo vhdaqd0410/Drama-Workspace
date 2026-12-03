@@ -71,6 +71,39 @@ function notifRow(inner, name, actions){
 function renderNotifBody(body){
   const d = window._notifData || {};
   let html = '';
+
+  // 最近完成事件（质检/回传/交付/剪辑）—— 用户真正关心的
+  const evs = Array.isArray(d.events) ? d.events : [];
+  if(evs.length){
+    const STYLE = {
+      qa_done:  {bg:'#fff8e1', fg:'#b45309', ic:'🔍', name:'质检完成'},
+      deliver:  {bg:'#e3f2fd', fg:'#1565c0', ic:'📦', name:'回传完成'},
+      sync:     {bg:'#e0f2f1', fg:'#00695c', ic:'✂️', name:'剪辑同步'}
+    };
+    html += '<div style="margin-bottom:16px"><div style="font-size:12px;font-weight:600;color:#0071e3;margin-bottom:6px">🔔 最近完成 ('+evs.length+')</div>';
+    evs.forEach(function(ev){
+      const st = STYLE[ev.type] || {bg:'#f0f0f5', fg:'#6b7280', ic:'ℹ️', name:'事件'};
+      const isErr = (ev.status === 'error');
+      const bg = isErr ? '#fdecea' : st.bg;
+      const fg = isErr ? '#b3261e' : st.fg;
+      const title = ev.title || st.name;
+      const go = ev.project ? 'onclick="jumpToProject(\'' + jsq(ev.project) + '\')"' : '';
+      html += '<div style="padding:9px 12px;background:'+bg+';border:1px solid rgba(0,0,0,.06);border-radius:9px;margin-bottom:6px;font-size:13px;cursor:'+(ev.project?'pointer':'default')+'" '+go+'>'
+        + '<div style="display:flex;align-items:center;gap:6px">'
+        +   '<span>'+st.ic+'</span>'
+        +   '<b style="color:'+fg+'">'+escHtml(title)+'</b>'
+        +   '<span style="margin-left:auto;font-size:11px;color:#a1a1a6">'+escHtml(String(ev.time||'').slice(5,16))+'</span>'
+        + '</div>'
+        + '<div style="font-size:12px;color:#555;margin-top:3px;word-break:break-all">'+escHtml(ev.project||'')+'</div>'
+        + (ev.detail ? '<div style="font-size:11.5px;color:#86868b;margin-top:2px">'+escHtml(ev.detail)+'</div>' : '')
+        + (ev.type==='qa_done' && ev.has_report
+            ? '<div style="margin-top:6px"><button class="btn btn-sm" onclick="event.stopPropagation();openQaReportFor(\''+jsq(ev.project||'')+'\')">📄 查看报告</button></div>'
+            : '')
+        + '</div>';
+    });
+    html += '</div>';
+  }
+
   html += notifGroup('⚠️ 逾期交付 ('+ (d.today||'') +')', '#c5221f', d.overdue, function(p){
     return notifRow('<b>'+escHtml(p.name)+'</b> <span style="color:#c5221f;font-size:11px;margin-left:6px">逾期 '+escHtml(p.date)+'</span>'+(p.department?'<div style="font-size:11px;color:#86868b">'+escHtml(p.department)+'</div>':''), p.name,
       '<button class="btn btn-sm" onclick="notifReschedule(\''+jsq(p.name||'')+'\',\''+jsq(p.date)+'\')">🗓 改期</button>'

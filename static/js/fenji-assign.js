@@ -837,6 +837,8 @@ async function syncAssign(){
     await loadProjects();
     fjMaybeSaveHist();
   }catch(e){ toast('同步失败: '+e.message,'error'); return; }
+  // 同步后把分集页恢初始（用户要求：不同保留上一轮内容）
+  fjResetAfterSync();
   // 问题2：同步后自动把项目状态改为"剪辑中"
   try{
     await api('POST','/api/project/'+encodeURIComponent(project)+'/custom_status',{custom_status:'剪辑中'});
@@ -967,6 +969,39 @@ async function fjDetectTotal(){
   }catch(e){ toast('自动获取失败: ' + e.message, 'error'); }
 }
 
+// ===== 同步完成后把分集页恢复到初始状态（不保留上一轮的分集内容）=====
+// 用户要求：点完同步就回到干净页面，下次进来直接选新项目，不要看到上一轮的数据。
+function fjResetAfterSync(){
+  try{
+    // 项目选择与搜索
+    var sel = document.getElementById('fjProject'); if(sel) sel.value = '';
+    var search = document.getElementById('fjProjectSearch'); if(search) search.value = '';
+    // 集数回默认
+    var tot = document.getElementById('fjTotal'); if(tot) tot.value = 70;
+    // 分配表与预览
+    var body = document.getElementById('fjAllocBody'); if(body) body.innerHTML = '';
+    var empty = document.getElementById('fjTableEmpty'); if(empty) empty.style.display = '';
+    var prev = document.getElementById('fjPreview');
+    if(prev) prev.innerHTML = '完成分配后将在此显示预览';
+    var stats = document.getElementById('fjStats'); if(stats) stats.innerHTML = '';
+    var val = document.getElementById('fjValidation');
+    if(val){ val.style.display = 'none'; val.innerHTML = ''; }
+    var adj = document.getElementById('fjAdjustBar'); if(adj) adj.style.display = 'none';
+    // 头尾分
+    var ht = document.getElementById('fjHeadTailOn'); if(ht) ht.checked = false;
+    var htp = document.getElementById('fjHeadTailPerson'); if(htp) htp.value = '';
+    // 内存状态（人员/区间）
+    try{ if(typeof fjSelected !== 'undefined') fjSelected = []; }catch(_){}
+    try{ if(typeof fjRanges !== 'undefined') fjRanges = {}; }catch(_){}
+    // 人员 chip 全部取消
+    if(typeof fjClearAll === 'function'){ try{ fjClearAll(); }catch(_){} }
+    // 清掉会话记忆，否则下次进来又会恢复上一轮
+    try{ if(typeof FJ_KEY_SESSION !== 'undefined') localStorage.removeItem(FJ_KEY_SESSION); }catch(_){}
+    // 强制下次进分集页重新拉一次项目列表
+    window._fjLastLoadTs = 0;
+  }catch(_){}
+}
+
 // ===== 同步到工作台（一键三合一）：复制结果 → 追加到目标 → 同步到工作台 =====
 async function fjSyncToWorkbench(){
   const project = $('fjProject').value;
@@ -1014,6 +1049,9 @@ async function fjSyncToWorkbench(){
   }catch(_){}
 
   toast('✅ 复制成功 · 同步成功','success');
+
+  // 同步完就把分集页恢复初始，别让上一轮内容留在那
+  fjResetAfterSync();
 
   // 5) 跳转项目看板 + 定位卡片 + 高亮动画（复用搜索定位动画）
   try{

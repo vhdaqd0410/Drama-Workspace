@@ -1122,6 +1122,25 @@ def _apply_startup_settings():
             print("[startup] 按设置自动扫描 NAS...")
             _trigger_api("scan")
         threading.Thread(target=_scan, daemon=True).start()
+
+    # 剪辑师视图预热：该接口要逐个项目扫 NAS 成片目录，首次要十几秒，
+    # 用户点开只看到「加载剪辑师视图...」。启动后后台先跑一遍把缓存填满，
+    # 之后打开就是 0.2 秒。
+    def _warm_editor():
+        time.sleep(4)
+        try:
+            import urllib.request
+            key = _api_secret()
+            headers = {"X-API-KEY": key} if key else {}
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{_SERVER_PORT}/api/editor/view", headers=headers)
+            t0 = time.time()
+            with urllib.request.urlopen(req, timeout=300) as r:
+                r.read()
+            print(f"[startup] 剪辑师视图缓存预热完成（{time.time()-t0:.1f}s）")
+        except Exception as e:
+            print(f"[startup] 剪辑师视图预热失败: {e}")
+    threading.Thread(target=_warm_editor, daemon=True).start()
     # 最小化到托盘：仅开机自启时执行（延迟到窗口创建完成后）
     if min_tray and _is_autostart:
         def _min():
@@ -1461,6 +1480,26 @@ def _register_quit_api(flask_app):
             return jsonify({"ok": True, "sse_clients": published})
         except Exception:
             return '{"ok":true}', 200
+
+    # 把窗口强制调到前台（托盘/后台时用）：质检完成等需要用户立刻看到的事件
+    @flask_app.route("/api/_self/focus", methods=["POST", "GET"])
+    def _api_self_focus():
+        try:
+            from flask import jsonify
+            try:
+                _show_window()
+            except Exception:
+                pass
+            # 再叠一层置前：仅短暂 TOPMOST，避免长期压在其他窗口之上
+            try:
+                hwnd = ctypes.windll.user32.FindWindowW(None, APP_TITLE)
+                if hwnd:
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            return jsonify({"ok": True})
+        except Exception:
+            return '{"ok":false}', 200
 
     # Premiere CEP 面板跳转定位：先唤回窗口（托盘/最小化时），再广播 SSE jump 事件
     @flask_app.route("/api/_self/jump", methods=["POST", "GET"])

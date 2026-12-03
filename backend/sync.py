@@ -885,13 +885,24 @@ class SyncMixin:
         with self._lock:
             if cache_key in self._output_dir_cache:
                 cached = self._output_dir_cache[cache_key]
-                # 校验缓存路径仍存在；若全部失效则重新扫描（项目可能已移动/删除）
+                # 校验节流：缓存命中时逐个 os.path.isdir 是 NAS 上的天文数字往返
+                # （几百项目 × 几个目录，每次 ~100ms，累计 40s），所以同 key 60 秒内
+                # 直接信任缓存，不再验证路径存活。
+                _ts_map = getattr(self, "_output_dir_check_ts", None)
+                if _ts_map is None:
+                    _ts_map = {}
+                    self._output_dir_check_ts = _ts_map
+                _last_check = _ts_map.get(cache_key, 0)
+                if cached and (time.time() - _last_check) < 60:
+                    return cached
                 if cached:
                     alive = [d for d in cached if os.path.isdir(d)]
+                    _ts_map[cache_key] = time.time()
                     if alive == cached:
                         return cached
                 # 缓存失效，重新扫描
                 self._output_dir_cache.pop(cache_key, None)
+                _ts_map.pop(cache_key, None)
 
         dir_name = self._get_output_dir_name(project_name)
         dirs = find_dir_recursive(base_path, dir_name)
@@ -989,6 +1000,11 @@ class SyncMixin:
 
     def _sse_publish(self, event):
         """向所有 SSE 客户端广播事件。无客户端时静默。"""
+        # 先记通知流水（完成类事件），即使当前没开页面也不能丢
+        try:
+            self._record_notify_event(event)
+        except Exception:
+            pass
         try:
             import json as _json
             clients = getattr(self, "_sse_clients", None)
@@ -1002,6 +1018,88 @@ class SyncMixin:
                     pass
         except Exception:
             pass
+
+    # ============================================================
+    # 通知流水（完成类事件）
+    # ============================================================
+    _NOTIFY_EVENT_MAX = 200
+
+    def _notify_event_file(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(root, "data", "notify_events.json")
+
+    def _load_notify_events(self):
+        try:
+            p = self._notify_event_file()
+            if os.path.isfile(p):
+                import json as _json
+                with open(p, "r", encoding="utf-8") as f:
+                    d = _json.load(f)
+                if isinstance(d, list):
+                    return d[-self._NOTIFY_EVENT_MAX:]
+        except Exception:
+            pass
+        return []
+
+    def _save_notify_events(self, lst):
+        try:
+            p = self._notify_event_file()
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            import json as _json
+            with open(p, "w", encoding="utf-8") as f:
+                _json.dump(lst[-self._NOTIFY_EVENT_MAX:], f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _record_notify_event(self, event):
+        """只记录用户真正关心的完成类事件，供通知中心展示。"""
+        t = (event or {}).get("type")
+        if t not in ("qa_done", "deliver", "sync"):
+            return
+        status = event.get("status") or ("done" if t == "qa_done" else "")
+        if t in ("deliver", "sync") and status not in ("done", "error"):
+            return
+        project = event.get("project") or event.get("project_name") or ""
+        item = {
+            "type": t,
+            "project": project,
+            "status": status,
+            "ts": time.time(),
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        if t == "qa_done":
+            item["title"] = "质检完成"
+            item["detail"] = "通过 %s / 警告 %s / 失败 %s" % (
+                event.get("passed", 0), event.get("warnings", 0), event.get("failed", 0))
+            item["has_report"] = bool(event.get("has_report"))
+            if (event.get("failed") or 0) > 0:
+                item["status"] = "warn"
+        elif t == "deliver":
+            item["title"] = "成片回传完成" if status == "done" else "回传失败"
+            item["detail"] = "回传完成" if status == "done" else "回传失败"
+        elif t == "sync":
+            item["title"] = "剪辑同步完成" if status == "done" else "同步失败"
+            item["detail"] = "剪辑同步完成" if status == "done" else "同步失败"
+        lst = getattr(self, "_notify_events", None)
+        if lst is None:
+            lst = self._load_notify_events()
+        lst.append(item)
+        if len(lst) > self._NOTIFY_EVENT_MAX:
+            lst = lst[-self._NOTIFY_EVENT_MAX:]
+        self._notify_events = lst
+        self._save_notify_events(lst)
+
+    def get_notify_events(self, limit=50):
+        """返回最近的完成类事件（新的在前）。"""
+        lst = getattr(self, "_notify_events", None)
+        if lst is None:
+            lst = self._load_notify_events()
+            self._notify_events = lst
+        try:
+            return list(reversed(lst))[:int(limit)]
+        except Exception:
+            return []
+
 
     # ============================================================
     # NAS 可达性健康检查

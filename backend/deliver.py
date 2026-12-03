@@ -1835,7 +1835,7 @@ class DeliverMixin:
             _cached = getattr(self, "_episode_status_cache", None)
             if _cached is not None and project_name in _cached:
                 _ts, _res = _cached[project_name]
-                ttl = getattr(self, "_episode_status_ttl", 25.0)
+                ttl = getattr(self, "_episode_status_ttl", 600.0)
                 if time.time() - _ts < ttl:
                     return _res
         except Exception:

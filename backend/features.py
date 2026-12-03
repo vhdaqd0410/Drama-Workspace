@@ -1157,6 +1157,14 @@ def register_routes(app, db):
         ]
         overdue.sort(key=lambda x: x.get("date", ""))
         upcoming.sort(key=lambda x: x.get("date", ""))
+        # 完成类事件流水（质检/回传/同步），让通知中心真正有用
+        events = []
+        try:
+            from app import sync_engine as _se
+            if _se is not None:
+                events = _se.get_notify_events(limit=60)
+        except Exception:
+            events = []
         return jsonify({
             "ok": True,
             "today": today,
@@ -1164,6 +1172,7 @@ def register_routes(app, db):
             "today_deliver": today_deliver,
             "upcoming": upcoming,
             "todos": todo_reminders,
+            "events": events,
             "count": len(overdue) + len(today_deliver) + len(upcoming) + len(todo_reminders),
         })
 

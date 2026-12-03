@@ -33,6 +33,84 @@ function toast(msg,type='info'){
   setTimeout(()=>{t.style.opacity='0';t.style.transition='all .3s';setTimeout(()=>t.remove(),300)},3500);
 }
 
+/* ============ 提示音 + 质检完成全局弹窗 ============ */
+// 软件没有托盘气泡，后台时靠 SSE 事件 + 强制唤前置来解决「感知不到」
+function playNotifySound(kind){
+  try{
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    if(!window._notifyAC) window._notifyAC = new AC();
+    var ctx = window._notifyAC;
+    if(ctx.state === 'suspended'){ try{ ctx.resume(); }catch(_){} }
+    var freqs = (kind === 'error') ? [520, 392] : [880, 1175];
+    var t0 = ctx.currentTime;
+    freqs.forEach(function(f, i){
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      gain.gain.setValueAtTime(0.0001, t0 + i * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.18, t0 + i * 0.18 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0 + i * 0.18);
+      osc.stop(t0 + i * 0.18 + 0.18);
+    });
+  }catch(_){}
+}
+
+function openQaReportFor(name){
+  if(!name) return;
+  var path = '/api/project/' + encodeURIComponent(name) + '/qa_report?fmt=html';
+  var u = (typeof _qaApiUrl === 'function') ? _qaApiUrl(path) : path;
+  window.open(u, '_blank');
+}
+
+function _showQaDoneModal(p){
+  p = p || {};
+  var name = p.project || '未命名项目';
+  var passed = parseInt(p.passed) || 0;
+  var warn = parseInt(p.warnings) || 0;
+  var fail = parseInt(p.failed) || 0;
+  var ok = fail === 0;
+  // 1) 先把窗口拉到前台（最小化/托盘时也能看到弹窗）
+  try{ fetch('/api/_self/focus', { method: 'POST' }); }catch(_){}
+  // 2) 提示音
+  playNotifySound(ok ? 'ok' : 'error');
+  // 3) 弹窗
+  var ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:24000;display:flex;align-items:center;justify-content:center';
+  var accent = ok ? '#34c759' : '#ff3b30';
+  ov.innerHTML = '<div style="width:440px;max-width:92vw;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.3)">'
+    + '<div style="padding:18px 20px;background:' + accent + ';color:#fff">'
+    +   '<div style="font-size:17px;font-weight:700">' + (ok ? '✅ 质检完成' : '⚠️ 质检完成（有失败项）') + '</div>'
+    +   '<div style="font-size:12.5px;opacity:.92;margin-top:4px;word-break:break-all">' + escHtml(name) + '</div>'
+    + '</div>'
+    + '<div style="padding:18px 20px">'
+    +   '<div style="display:flex;gap:10px;margin-bottom:16px">'
+    +     '<div style="flex:1;text-align:center;background:#e8f5e9;border-radius:10px;padding:10px 4px"><div style="font-size:20px;font-weight:700;color:#2e7d32">' + passed + '</div><div style="font-size:11px;color:#4b7a52">通过</div></div>'
+    +     '<div style="flex:1;text-align:center;background:#fff8e1;border-radius:10px;padding:10px 4px"><div style="font-size:20px;font-weight:700;color:#b45309">' + warn + '</div><div style="font-size:11px;color:#8a6a35">警告</div></div>'
+    +     '<div style="flex:1;text-align:center;background:#fdecea;border-radius:10px;padding:10px 4px"><div style="font-size:20px;font-weight:700;color:#b3261e">' + fail + '</div><div style="font-size:11px;color:#9a4a44">失败</div></div>'
+    +   '</div>'
+    +   '<div style="display:flex;gap:8px;justify-content:flex-end">'
+    +     '<button class="btn" data-act="close">关闭</button>'
+    +     '<button class="btn" data-act="go">去质检中心</button>'
+    +     '<button class="btn btn-primary" data-act="report">📄 查看质检报告</button>'
+    +   '</div>'
+    + '</div></div>';
+  document.body.appendChild(ov);
+  var close = function(){ try{ ov.remove(); }catch(_){} };
+  ov.addEventListener('click', function(e){
+    var a = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
+    if(e.target === ov || a === 'close'){ close(); }
+    else if(a === 'report'){ openQaReportFor(name); close(); }
+    else if(a === 'go'){ close(); try{ switchTab('qa'); }catch(_){} }
+  });
+  // 自动关闭（30 秒），避免一直挡着
+  setTimeout(function(){ if(document.body.contains(ov)) close(); }, 30000);
+}
+
 /* ============ 桌面版 SSE 实时通知 ============ */
 let _sseSource=null;
 function initDesktopSSE(){
@@ -51,9 +129,11 @@ function initDesktopSSE(){
         } else if(payload.type==='sync'){
           // 同步进度事件 → 更新卡片进度显示 + 完成后刷新
           if(payload.status==='done'){
-            toast('✅ '+payload.project+' 同步完成','success');
+            playNotifySound('ok');
+            toast('✅ '+payload.project+' 剪辑/同步完成','success');
             _scheduleSseRefresh();
           } else if(payload.status==='error'){
+            playNotifySound('error');
             toast('❌ '+payload.project+' 同步失败','error');
             _scheduleSseRefresh();
           } else {
@@ -64,20 +144,27 @@ function initDesktopSSE(){
           if(payload.status==='start'){
             toast('📤 '+payload.project+' 开始回传','info');
           } else if(payload.status==='done'){
+            playNotifySound('ok');
             toast('✅ '+payload.project+' 回传完成','success');
-            // 000交付整目录回传（deliver_to_production）：完成时项目会被自动归档
-            // 到 00已完成，前端轮询 /api/projects 会找不到 target 而无法弹窗，
-            // 因此这里由 SSE 事件直接触发回传完成弹窗（指向制作部 000交付 目录）。
-            if(payload.mode === 'delivery'){
-              setTimeout(function(){
-                if(typeof _showDeliverDoneModal === 'function'){
-                  // 传递 mode，让弹窗用 POST 精确定位本次回传的交付目录
-                  _showDeliverDoneModal(payload.project, { mode:'delivery', subpath:'', folder:'' });
-                }
-              }, 300);
-            }
+            // 回传完成一律弹窗（含整目录交付）：后台/托盘时也能知道
+            setTimeout(function(){
+              if(typeof _showDeliverDoneModal === 'function'){
+                try{
+                  _showDeliverDoneModal(payload.project, {
+                    mode: payload.mode || '', subpath:'', folder:''
+                  });
+                }catch(_){}
+              }
+            }, 300);
           } else if(payload.status==='error'){
+            playNotifySound('error');
             toast('❌ '+payload.project+' 回传失败','error');
+          }
+          _scheduleSseRefresh();
+        } else if(payload.type==='qa_done'){
+          // 质检完成：不管当前停在哪一页都要弹窗 + 可看报告
+          if(typeof _showQaDoneModal === 'function'){
+            try{ _showQaDoneModal(payload); }catch(_){}
           }
           _scheduleSseRefresh();
         } else if(payload.type==='search'){
@@ -459,7 +546,16 @@ function jumpToProject(name){
       if(window._fjSkipAutoLoadUntil && Date.now() < window._fjSkipAutoLoadUntil) _skipLoad = true;
     }catch(_){}
     if(!window._fjPendingTarget && !_skipLoad){
-      loadFenjiProjects();
+      // 切回分集页不重复拉数据：项目下拉已有选项且距上次加载不超 60 秒时直接复用，
+      // 避免每次切页都拉 /api/team/members + /api/projects/light 并重建 DOM，造成卡顿。
+      var _now = Date.now();
+      var _sel = document.getElementById('fjProject');
+      var _loaded = !!(_sel && _sel.options && _sel.options.length > 1);
+      var _fresh = window._fjLastSwitchLoad && (_now - window._fjLastSwitchLoad) < 60000;
+      if(!(_loaded && _fresh)){
+        window._fjLastSwitchLoad = _now;
+        loadFenjiProjects();
+      }
     }
     if(typeof fjUpdateTplBadge==='function')fjUpdateTplBadge();
     if(typeof fjUpdateTargetBadge==='function')fjUpdateTargetBadge();

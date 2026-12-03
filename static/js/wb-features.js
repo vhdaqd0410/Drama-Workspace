@@ -128,12 +128,21 @@
       var el = document.getElementById('editorContent');
       if(!el) return;
       el.innerHTML = '<div style="text-align:center;padding:60px;color:#86868b">⏳ 加载剪辑师视图...</div>';
+      // 首次要逐项目扫 NAS，可能十几秒，5 秒后给个说明避免以为卡死
+      var _slow = setTimeout(function(){
+        var e2 = document.getElementById('editorContent');
+        if(e2 && e2.innerHTML.indexOf('加载剪辑师视图') >= 0){
+          e2.innerHTML = '<div style="text-align:center;padding:60px;color:#86868b">⏳ 正在统计各剪辑师进度...<div style="font-size:12px;margin-top:8px;color:#a1a1a6">首次需要扫描全部项目的成片目录，约 10~20 秒；之后会快得多</div></div>';
+        }
+      }, 5000);
       try{
         var d = await api('GET','/api/editor/view');
+        clearTimeout(_slow);
         if(!d || !d.ok){ el.innerHTML = '<div style="color:#ff3b30">加载失败</div>'; return; }
         this._data = d.editors || [];
         this._render(el);
       }catch(e){
+        clearTimeout(_slow);
         el.innerHTML = '<div style="color:#ff3b30">加载失败: '+escHtml(e.message)+'</div>';
       }
     },

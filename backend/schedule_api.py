@@ -38,10 +38,38 @@ def register_routes(app, db, sync_engine=None):
         projects = db.get_all_projects()
         # 一次性获取 00已完成 目录下的项目名集合，用于把"被手动归档但状态为空"的项目显示为已完成
         completed_names = _completed_dir_names(sync_engine)
+
+        # 1) 串行取 episode_plan（纯 DB 查询，很快）
+        plans = {}
+        for p in projects:
+            _nm = p.get("name") or ""
+            _plan = db.get_episode_plan(_nm)
+            if _plan:
+                plans[_nm] = _plan
+        if not plans:
+            return jsonify({"ok": True, "editors": []})
+
+        # 2) 并发扫盘：每个项目都要读一次 NAS 成片目录，串行要 40s+，
+        #    前端只会卡在「加载剪辑师视图」。DB 是 thread-local 连接 + WAL，可并发。
+        st_map = {}
+        if sync_engine:
+            def _one_status(_n):
+                try:
+                    return _n, sync_engine.get_episode_status(_n)
+                except Exception:
+                    return _n, None
+            try:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=4) as _ex:
+                    for _n, _st in _ex.map(_one_status, list(plans.keys())):
+                        st_map[_n] = _st
+            except Exception:
+                st_map = {}
+
         by_editor = {}
         for p in projects:
             name = p.get("name") or ""
-            plan = db.get_episode_plan(name)
+            plan = plans.get(name)
             if not plan:
                 continue
             # 该剪辑师负责的集号
@@ -51,15 +79,11 @@ def register_routes(app, db, sync_engine=None):
                 if not ed:
                     continue
                 eps_by_editor.setdefault(ed, []).append(int(ep))
-            # 已输出集号（扫描成片目录）
+            # 已输出集号（来自上面的并发预扫描结果）
             present = set()
-            if sync_engine:
-                try:
-                    st = sync_engine.get_episode_status(name)
-                    if st and st.get("ok"):
-                        present = set(st.get("present") or [])
-                except Exception:
-                    present = set()
+            _st = st_map.get(name)
+            if _st and _st.get("ok"):
+                present = set(_st.get("present") or [])
             # 状态：若项目在 00已完成 目录（被手动归档）但 DB 状态为空，则显示为已完成
             status = p.get("custom_status") or ""
             if not status and name in completed_names:

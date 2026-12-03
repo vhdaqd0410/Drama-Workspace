@@ -237,7 +237,15 @@ async function _loadCommissionReport(){
     const {key, dir} = _commissionSort;
     rows = rows.slice().sort(function(a,b){
       let va=a[key], vb=b[key];
-      if(key==='name'||key==='role'){ va=String(va||''); vb=String(vb||''); return dir*(va<vb?-1:va>vb?1:0); }
+      // 角色列按 组长 → 卡前 → 卡后 的业务顺序排，不是按字面串排
+      if(key==='role'){
+        const _rk = {'组长':0, '卡前':1, '卡后':2};
+        let ra = _rk[_dispRole(va)], rb = _rk[_dispRole(vb)];
+        ra = (ra===undefined ? 9 : ra); rb = (rb===undefined ? 9 : rb);
+        if(ra !== rb) return dir*(ra-rb);
+        return String(a.name||'').localeCompare(String(b.name||''));
+      }
+      if(key==='name'){ va=String(va||''); vb=String(vb||''); return dir*(va<vb?-1:va>vb?1:0); }
       va=Number(va||0); vb=Number(vb||0);
       return dir*(va-vb);
     });
@@ -265,14 +273,14 @@ async function _loadCommissionReport(){
         const arrow = key===c.k ? (dir>0?' ▲':' ▼') : '';
         const sortable = c.k !== 'is_complete';
         return '<th style="padding:8px;'+align+';cursor:'+(sortable?'pointer':'default')+';user-select:none" '
-          + (sortable ? 'onclick="commissionSort(\''+c.k+'\')" title="点击排序"' : '')
+          + (sortable ? 'onclick="commissionSort(\''+c.k+'\')" title="'+(c.k==='role'?'按 组长→卡前→卡后 排序':'点击排序')+'"' : '')
           + '>'+c.label+arrow+'</th>';
       }).join('')
       + '</tr></thead><tbody>';
     rows.forEach(r => {
       html += '<tr style="border-bottom:1px solid #f0f0f0">'
         + '<td style="padding:6px 8px">'+escHtml(r.name)+'</td>'
-        + '<td style="padding:6px 8px;color:var(--text-sec)">'+escHtml(_dispRole(r.role))+'</td>'
+        + '<td style="padding:6px 8px;color:var(--text-sec)">'+_roleBadge(r.role)+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+r.episodes+'</td>'
         + '<td style="padding:6px 8px;text-align:right">'+(r.quota||'—')+'</td>'
         + '<td style="padding:6px 8px;text-align:center;color:'+(r.is_complete?'#34c759':'#ff3b30')+'">'+(r.is_complete?'✔':'✘')+'</td>'
@@ -295,6 +303,18 @@ function _dispRole(role){
   if(s.indexOf('一卡') >= 0 || s.indexOf('卡前') >= 0) return '卡前';
   if(s.indexOf('二卡') >= 0 || s.indexOf('卡后') >= 0 || s.indexOf('助理') >= 0) return '卡后';
   return s || '—';
+}
+
+// 角色徽章：与团队成员页同一套配色（组长橙 / 卡前蓝 / 卡后绿）
+function _roleBadge(role){
+  var r = _dispRole(role);
+  var ts = (typeof TEAM_TITLE_STYLE !== 'undefined') ? TEAM_TITLE_STYLE[r] : null;
+  if(!ts){
+    return '<span style="color:var(--text-sec)">'+escHtml(r || '—')+'</span>';
+  }
+  return '<span style="background:'+ts.bg+';color:'+ts.fg+';border:1px solid '+ts.bd
+    + ';padding:1px 8px;border-radius:10px;font-size:10.5px;font-weight:600;white-space:nowrap">'
+    + ts.icon + ' ' + escHtml(r) + '</span>';
 }
 
 // 表头点击排序（功能2）
@@ -392,21 +412,39 @@ function _renderReportHTML(d){
         <th style="padding:8px 10px;text-align:left">项目</th>
         <th style="padding:8px 10px;text-align:left">部门</th>
         <th style="padding:8px 10px;text-align:left">状态</th>
-        <th style="padding:8px 10px;text-align:left">交付</th>
-        <th style="padding:8px 10px;text-align:right">集数</th>
       </tr>
     </thead><tbody>`;
   projects.forEach(p => {
+    const _nm = String(p.name||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
     html += `<tr style="border-bottom:1px solid #f5f5f5">
-      <td style="padding:6px 10px">${p.name}</td>
-      <td style="padding:6px 10px;color:#666">${p.department||''}</td>
-      <td style="padding:6px 10px">${p.custom_status||''}</td>
-      <td style="padding:6px 10px;color:#666">${p.delivery_status||''}</td>
-      <td style="padding:6px 10px;text-align:right">${p.current_episodes||0}/${p.total_episodes||0}</td>
+      <td style="padding:6px 10px"><span onclick="jumpToProject('${_nm}')" style="cursor:pointer;color:#0071e3;text-decoration:underline;text-underline-offset:2px" title="点击跳转到项目卡片">${escHtml(p.name||'')}</span></td>
+      <td style="padding:6px 10px">${_deptBadge(p.department)}</td>
+      <td style="padding:6px 10px">${_monthStatusBadge(p.custom_status)}</td>
     </tr>`;
   });
   html += '</tbody></table></div>';
   return html;
+}
+
+// 月度报告：部门 / 状态 徽章（让清单一眼能分级）
+function _deptBadge(dept){
+  var s = String(dept || '').trim();
+  if(!s) return '<span style="color:#a1a1a6">—</span>';
+  return '<span style="background:#f0f1f3;color:#4b5563;border:1px solid #e2e3e7;padding:1px 8px;border-radius:10px;font-size:11px;white-space:nowrap">🏢 ' + escHtml(s) + '</span>';
+}
+
+function _monthStatusBadge(status){
+  var s = String(status || '').trim();
+  if(!s) return '<span style="background:#f0f0f5;color:#6b7280;border:1px solid #e0e0e6;padding:1px 8px;border-radius:10px;font-size:11px">未设置</span>';
+  var bg = '#f0f0f5', fg = '#6b7280', bd = '#e0e0e6', icon = '⚪';
+  if(s.indexOf('完成') >= 0){ bg='#e8f5e9'; fg='#2e7d32'; bd='#c3e6c8'; icon='✅'; }
+  else if(s.indexOf('质检') >= 0){ bg='#fff8e1'; fg='#b45309'; bd='#fcd9a8'; icon='🔍'; }
+  else if(s.indexOf('交付') >= 0){ bg='#e3f2fd'; fg='#1565c0'; bd='#b6dcff'; icon='📦'; }
+  else if(s.indexOf('修改') >= 0){ bg='#fdecea'; fg='#b3261e'; bd='#f7c4c0'; icon='✏️'; }
+  else if(s.indexOf('审核') >= 0){ bg='#f3e8fd'; fg='#6b21a8'; bd='#e0ccf5'; icon='👀'; }
+  else if(s.indexOf('剪辑') >= 0){ bg='#e0f2f1'; fg='#00695c'; bd='#b2dfdb'; icon='✂️'; }
+  else if(s.indexOf('分集') >= 0){ bg='#fff3e0'; fg='#e65100'; bd='#ffd7a8'; icon='📋'; }
+  return '<span style="background:'+bg+';color:'+fg+';border:1px solid '+bd+';padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap">'+icon+' '+escHtml(s)+'</span>';
 }
 
 function _downloadExcel(){

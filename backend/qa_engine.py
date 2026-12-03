@@ -793,6 +793,21 @@ class QAEngine:
         # 仅正常完成时流转（取消/异常不改变状态）
         if run_status == 'done':
             self._auto_advance_workflow(project_name, passed, failed)
+            # 广播质检完成事件：前端不管停在哪一页都能收到（否则切走就永远不弹）
+            try:
+                from backend.app import sync_engine as _se
+                if _se is not None:
+                    _se._sse_publish({
+                        "type": "qa_done",
+                        "project": project_name,
+                        "passed": passed,
+                        "warnings": warnings,
+                        "failed": failed,
+                        "total": total,
+                        "has_report": bool(html_path),
+                    })
+            except Exception as _e:
+                logger.warning("质检完成 SSE 广播失败: %s", _e)
 
         logger.info(
             "质检完成: project=%s status=%s total=%d pass=%d warn=%d fail=%d elapsed=%.1fs",
