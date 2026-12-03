@@ -384,6 +384,17 @@ a{color:var(--blue);text-decoration:none}
 .settings-section h3{margin:0 0 12px;font-size:14px;padding-bottom:8px;border-bottom:1px solid var(--border,#f0f0f2)}
 .settings-group-title{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:12.5px;font-weight:700;color:var(--text-sec);letter-spacing:.4px;margin:4px 0 -6px 2px}
 .settings-group-title::after{content:'';flex:1;height:1px;background:var(--border,#e5e5ea)}
+/* 可折叠设置卡 */
+.sset{grid-column:1/-1;background:var(--card,#fff);border:1px solid var(--border,#e5e5ea);border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.sset>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:14px 18px;font-size:14px;font-weight:600;color:var(--text,#1d1d1f);user-select:none;transition:background .15s}
+.sset>summary::-webkit-details-marker{display:none}
+.sset>summary:hover{background:#f7f8fa}
+.sset>summary::after{content:'▾';margin-left:auto;color:#a1a1a6;font-size:12px;transition:transform .2s}
+.sset[open]>summary::after{transform:rotate(180deg)}
+.sset[open]>summary{border-bottom:1px solid var(--border,#f0f0f2);background:#fbfbfc}
+.sset-body{padding:16px 18px}
+.sset .form-group:last-child{margin-bottom:0}
+
 .empty-state{text-align:center;padding:60px 20px;color:var(--text-sec)}
 .empty-state svg{margin-bottom:12px;opacity:.5}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#d1d1d6;border-radius:4px}::-webkit-scrollbar-thumb:hover{background:#a1a1a6}
@@ -1727,193 +1738,250 @@ a{color:var(--blue);text-decoration:none}
 
 <div class="tab-panel" id="tab-settings">
   <div class="settings-grid">
-    <div class="settings-group-title">基础配置</div>
-    <div class="panel settings-section"><h3>🏢 NAS 路径</h3>
-      <div class="form-group">
-        <label>组内 NAS（group_root）</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="cfgGroupRoot" placeholder="例如 O:\AI漫剧剪辑一组" style="flex:1">
-          <button class="btn btn-sm btn-primary" onclick="saveGroupRoot()">💾 保存</button>
+    <div class="settings-group-title">通知与提示音</div>
+    <details class="sset" open>
+      <summary><span>🔔 通知测试</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+        工作台在质检完成 / 成片回传完成 / 交付完成 / 剪辑同步完成时会自动发通知。<br>
+        这里可以手动触发一条，确认通知到底能不能弹出来。
         </div>
-        <div id="groupRootStatus" style="font-size:11px;color:#86868b;margin-top:4px"></div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label>制作部 NAS（production_roots）</label>
-        <div id="prodRootsList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
-        <div style="display:flex;gap:6px">
-          <input type="text" id="newProdRoot" placeholder="添加新路径，如 N:\AI漫剧二部中转" style="flex:1">
-          <input type="text" id="newProdLabel" placeholder="部门标签(可选)" style="width:130px">
-          <button class="btn btn-sm btn-primary" onclick="addProdRoot()">＋ 添加</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" onclick="testNotify('bubble')">💬 测试通知（推荐）</button>
+        <button class="btn btn-sm" onclick="testNotify('toast')">📢 测试系统通知</button>
+        <button class="btn btn-sm" onclick="testNotify('both')">🔔 两个都发</button>
         </div>
-        <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--text-sec)">
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer">
-            <input type="checkbox" id="newProdRecursive"> 项目在子文件夹中（递归扫描）
-          </label>
-          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;display:none" id="prodRecursiveDepthWrap">
-            深度 <input type="number" id="newProdDepth" value="3" min="1" max="6" style="width:50px;padding:2px 4px">
-          </label>
+        <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
+      </div>
+    </details>
+    <details class="sset" open>
+      <summary><span>🎵 提示音设置</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+        按通知类型自选音型，点「▶ 试听」立刻听效果。改完记得保存。
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:8px 12px;background:#f7f8fa;border-radius:8px">
+        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
+        <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
+        </label>
+        <span style="font-size:12px;color:var(--text-sec)">音量</span>
+        <input type="range" id="sndVolume" min="10" max="100" value="70" style="width:110px"
+        oninput="document.getElementById('sndVolumeVal').textContent=this.value+'%'">
+        <span id="sndVolumeVal" style="font-size:11px;color:var(--text-sec);width:34px">70%</span>
+        </div>
+        <div id="sndRows" style="font-size:12px;color:var(--text-sec)">正在加载提示音配置...</div>
+        <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">💾 保存提示音设置</button>
+        <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
         </div>
       </div>
-    </div>
-    <div class="panel settings-section"><h3>🔧 QA 设置</h3>
-      <div class="form-group"><label>质检并行线程（Workers）</label><input type="number" id="cfgWorkers" value="4" min="1" max="32"></div>
-      <div class="form-group"><label>ffmpeg 路径（留空=自动检测）</label><input type="text" id="cfgFfmpeg" placeholder="默认从 PATH 自动检测"></div>
-      <div class="form-group"><label>ffprobe 路径（留空=自动检测）</label><input type="text" id="cfgFfprobe" placeholder="默认从 PATH 自动检测"></div>
-      <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 ffmpeg/ffprobe 一般无需填写，系统会从 PATH 自动检测；仅在异常时手动指定。</div>
-    </div>
-    <div class="panel settings-section"><h3>🚀 启动设置</h3>
-      <div class="form-group">
-        <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="cfgAutostart" onchange="toggleAutostart()" style="width:16px;height:16px">
-          <b>开机自动启动</b>
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">登录 Windows 后自动在后台启动工作台（可托盘运行）。</div>
-        <div id="autostartStatus" style="font-size:11px;margin-top:4px"></div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="cfgMinToTray" onchange="saveConfig()" style="width:16px;height:16px">
-          启动后最小化到托盘
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动时不弹主窗口，直接收进系统托盘。</div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px">
-          <input type="checkbox" id="cfgAutoScan" onchange="saveConfig()" style="width:16px;height:16px">
-          启动时自动扫描 NAS
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动后自动开始扫描进行中的项目，无需手动刷新。</div>
-      </div>
-    </div>
-    <div class="panel settings-section"><h3>📁 本地剪辑项目</h3>
-      <div class="form-group"><label>本地项目盘根目录</label><input type="text" id="cfgLocalRoot" placeholder="例如 D:\剪辑项目（本地项目文件夹都建在这里）"></div>
-      <div class="form-group"><label>项目模板文件夹</label><input type="text" id="cfgLocalTemplate" placeholder="例如 D:\项目模板（可选，复制其结构到新项目）"></div>
-      <div class="form-group"><label>我的剪辑师名</label><input type="text" id="cfgMyEditor" placeholder="例如 张大军（用于匹配分集分配里我负责的集数）"></div>
-      <div class="form-group"><label>PR 模板工程文件</label><input type="text" id="cfgPrTemplate" placeholder="例如 F:\AI--模版.prproj（留空用默认）"></div>
-      <div class="form-group"><label>PR 可执行文件</label><input type="text" id="cfgPrExe" placeholder="例如 C:\Program Files\Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe（留空自动探测）"></div>
-      <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 选择项目后点「📁 创建本地项目」，会在本地项目盘创建同名项目文件夹，复制模板结构，拉取你负责集数的抽卡素材/粗剪（扁平放入 01原素材），剧本文件扁平放入「剧本」文件夹，并复制 PR 模板工程改名后用 PR 打开。</div>
-    </div>
+    </details>
 
     <div class="settings-group-title">工作流</div>
-    <div class="panel settings-section"><h3>⚡ 快捷键设置</h3>
-      <div class="form-group">
-        <label>🌐 全局搜索项目</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="cfgGlobalSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+S" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('global')">
-          <button class="btn btn-sm" onclick="startKeyRecord('global')">🎹 录制</button>
-          <button class="btn btn-sm danger" onclick="clearKeyRecord('global')" title="恢复默认">✕</button>
-        </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">点击「录制」后按下想要的组合键（如 Ctrl+Alt+Z）。软件在后台时从任意程序可唤起搜索框。⚠️ 重启软件生效。</div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label>📄 页面内搜索</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="cfgSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+K/F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('page')">
-          <button class="btn btn-sm" onclick="startKeyRecord('page')">🎹 录制</button>
-          <button class="btn btn-sm danger" onclick="clearKeyRecord('page')" title="恢复默认">✕</button>
-        </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">软件窗口内搜索，录制后立即生效，支持模糊搜索</div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label>🪟 全局唤醒窗口</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="cfgWakeupShortcut" readonly placeholder="点击下方按钮录制，或默认自动选择" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('wakeup')">
-          <button class="btn btn-sm" onclick="startKeyRecord('wakeup')">🎹 录制</button>
-          <button class="btn btn-sm danger" onclick="clearKeyRecord('wakeup')" title="恢复默认">✕</button>
-        </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">窗口隐藏到托盘后，从任意程序按此快捷键唤回窗口。⚠️ 重启软件生效。</div>
-      </div>
-      <div class="form-group" style="margin-top:12px">
-        <label>🔗 分秒帧窗口</label>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="text" id="cfgFmShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('fm')">
-          <button class="btn btn-sm" onclick="startKeyRecord('fm')">🎹 录制</button>
-          <button class="btn btn-sm danger" onclick="clearKeyRecord('fm')" title="恢复默认">✕</button>
-        </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。⚠️ 重启软件生效。</div>
-      </div>
-    </div>
-    <div class="panel settings-section"><h3>👤 分集默认</h3>
-      <div class="form-group"><label>建议剪辑师名字 (每行一个)</label><textarea id="cfgNames"></textarea></div>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>📦 部门交付模板</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+    <details class="sset" open>
+      <summary><span>📦 部门交付模板</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
         项目状态改为「待交付」时，会把对应的模板文件夹复制到项目目录。不同部门可用不同模板。<br>
         复制到项目下的文件夹名 = 模板路径的最后一段（如 二部_交片）。<br>
         部门选「（通用 / 兜底）」的那一行，在没匹配到部门时使用。
-      </div>
-      <div id="cfgDtList"></div>
-      <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+        </div>
+        <div id="cfgDtList"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-sm" onclick="addDeliveryTemplateRow()">＋ 添加一行</button>
         <button class="btn btn-sm btn-primary" onclick="saveDeliveryTemplates()">💾 保存交付模板</button>
         <button class="btn btn-sm" onclick="loadConfig()">↩ 重新载入</button>
         <span style="font-size:11px;color:var(--text-sec)">没配置时默认用全局交付目录</span>
+        </div>
       </div>
-    </div>
+    </details>
+    <details class="sset">
+      <summary><span>👤 分集默认</span></summary>
+      <div class="sset-body">
 
-    <div class="settings-group-title">通知与提示音</div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>🔔 通知测试</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
-        工作台在质检完成 / 成片回传完成 / 交付完成 / 剪辑同步完成时会自动发通知。<br>
-        这里可以手动触发一条，确认通知到底能不能弹出来。
+        <div class="form-group"><label>建议剪辑师名字 (每行一个)</label>
+          <div style="font-size:11.5px;color:var(--text-sec);margin:4px 0 8px;line-height:1.6">
+            作用：分集页选人员时的「快捷候选名单」。真正的人员以「团队」页为准，这里只是把常用的几个名字提前列出来，省得每次手动输入。留空不影响使用。
+          </div>
+          <textarea id="cfgNames"></textarea></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-sm btn-primary" onclick="testNotify('bubble')">💬 测试通知（推荐）</button>
-        <button class="btn btn-sm" onclick="testNotify('toast')">📢 测试系统通知</button>
-        <button class="btn btn-sm" onclick="testNotify('both')">🔔 两个都发</button>
+    </details>
+    <details class="sset">
+      <summary><span>⚡ 快捷键设置</span></summary>
+      <div class="sset-body">
+
+        <div class="form-group">
+        <label>🌐 全局搜索项目</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgGlobalSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+S" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('global')">
+        <button class="btn btn-sm" onclick="startKeyRecord('global')">🎹 录制</button>
+        <button class="btn btn-sm danger" onclick="clearKeyRecord('global')" title="恢复默认">✕</button>
+        </div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">点击「录制」后按下想要的组合键（如 Ctrl+Alt+Z）。软件在后台时从任意程序可唤起搜索框。⚠️ 重启软件生效。</div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label>📄 页面内搜索</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+K/F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('page')">
+        <button class="btn btn-sm" onclick="startKeyRecord('page')">🎹 录制</button>
+        <button class="btn btn-sm danger" onclick="clearKeyRecord('page')" title="恢复默认">✕</button>
+        </div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">软件窗口内搜索，录制后立即生效，支持模糊搜索</div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label>🪟 全局唤醒窗口</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgWakeupShortcut" readonly placeholder="点击下方按钮录制，或默认自动选择" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('wakeup')">
+        <button class="btn btn-sm" onclick="startKeyRecord('wakeup')">🎹 录制</button>
+        <button class="btn btn-sm danger" onclick="clearKeyRecord('wakeup')" title="恢复默认">✕</button>
+        </div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">窗口隐藏到托盘后，从任意程序按此快捷键唤回窗口。⚠️ 重启软件生效。</div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label>🔗 分秒帧窗口</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgFmShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('fm')">
+        <button class="btn btn-sm" onclick="startKeyRecord('fm')">🎹 录制</button>
+        <button class="btn btn-sm danger" onclick="clearKeyRecord('fm')" title="恢复默认">✕</button>
+        </div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。⚠️ 重启软件生效。</div>
+        </div>
       </div>
-      <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>🎵 提示音设置</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
-        按通知类型自选音型，点「▶ 试听」立刻听效果。改完记得保存。
-      </div>
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:8px 12px;background:#f7f8fa;border-radius:8px">
-        <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
-          <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
+    </details>
+
+    <div class="settings-group-title">基础配置</div>
+    <details class="sset">
+      <summary><span>🏢 NAS 路径</span></summary>
+      <div class="sset-body">
+
+        <div class="form-group">
+        <label>组内 NAS（group_root）</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgGroupRoot" placeholder="例如 O:\AI漫剧剪辑一组" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgGroupRoot','浏览组内 NAS')" title="浏览选择文件夹">📁</button>
+        <button class="btn btn-sm btn-primary" onclick="saveGroupRoot()">💾 保存</button>
+        </div>
+        <div id="groupRootStatus" style="font-size:11px;color:#86868b;margin-top:4px"></div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label>制作部 NAS（production_roots）</label>
+        <div id="prodRootsList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+        <div style="display:flex;gap:6px">
+        <input type="text" id="newProdRoot" placeholder="添加新路径，如 N:\AI漫剧二部中转" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('newProdRoot','浏览制作部 NAS')" title="浏览选择文件夹">📁</button>
+        <input type="text" id="newProdLabel" placeholder="部门标签(可选)" style="width:130px">
+        <button class="btn btn-sm btn-primary" onclick="addProdRoot()">＋ 添加</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--text-sec)">
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" id="newProdRecursive" checked> 项目在子文件夹中（递归扫描）
         </label>
-        <span style="font-size:12px;color:var(--text-sec)">音量</span>
-        <input type="range" id="sndVolume" min="10" max="100" value="70" style="width:110px"
-               oninput="document.getElementById('sndVolumeVal').textContent=this.value+'%'">
-        <span id="sndVolumeVal" style="font-size:11px;color:var(--text-sec);width:34px">70%</span>
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;display:none" id="prodRecursiveDepthWrap">
+        深度 <input type="number" id="newProdDepth" value="3" min="1" max="6" style="width:50px;padding:2px 4px">
+        </label>
+        </div>
+        </div>
       </div>
-      <div id="sndRows" style="font-size:12px;color:var(--text-sec)">正在加载提示音配置...</div>
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">💾 保存提示音设置</button>
-        <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
+    </details>
+    <details class="sset">
+      <summary><span>🔧 QA 设置</span></summary>
+      <div class="sset-body">
+
+        <div class="form-group"><label>质检并行线程（Workers）</label><input type="number" id="cfgWorkers" value="4" min="1" max="32"></div>
+        <div class="form-group"><label>ffmpeg 路径（留空=自动检测）</label><input type="text" id="cfgFfmpeg" placeholder="默认从 PATH 自动检测"></div>
+        <div class="form-group"><label>ffprobe 路径（留空=自动检测）</label><input type="text" id="cfgFfprobe" placeholder="默认从 PATH 自动检测"></div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 ffmpeg/ffprobe 一般无需填写，系统会从 PATH 自动检测；仅在异常时手动指定。</div>
       </div>
-    </div>
+    </details>
+    <details class="sset">
+      <summary><span>🚀 启动设置</span></summary>
+      <div class="sset-body">
+
+        <div class="form-group">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgAutostart" onchange="toggleAutostart()" style="width:16px;height:16px">
+        <b>开机自动启动</b>
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">登录 Windows 后自动在后台启动工作台（可托盘运行）。</div>
+        <div id="autostartStatus" style="font-size:11px;margin-top:4px"></div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgMinToTray" onchange="saveConfig()" style="width:16px;height:16px">
+        启动后最小化到托盘
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动时不弹主窗口，直接收进系统托盘。</div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgAutoScan" onchange="saveConfig()" style="width:16px;height:16px">
+        启动时自动扫描 NAS
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动后自动开始扫描进行中的项目，无需手动刷新。</div>
+        </div>
+      </div>
+    </details>
+    <details class="sset">
+      <summary><span>📁 本地剪辑项目</span></summary>
+      <div class="sset-body">
+
+        <div class="form-group"><label>本地项目盘根目录</label><input type="text" id="cfgLocalRoot" placeholder="例如 D:\剪辑项目（本地项目文件夹都建在这里）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalRoot','选择本地项目盘')" title="浏览选择文件夹">📁</button></div>
+        <div class="form-group"><label>项目模板文件夹</label><input type="text" id="cfgLocalTemplate" placeholder="例如 D:\项目模板（可选，复制其结构到新项目）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalTemplate','选择项目模板文件夹')" title="浏览选择文件夹">📁</button></div>
+        <div class="form-group"><label>我的剪辑师名</label><input type="text" id="cfgMyEditor" placeholder="例如 张大军（用于匹配分集分配里我负责的集数）"></div>
+        <div class="form-group"><label>PR 模板工程文件</label><input type="text" id="cfgPrTemplate" placeholder="例如 F:\AI--模版.prproj（留空用默认）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgPrTemplate','选择 PR 模板工程所在文件夹')" title="浏览选择文件夹">📁</button></div>
+        <div class="form-group"><label>PR 可执行文件</label><input type="text" id="cfgPrExe" placeholder="例如 C:\Program Files\Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe（留空自动探测）"></div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 选择项目后点「📁 创建本地项目」，会在本地项目盘创建同名项目文件夹，复制模板结构，拉取你负责集数的抽卡素材/粗剪（扁平放入 01原素材），剧本文件扁平放入「剧本」文件夹，并复制 PR 模板工程改名后用 PR 打开。</div>
+      </div>
+    </details>
 
     <div class="settings-group-title">数据与规则</div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>💰 提成规则</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">卡前/卡后/助理/组长的提成计算方法。此处修改与「提成工具」共用同一份配置（plugins/commission/config.json），改完两边同时生效。金额单位：元，集数单位：集。</div>
-      <div id="commissionRulesBox" style="display:flex;flex-direction:column;gap:10px"></div>
-      <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+    <details class="sset">
+      <summary><span>💰 提成规则</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">卡前/卡后/助理/组长的提成计算方法。此处修改与「提成工具」共用同一份配置（plugins/commission/config.json），改完两边同时生效。金额单位：元，集数单位：集。</div>
+        <div id="commissionRulesBox" style="display:flex;flex-direction:column;gap:10px"></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
         <button class="btn btn-sm btn-primary" onclick="saveCommissionRules()">💾 保存提成规则</button>
         <button class="btn btn-sm" onclick="loadCommissionRules()">↻ 重新载入</button>
         <span id="commissionRulesStatus" style="font-size:12px;color:var(--text-sec)"></span>
+        </div>
       </div>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>💾 数据备份</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份数据库到 data/backups/（保留 7 份），也可手动备份或从历史备份恢复。</div>
-      <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">🛡️ 打开备份/恢复</button>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1"><h3>📴 离线只读模式</h3>
-      <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
-      <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">📴 切换离线模式</button>
-    </div>
-    <div class="panel settings-section" style="grid-column:1/-1">
-      <h3>🚫 已忽略项目（误删恢复）</h3>
-      <div style="font-size:11px;color:var(--text-sec);margin-bottom:8px">
+    </details>
+    <details class="sset">
+      <summary><span>💾 数据备份</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份数据库到 data/backups/（保留 7 份），也可手动备份或从历史备份恢复。</div>
+        <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">🛡️ 打开备份/恢复</button>
+      </div>
+    </details>
+    <details class="sset">
+      <summary><span>📴 离线只读模式</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
+        <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">📴 切换离线模式</button>
+      </div>
+    </details>
+
+    <div class="settings-group-title">其他</div>
+    <details class="sset">
+      <summary><span>🚫 已忽略项目（误删恢复）</span></summary>
+      <div class="sset-body">
+
+        <div style="font-size:11px;color:var(--text-sec);margin-bottom:8px">
         这些项目被「删除项目」加入忽略清单，扫描时会被跳过。
         <b>若「NAS上还在」显示为是，说明目录实际没删掉</b>，点「恢复」即可让它重新出现在项目列表。
-      </div>
-      <div id="ignoredProjList" style="font-size:12px">加载中...</div>
-      <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+        </div>
+        <div id="ignoredProjList" style="font-size:12px">加载中...</div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
         <button class="btn btn-sm" onclick="loadIgnoredProjects()">🔄 刷新清单</button>
         <span id="ignoredProjStatus" style="font-size:12px;color:var(--text-sec)"></span>
+        </div>
       </div>
-    </div>
+    </details>
     <div class="panel settings-section" style="grid-column:1/-1;display:flex;gap:10px;justify-content:flex-end">
       <button class="btn" onclick="migrateOld()">📦 迁移旧数据</button>
       <button class="btn btn-primary" onclick="saveConfig()">🔄 保存设置</button>

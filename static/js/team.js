@@ -849,6 +849,26 @@ async function teamDeleteMember(id){
 }
 
 /* ============ 通知测试 ============ */
+async function pickFolderInto(inputId, title){
+  try{
+    var inp = document.getElementById(inputId);
+    var init = inp ? (inp.value || '') : '';
+    var d = await api('POST', '/api/dialog/pick_folder', {
+      initial: init, title: title || '选择文件夹'
+    });
+    if(d && d.ok && d.path){
+      if(inp) inp.value = d.path;
+      if(typeof toast === 'function') toast('已选择：' + d.path, 'success');
+    } else if(d && d.cancelled){
+      // 用户取消，静默
+    } else if(d && d.message){
+      if(typeof toast === 'function') toast(d.message, 'warning');
+    }
+  }catch(e){
+    if(typeof toast === 'function') toast('选择失败: ' + (e.message || e), 'error');
+  }
+}
+
 async function testSound(kind){
   try{
     await fetch('/api/_self/sound_test?kind=' + encodeURIComponent(kind), { method:'POST' });
