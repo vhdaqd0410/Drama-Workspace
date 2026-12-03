@@ -1898,6 +1898,17 @@ def _paste_icon(img, x, y, size, radius, accent):
     return img, True
 
 
+def _accent_hex_for(title, st):
+    """卡片强调色：浅色款跟主题色走，深色款跟通知类型走（保持视觉统一）。"""
+    try:
+        if st and st.get("theme_light"):
+            th = _LIGHT_THEMES.get(_theme_for(title), _LIGHT_THEMES["info"])
+            return th["accent"]
+    except Exception:
+        pass
+    return _accent_for(title)
+
+
 def _actions_for(title, path, project):
     """按通知类型决定浮窗底部按钮。"""
     s = str(title or "")
@@ -2136,6 +2147,53 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
     return img.resize((W, H), Image.LANCZOS), rects
 
 
+def _rounded_rect_points(W, H, r, step_px=5.0):
+    """顺时针采样圆角矩形边界点（用于环形倒计时）。"""
+    import math
+
+    pts = []
+    inset = 2.0
+    x0, y0 = inset, inset
+    W2, H2 = W - inset * 2, H - inset * 2
+    r = max(0.0, min(float(r), W2 / 2.0, H2 / 2.0))
+    lw = W2 - 2 * r
+    lh = H2 - 2 * r
+    arc_len = math.pi * r / 2.0
+
+    def add_line(a, b):
+        n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step_px))
+        for i in range(n):
+            k = i / float(n)
+            pts.append((a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k))
+
+    def add_arc(cx, cy, a0, a1):
+        n = max(4, int(arc_len / step_px))
+        for i in range(n):
+            a = a0 + (a1 - a0) * (i / float(n))
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+
+    add_line((x0 + r, y0), (x0 + r + lw, y0))
+    add_arc(x0 + r + lw, y0 + r, -math.pi / 2, 0)
+    add_line((x0 + W2, y0 + r), (x0 + W2, y0 + r + lh))
+    add_arc(x0 + W2 - r, y0 + r + lh, 0, math.pi / 2)
+    add_line((x0 + W2 - r, y0 + H2), (x0 + r, y0 + H2))
+    add_arc(x0 + r, y0 + H2 - r, math.pi / 2, math.pi)
+    add_line((x0, y0 + H2 - r), (x0, y0 + r))
+    add_arc(x0 + r, y0 + r, math.pi, 3 * math.pi / 2)
+    return pts
+
+
+def _ring_flat(pts, progress):
+    """取路径前 progress 比例的点，展平成 Canvas coords。"""
+    n = int(len(pts) * max(0.0, min(1.0, progress)))
+    if n < 2:
+        return None
+    out = []
+    for (x, y) in pts[:n]:
+        out.extend([x, y])
+    return out
+
+
 def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None, path=""):
     """浮窗卡片：Pillow 渲染 + 点击跳转项目。"""
     import tkinter as tk
@@ -2145,7 +2203,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     chain_path = str(path or "")
     print("[bubble] 弹出(%s): %s | %s" % (st_name, title, str(message)[:40]))
 
-    accent = _accent_for(title)
+    accent = _accent_hex_for(title, st)
     try:
         _play_notify_sound(_sound_kind_for(title))
     except Exception:
@@ -2190,15 +2248,17 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         cv.create_text(W / 2, H / 2, text=str(title), fill="#ffffff",
                        font=("Microsoft YaHei UI", 12, "bold"))
 
-    # 底部进度条（动态）
-    track = None
-    bar_pad = 20
-    bar_y = (st["h"] - 9) if actions else (H - 9)
-    if bar_h:
-        cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
-                            fill="#2c2d34" if st["bg"][0] < 95 else "#f0f0f5", outline="")
-        track = cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
-                                    fill=accent, outline="")
+    # 环形倒计时：沿卡片边框顺时针逐渐缩短
+    ring = None
+    ring_pts = []
+    try:
+        ring_pts = _rounded_rect_points(W, H, st["radius"])
+        if len(ring_pts) > 4:
+            ring = cv.create_line(0, 0, 1, 1, fill=accent, width=3,
+                                  capstyle="round", joinstyle="round")
+    except Exception as e:
+        print(f"[bubble] 环形进度初始化失败: {e}")
+        ring = None
 
     closed = [False]
     total = [max(1, duration_ms)]
@@ -2279,11 +2339,15 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
             return
         left[0] -= 60
         p = max(0.0, left[0] / float(total[0]))
-        if track is not None:
+        if ring is not None and ring_pts:
             try:
-                cv.coords(track, bar_pad, bar_y, bar_pad + (W - bar_pad * 2) * p, bar_y + bar_h)
+                flat = _ring_flat(ring_pts, p)
+                if flat:
+                    cv.coords(ring, *flat)
+                else:
+                    cv.coords(ring, 0, 0, 1, 1)
             except Exception:
-                return
+                pass
         if left[0] <= 0:
             _close()
         else:
@@ -2562,6 +2626,17 @@ def _register_quit_api(flask_app):
                     acts.append(_map[_k])
             img, _rects = _render_bubble_image(st, _accent_for(title), title, message,
                                                "15:30", (_rq.args.get("project") or ""), acts)
+            _pg = float(_rq.args.get("progress") or "0" or 0)
+            if _pg > 0:
+                try:
+                    from PIL import ImageDraw as _ID2
+                    _pts = _rounded_rect_points(img.width, img.height, st["radius"])
+                    _flat = _ring_flat(_pts, _pg)
+                    if _flat:
+                        _pairs = [(_flat[i], _flat[i + 1]) for i in range(0, len(_flat), 2)]
+                        _ID2.Draw(img).line(_pairs, fill=_accent_hex_for(title, st), width=3, joint="curve")
+                except Exception as _e:
+                    print(f"[bubble] 预览环绘制失败: {_e}")
             outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
             os.makedirs(os.path.dirname(outp), exist_ok=True)
             img.save(outp)
