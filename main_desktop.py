@@ -1409,40 +1409,64 @@ _bubble_root = [None]
 
 # 浮窗样式表（设置里可选）
 _BUBBLE_STYLES = {
-    "aurora": {
-        "label": "极光渐变", "w": 404, "h": 122, "radius": 20,
-        "bg": "#0f1018", "fg": "#ffffff", "sub": "#9aa0b5", "border": "#252a3d",
-        "g1": "#5b6cff", "g2": "#b14cff",
+    # 深色 + 左上极光光晕
+    "luminous": {
+        "label": "极光深卡", "w": 402, "h": 104, "radius": 16,
+        "bg": (23, 24, 29, 255), "border": (255, 255, 255, 20),
+        "glow": (88, 112, 255, 78), "glow2": (150, 78, 255, 44),
+        "fg": (255, 255, 255, 255), "sub": (142, 148, 163, 255), "dim": (95, 101, 112, 255),
+        "title": 13.5, "body": 10.5, "bar": 2, "dot": True, "side": False,
     },
-    "frost": {
-        "label": "磨砂玻璃", "w": 398, "h": 114, "radius": 18,
-        "bg": "#1a1d24", "fg": "#f2f4f8", "sub": "#8b93a3", "border": "#3a4150",
-        "g1": "#5ac8fa", "g2": "#5ac8fa",
+    # 白瓷卡片
+    "porcelain": {
+        "label": "瓷白卡片", "w": 398, "h": 100, "radius": 14,
+        "bg": (255, 255, 255, 255), "border": (233, 233, 238, 255),
+        "glow": None,
+        "fg": (28, 28, 30, 255), "sub": (129, 129, 136, 255), "dim": (166, 166, 172, 255),
+        "title": 13.5, "body": 10.5, "bar": 2, "dot": True, "side": False,
     },
-    "neon": {
-        "label": "霓虹暗夜", "w": 386, "h": 108, "radius": 14,
-        "bg": "#07070c", "fg": "#eafffb", "sub": "#5f8f85", "border": "#12d6a4",
-        "g1": "#12d6a4", "g2": "#12d6a4",
+    # 黑曜石：垂直渐变
+    "onyx": {
+        "label": "黑曜石", "w": 390, "h": 100, "radius": 14,
+        "bg": (16, 16, 20, 255), "border": (38, 38, 46, 255),
+        "grad": ((26, 26, 32), (10, 10, 13)),
+        "glow": None,
+        "fg": (255, 255, 255, 255), "sub": (134, 134, 143, 255), "dim": (86, 86, 94, 255),
+        "title": 13.5, "body": 10.5, "bar": 2, "dot": False, "side": True,
     },
-    "paper": {
-        "label": "纸质便签", "w": 386, "h": 110, "radius": 8,
-        "bg": "#fffdf6", "fg": "#23211c", "sub": "#7a7468", "border": "#e6dfcf",
-        "g1": "#f0a500", "g2": "#f0a500",
+    # 石板灰：最克制
+    "slate": {
+        "label": "石板极简", "w": 378, "h": 92, "radius": 12,
+        "bg": (46, 48, 55, 255), "border": (62, 65, 74, 255),
+        "glow": None,
+        "fg": (240, 241, 243, 255), "sub": (141, 147, 157, 255), "dim": (100, 106, 116, 255),
+        "title": 13, "body": 10, "bar": 2, "dot": False, "side": True,
     },
 }
 
+_FONT_REG = r"C:\Windows\Fonts\msyh.ttc"
+_FONT_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
+
+_EMOJI_RE = __import__("re").compile(
+    "[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u2B00-\u2BFF\u2190-\u21FF]")
+
+
+def _strip_emoji(s):
+    """标题里的 emoji 在 Pillow 下会渲染成方块，直接剔掉。"""
+    return _EMOJI_RE.sub("", str(s or "")).strip()
+
 
 def _bubble_style(name=None):
-    st = "aurora"
+    st = "luminous"
     try:
         cfg = _load_sound_cfg()
-        st = cfg.get("style") or "aurora"
+        st = cfg.get("style") or "luminous"
     except Exception:
-        st = "aurora"
+        st = "luminous"
     if name and name in _BUBBLE_STYLES:
         st = name
     if st not in _BUBBLE_STYLES:
-        st = "aurora"
+        st = "luminous"
     return st, _BUBBLE_STYLES[st]
 
 
@@ -1574,7 +1598,7 @@ def _sound_cfg_path():
 
 
 def _load_sound_cfg():
-    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP), "style": "aurora"}
+    base = {"enabled": True, "volume": 0.7, "map": dict(_DEFAULT_SOUND_MAP), "style": "luminous"}
     try:
         import json
         p = _sound_cfg_path()
@@ -1705,136 +1729,100 @@ def _play_notify_sound(kind="done"):
         print(f"[sound] 通知音异常: {e}")
 
 
-def _hex2rgb(c):
-    c = str(c).lstrip("#")
-    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
-
-
-def _mix(c1, c2, t):
-    """两个颜色按 t(0=c1,1=c2) 混合。"""
+def _lerp_rgb(c1, c2, t):
     t = max(0.0, min(1.0, t))
-    r1, g1, b1 = _hex2rgb(c1)
-    r2, g2, b2 = _hex2rgb(c2)
-    return "#%02x%02x%02x" % (
-        int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t))
+    return (int(c1[0] + (c2[0] - c1[0]) * t),
+            int(c1[1] + (c2[1] - c1[1]) * t),
+            int(c1[2] + (c2[2] - c1[2]) * t))
 
 
-def _txt(cv, x, y, text, color, size, weight="normal", maxlen=24, anchor="w", font=None):
+def _fit_text(text, max_len):
     s = str(text or "")
-    if len(s) > maxlen:
-        s = s[:maxlen] + "…"
-    if font is None:
-        try:
-            px = int(round(float(size)))
-        except Exception:
-            px = 10
-        font = ("Microsoft YaHei UI", px, weight)
-    cv.create_text(x, y, text=s, fill=color, anchor=anchor, font=font)
+    return s if len(s) <= max_len else s[:max_len] + "…"
 
 
-def _glow_border(cv, x1, y1, x2, y2, r, color, bg, layers=5):
-    """多层描边模拟发光。"""
-    for i in range(layers, 0, -1):
-        c = _mix(bg, color, 0.42 * (1 - (i - 1) / float(layers)))
-        _round_rect(cv, x1 - i, y1 - i, x2 + i, y2 + i, r + i, fill="", outline=c)
+def _render_bubble_image(st, accent_hex, title, message, tstr, project):
+    """用 Pillow 3x 超采样渲染气泡卡片（不含进度条，进度条由 Canvas 动态画）。"""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+    S = 3
+    W, H = st["w"], st["h"]
+    w, h = W * S, H * S
+    r = int(st["radius"] * S)
 
-def _draw_aurora(cv, W, H, st, accent, title, message, tstr, project):
-    r = st["radius"]
-    _round_rect(cv, 1, 1, W - 2, H - 2, r, fill=st["bg"], outline="")
-    # 极光光晕：三层椭圆，从亮到暗自然过渡
-    cv.create_oval(-90, -120, int(W * 0.55), 40, fill=_mix(st["bg"], st["g1"], 0.55), outline="")
-    cv.create_oval(int(W * 0.22), -140, W + 70, 10, fill=_mix(st["bg"], st["g2"], 0.5), outline="")
-    cv.create_oval(-40, -70, int(W * 0.40), 20, fill=_mix(st["bg"], st["g1"], 0.35), outline="")
-    # 顶边细高光
-    cv.create_line(r + 6, 2, W - r - 6, 2, fill=_mix(st["g1"], "#ffffff", 0.55))
-    # 图标：渐变圆点
-    cy = 48
-    cv.create_oval(24, cy - 15, 54, cy + 15, fill=_mix(st["g1"], st["g2"], 0.5), outline="")
-    cv.create_oval(28, cy - 11, 50, cy + 11, fill=st["bg"], outline="")
-    cv.create_text(39, cy - 1, text="✦", fill="#ffffff", font=("Segoe UI Symbol", 12))
-    _txt(cv, 66, 35, title, st["fg"], 12.5, "bold", 22)
-    _txt(cv, 66, 58, message, st["sub"], 9, "normal", 32)
-    cv.create_text(W - 20, 26, text=tstr, fill=st["sub"], anchor="e",
-                   font=("Microsoft YaHei UI", 8))
-    if project:
-        cv.create_text(W - 20, H - 18, text="点击查看 →", fill=_mix(st["sub"], "#ffffff", 0.3),
-                       anchor="e", font=("Microsoft YaHei UI", 8))
-    return cv.create_rectangle(22, H - 12, W - 22, H - 9, fill=_mix(st["bg"], st["g1"], 0.25), outline="")
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=255)
 
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=st["bg"])
 
-def _draw_frost(cv, W, H, st, accent, title, message, tstr, project):
-    r = st["radius"]
-    # 外层柔光（模拟磨砂边缘）
-    _round_rect(cv, 1, 1, W - 2, H - 2, r, fill=_mix(st["bg"], "#ffffff", 0.04), outline="")
-    _round_rect(cv, 3, 3, W - 4, H - 4, r - 1, fill=st["bg"], outline="")
-    # 顶部 1px 高光 + 底部 1px 暗线（玻璃质感）
-    cv.create_line(r + 8, 4, W - r - 8, 4, fill=_mix(st["bg"], "#ffffff", 0.28))
-    cv.create_line(r + 8, H - 4, W - r - 8, H - 4, fill=_mix(st["bg"], "#000000", 0.35))
-    # 右侧大号半透明圆装饰
-    cv.create_oval(W - 74, -34, W + 26, 66, fill=_mix(st["bg"], st["g1"], 0.07), outline="")
-    cy = 44
-    cv.create_oval(24, cy - 17, 58, cy + 17, fill=_mix(st["bg"], accent, 0.28), outline="")
-    cv.create_oval(24, cy - 17, 58, cy + 17, fill="", outline=_mix(accent, "#ffffff", 0.35))
-    cv.create_text(41, cy - 1, text="!", fill=_mix(accent, "#ffffff", 0.75),
-                   font=("Microsoft YaHei UI", 14, "bold"))
-    _txt(cv, 70, 33, title, st["fg"], 12.5, "bold", 21)
-    _txt(cv, 70, 56, message, st["sub"], 9, "normal", 30)
-    cv.create_text(W - 20, 24, text=tstr, fill=st["sub"], anchor="e",
-                   font=("Microsoft YaHei UI", 8))
-    if project:
-        cv.create_text(W - 20, H - 20, text="点击查看 →", fill=st["sub"], anchor="e",
-                       font=("Microsoft YaHei UI", 8))
-    return cv.create_rectangle(22, H - 13, W - 22, H - 10, fill=_mix(st["bg"], "#ffffff", 0.12), outline="")
+    if st.get("grad"):
+        line = Image.new("RGB", (1, h))
+        for y in range(h):
+            line.putpixel((0, y), _lerp_rgb(st["grad"][0], st["grad"][1], y / max(1, h - 1)))
+        img.paste(line.resize((w, h)), (0, 0), mask)
 
+    if st.get("glow"):
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.ellipse([-w * 0.45, -h * 1.5, w * 0.55, h * 0.45], fill=st["glow"])
+        gd.ellipse([w * 0.30, -h * 1.7, w * 1.2, h * 0.20], fill=st["glow2"])
+        glow = glow.filter(ImageFilter.GaussianBlur(int(30 * S)))
+        clipped = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        clipped.paste(glow, (0, 0), mask)
+        img = Image.alpha_composite(img, clipped)
+        d = ImageDraw.Draw(img)
 
-def _draw_neon(cv, W, H, st, accent, title, message, tstr, project):
-    # 纯黑底 + 霓虹发光边框
-    _round_rect(cv, 3, 3, W - 4, H - 4, st["radius"], fill=st["bg"], outline="")
-    _glow_border(cv, 3, 3, W - 4, H - 4, st["radius"], accent, st["bg"], layers=5)
-    _round_rect(cv, 3, 3, W - 4, H - 4, st["radius"], fill="", outline=_mix(accent, "#ffffff", 0.35))
-    # 左侧竖霓虹条
-    cv.create_line(3, 18, 3, H - 18, fill=accent, width=2)
-    mono = ("Consolas", 11, "bold")
-    _txt(cv, 20, 30, title, _mix(accent, "#ffffff", 0.55), 12, "bold", 20, font=mono)
-    _txt(cv, 20, 53, message, st["sub"], 9, "normal", 34)
-    cv.create_text(W - 18, 24, text=tstr, fill=st["sub"], anchor="e", font=("Consolas", 8))
-    if project:
-        cv.create_text(W - 18, H - 18, text="点击查看 →", fill=_mix(accent, "#ffffff", 0.4),
-                       anchor="e", font=("Microsoft YaHei UI", 8))
-    return cv.create_rectangle(20, H - 12, W - 18, H - 9, fill=_mix(st["bg"], accent, 0.25), outline="")
+    if st.get("border"):
+        d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, outline=st["border"],
+                            width=max(1, S // 2))
+    if st["bg"][0] < 95:
+        d.line([(r * 0.7, 1.2 * S), (w - r * 0.7, 1.2 * S)],
+               fill=(255, 255, 255, 20), width=max(1, S // 2))
 
+    accent = tuple(int(accent_hex[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+    padl = 20 * S
+    text_x = padl
 
-def _draw_paper(cv, W, H, st, accent, title, message, tstr, project):
-    r = st["radius"]
-    # 底部“纸张厚度”阴影层
-    _round_rect(cv, 2, 4, W - 2, H - 1, r, fill="#ddd6c4", outline="")
-    _round_rect(cv, 1, 1, W - 3, H - 5, r, fill=st["bg"], outline=st["border"])
-    # 左侧粗色块
-    _round_rect(cv, 1, 1, 9, H - 5, 4, fill=accent, outline=accent)
-    _txt(cv, 24, 30, title, st["fg"], 12.5, "bold", 21)
-    _txt(cv, 24, 54, message, st["sub"], 9, "normal", 33)
-    cv.create_text(W - 20, 24, text=tstr, fill=st["sub"], anchor="e",
-                   font=("Microsoft YaHei UI", 8))
-    # 手写下划线装饰
-    cv.create_line(24, H - 22, 24 + min(120, len(str(message or "")) * 6), H - 22,
-                   fill=_mix(accent, st["bg"], 0.5))
-    if project:
-        cv.create_text(W - 20, H - 22, text="点击查看 →", fill=accent, anchor="e",
-                       font=("Microsoft YaHei UI", 8, "bold"))
-    return None
+    if st.get("side"):
+        line_h = h * 0.44
+        cy = h / 2
+        d.rounded_rectangle([padl - 9 * S, cy - line_h / 2, padl - 6 * S, cy + line_h / 2],
+                            radius=1.5 * S, fill=accent)
 
+    if st.get("dot"):
+        cy = h * 0.40
+        rad = 5.5 * S
+        cx = text_x + rad
+        if st["bg"][0] > 200:
+            d.ellipse([cx - rad * 1.9, cy - rad * 1.9, cx + rad * 1.9, cy + rad * 1.9],
+                      fill=accent[:3] + (38,))
+        d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=accent)
+        text_x = cx + rad + 13 * S
 
-_DRAWERS = {
-    "aurora": _draw_aurora,
-    "frost": _draw_frost,
-    "neon": _draw_neon,
-    "paper": _draw_paper,
-}
+    try:
+        f_title = ImageFont.truetype(_FONT_BOLD, int(st["title"] * S))
+        f_body = ImageFont.truetype(_FONT_REG, int(st["body"] * S))
+        f_meta = ImageFont.truetype(_FONT_REG, int(8 * S))
+        f_arrow = ImageFont.truetype(_FONT_REG, int(13 * S))
+    except Exception:
+        f_title = f_body = f_meta = f_arrow = None
+
+    if f_title:
+        d.text((text_x, h * 0.34), _fit_text(_strip_emoji(title), 22),
+               font=f_title, fill=st["fg"], anchor="lm")
+        d.text((text_x, h * 0.58), _fit_text(_strip_emoji(message), 30),
+               font=f_body, fill=st["sub"], anchor="lm")
+        d.text((w - 18 * S, h * 0.28), tstr, font=f_meta, fill=st["dim"], anchor="rm")
+        if project:
+            d.text((w - 18 * S, h * 0.56), "›", font=f_arrow, fill=st["dim"], anchor="rm")
+
+    return img.resize((W, H), Image.LANCZOS)
 
 
 def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None):
-    """浮窗卡片：按所选样式渲染，点击可跳转项目。"""
+    """浮窗卡片：Pillow 渲染 + 点击跳转项目。"""
     import tkinter as tk
     import time as _t
 
@@ -1867,13 +1855,30 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     cv = tk.Canvas(top, width=W, height=H, bg=TR, highlightthickness=0)
     cv.pack()
 
-    tstr = _t.strftime("%H:%M")
-    drawer = _DRAWERS.get(st_name, _draw_frost)
+    photo = None
+    bar_h = 0
     try:
-        track = drawer(cv, W, H, st, accent, title, message, tstr, project)
+        from PIL import ImageTk
+        img = _render_bubble_image(st, accent, title, message,
+                                   _t.strftime("%H:%M"), project)
+        bar_h = st.get("bar", 0)
+        photo = ImageTk.PhotoImage(img)
+        cv.create_image(0, 0, anchor="nw", image=photo)
+        cv._keep = photo          # 防 GC
     except Exception as e:
-        print(f"[bubble] 绘制失败({st_name}): {e}")
-        track = None
+        print(f"[bubble] 渲染失败({st_name}): {e}")
+        cv.create_text(W / 2, H / 2, text=str(title), fill="#ffffff",
+                       font=("Microsoft YaHei UI", 12, "bold"))
+
+    # 底部进度条（动态）
+    track = None
+    bar_pad = 20
+    bar_y = H - 9
+    if bar_h:
+        cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
+                            fill="#2c2d34" if st["bg"][0] < 95 else "#f0f0f5", outline="")
+        track = cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
+                                    fill=accent, outline="")
 
     closed = [False]
     total = [max(1, duration_ms)]
@@ -1938,12 +1943,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         p = max(0.0, left[0] / float(total[0]))
         if track is not None:
             try:
-                coords = cv.coords(track)
-                if len(coords) == 4:
-                    x1, y1 = coords[0], coords[1]
-                    x2 = x1 + (W - 44) * p
-                    cv.coords(track, x1, y1, x2, coords[3])
-                    cv.itemconfigure(track, fill=accent)
+                cv.coords(track, bar_pad, bar_y, bar_pad + (W - bar_pad * 2) * p, bar_y + bar_h)
             except Exception:
                 return
         if left[0] <= 0:

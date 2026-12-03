@@ -952,17 +952,17 @@ function renderBubbleStyles(){
   if(!box) return;
   if(!_bubbleStyles.length){ box.textContent = '无可用样式'; return; }
   var SWATCH = {
-    aurora: 'linear-gradient(135deg,#5b6cff,#b14cff)',
-    frost:  'linear-gradient(135deg,#2b3038,#1a1d24)',
-    neon:   'linear-gradient(135deg,#0a2a22,#07070c)',
-    paper:  'linear-gradient(135deg,#fffdf6,#efe7d5)'
+    luminous:  'linear-gradient(135deg,#3b4a9c,#1a1b22)',
+    porcelain: 'linear-gradient(135deg,#ffffff,#e9ecf2)',
+    onyx:      'linear-gradient(135deg,#2b2b36,#0b0b0f)',
+    slate:     'linear-gradient(135deg,#44474f,#2c2e35)'
   };
   box.innerHTML = _bubbleStyles.map(function(s){
     var on = (s.id === _pickedBubbleStyle);
     var bg = SWATCH[s.id] || '#eee';
     return '<div onclick="pickBubbleStyle(\'' + s.id + '\')" style="cursor:pointer;width:132px;border:2px solid ' + (on?'#0071e3':'#e5e5ea') + ';border-radius:10px;overflow:hidden;background:#fff">'
       + '<div style="height:44px;background:' + bg + ';display:flex;align-items:center;justify-content:center">'
-      +   '<span style="font-size:10.5px;color:' + (s.id==='paper'?'#444':'#fff') + '">' + s.label + '</span>'
+      +   '<span style="font-size:10.5px;color:' + (s.id==='porcelain'?'#444':'#fff') + '">' + s.label + '</span>'
       + '</div>'
       + '<div style="padding:5px 6px;display:flex;align-items:center;justify-content:space-between">'
       +   '<span style="font-size:11px;color:' + (on?'#0071e3':'#6b6b70') + ';font-weight:' + (on?700:400) + '">' + (on?'✓ 已选':'选择') + '</span>'
