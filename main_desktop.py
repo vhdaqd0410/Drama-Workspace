@@ -2576,6 +2576,23 @@ def _register_quit_api(flask_app):
         try:
             from flask import jsonify, request as _rq
             style = (_rq.args.get("style") or "").strip()
+            kind = (_rq.args.get("kind") or "").strip()
+            # 各状态的示例内容（标题决定配色/声音/按钮）
+            SAMPLES = {
+                "qa": ("🔍 质检完成", "H0421-13258《萌宝孵龙蛋》 · 通过 68 / 失败 0"),
+                "deliver": ("📦 回传完成", "H0411-13054《租个男友是大佬》 · 70 个文件"),
+                "delivery": ("🎬 交付完成", "已交付到制作部 000交付"),
+                "done": ("✂️ 项目已剪辑完成", "1054-13203《闪婚错认》 · 70/70 集"),
+                "error": ("⚠️ 质检失败", "H0338-12739《第七个冬天》 · 失败 3 项"),
+            }
+            if kind in SAMPLES:
+                title, msg = SAMPLES[kind]
+                demo_path = ""
+                if kind in ("deliver", "delivery"):
+                    demo_path = os.path.join(BASE_DIR, "data")
+                ok = _bubble_popup(title, msg, project="示例项目",
+                                   style=(style or None), path=demo_path)
+                return jsonify({"ok": bool(ok), "style": style or "(配置值)", "kind": kind})
             ok = _bubble_popup("🔔 通知样式预览", "这是「%s」样式" % (style or "默认"),
                                style=(style or None))
             return jsonify({"ok": bool(ok), "style": style or "(配置值)"})

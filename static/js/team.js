@@ -978,7 +978,14 @@ function pickBubbleStyle(id){
 }
 
 function previewBubbleStyle(id){
-  fetch('/api/_self/bubble_test?style=' + encodeURIComponent(id), { method:'POST' }).catch(function(){});
+  // 依次展示 4 种典型状态，一次看清配色与按钮差异
+  var seq = ['qa', 'deliver', 'done', 'error'];
+  seq.forEach(function(k, i){
+    setTimeout(function(){
+      fetch('/api/_self/bubble_test?style=' + encodeURIComponent(id) + '&kind=' + k,
+            { method:'POST' }).catch(function(){});
+    }, i * 1100);
+  });
 }
 
 function previewSound(btn){
