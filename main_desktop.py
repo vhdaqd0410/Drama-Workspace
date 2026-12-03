@@ -1396,95 +1396,147 @@ def _run_tray():
 
 # ============================================================
 # 自绘浮窗通知（不依赖系统通知）
-# 本机 Windows 通知中心被组策略禁用（ToastEnabled=0 / DisableNotificationCenter=1 /
-# NoToastApplicationNotification=1），pystray 的 balloon 和 toast 都弹不出来。
-# 所以用 tkinter 自绘右下角无边框置顶小窗，仿微信/钉钉气泡。
+# 本机 Windows 通知中心被组策略禁用过，pystray 的 balloon 弹不出来。
+# 改为：1) 系统提示用独立 PowerShell 进程发原生 toast（崩也崩不到主进程）
+#       2) 自绘浮窗用【单线程 + 队列】，所有 Tk 操作在同一个线程里，
+#          避免多线程反复创建 Tk 触发 OS 级「中断点已到达」(STATUS_BREAKPOINT)。
 # ============================================================
-_bubble_lock = threading.Lock()
-_bubble_slots = []
+import queue as _queue
+
+_bubble_queue = _queue.Queue()
+_bubble_worker_started = [False]
+_bubble_root = [None]
+
+
+def _bubble_worker():
+    import tkinter as tk
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        _bubble_root[0] = root
+    except Exception as e:
+        print(f"[bubble] Tk 初始化失败: {e}")
+        return
+
+    active = []
+
+    def _drain():
+        try:
+            while True:
+                item = _bubble_queue.get_nowait()
+                title, message, dur = item
+                try:
+                    _spawn_bubble(root, title, message, dur, active)
+                except Exception as e:
+                    print(f"[bubble] 生成失败: {e}")
+        except _queue.Empty:
+            pass
+        except Exception:
+            pass
+        root.after(120, _drain)
+
+    _drain()
+    root.mainloop()
+
+
+def _spawn_bubble(root, title, message, duration_ms, active):
+    import tkinter as tk
+    top = tk.Toplevel(root)
+    top.overrideredirect(True)
+    top.attributes("-topmost", True)
+    try:
+        top.attributes("-alpha", 0.0)
+    except Exception:
+        pass
+    W, H = 380, 100
+    sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
+    slot = len(active)
+    x = sw - W - 20
+    y = sh - H - 70 - slot * (H + 10)
+    top.geometry("%dx%d+%d+%d" % (W, H, x, y))
+
+    BG = "#1c1c1e"
+    top.configure(bg=BG)
+    tk.Frame(top, bg="#0071e3", height=3).pack(fill="x", side="top")
+    frm = tk.Frame(top, bg=BG)
+    frm.pack(fill="both", expand=True, padx=16, pady=10)
+    tk.Label(frm, text=str(title), fg="#ffffff", bg=BG, anchor="w",
+             font=("Microsoft YaHei UI", 11, "bold")).pack(fill="x")
+    tk.Label(frm, text=str(message), fg="#d1d1d6", bg=BG, anchor="w",
+             justify="left", wraplength=W - 40,
+             font=("Microsoft YaHei UI", 9)).pack(fill="x", pady=(5, 0))
+
+    closed = [False]
+
+    def _close():
+        if closed[0]:
+            return
+        closed[0] = True
+        try:
+            top.destroy()
+        except Exception:
+            pass
+        try:
+            active.remove(top)
+        except ValueError:
+            pass
+
+    top.bind("<Button-1>", lambda e: _close())
+    active.append(top)
+
+    def _fade(a=0.0):
+        if closed[0]:
+            return
+        a = min(1.0, a + 0.15)
+        try:
+            top.attributes("-alpha", a)
+        except Exception:
+            pass
+        if a < 1.0:
+            top.after(20, lambda: _fade(a))
+    _fade()
+    top.after(duration_ms, _close)
 
 
 def _bubble_popup(title, message, duration_ms=6000):
-    """在屏幕右下角弹一个通知气泡。返回 True 表示已接管。"""
+    """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
     try:
-        import tkinter as tk
-    except Exception:
+        if not _bubble_worker_started[0]:
+            _bubble_worker_started[0] = True
+            threading.Thread(target=_bubble_worker, daemon=True).start()
+        _bubble_queue.put((title, message, duration_ms))
+        return True
+    except Exception as e:
+        print(f"[bubble] 入队失败: {e}")
         return False
 
-    def _run():
-        try:
-            root = tk.Tk()
-            root.overrideredirect(True)
-            root.attributes("-topmost", True)
-            try:
-                root.attributes("-alpha", 0.0)
-            except Exception:
-                pass
-            W, H = 380, 100
-            sw = root.winfo_screenwidth()
-            sh = root.winfo_screenheight()
-            with _bubble_lock:
-                slot = len(_bubble_slots)
-                _bubble_slots.append(root)
-            x = sw - W - 20
-            y = sh - H - 70 - slot * (H + 10)
-            root.geometry("%dx%d+%d+%d" % (W, H, x, y))
 
-            BG = "#1c1c1e"
-            root.configure(bg=BG)
-            tk.Frame(root, bg="#0071e3", height=3).pack(fill="x", side="top")
-            frm = tk.Frame(root, bg=BG)
-            frm.pack(fill="both", expand=True, padx=16, pady=10)
-            tk.Label(frm, text=str(title), fg="#ffffff", bg=BG, anchor="w",
-                     font=("Microsoft YaHei UI", 11, "bold")).pack(fill="x")
-            tk.Label(frm, text=str(message), fg="#d1d1d6", bg=BG, anchor="w",
-                     justify="left", wraplength=W - 40,
-                     font=("Microsoft YaHei UI", 9)).pack(fill="x", pady=(5, 0))
-
-            closed = [False]
-
-            def _close():
-                if closed[0]:
-                    return
-                closed[0] = True
-                try:
-                    root.destroy()
-                except Exception:
-                    pass
-                with _bubble_lock:
-                    try:
-                        _bubble_slots.remove(root)
-                    except ValueError:
-                        pass
-
-            root.bind("<Button-1>", lambda e: _close())
-            try:
-                root.deiconify()
-                root.lift()
-                root.attributes("-topmost", True)
-            except Exception:
-                pass
-
-            def _fade(a=0.0):
-                if closed[0]:
-                    return
-                a = min(1.0, a + 0.15)
-                try:
-                    root.attributes("-alpha", a)
-                except Exception:
-                    pass
-                if a < 1.0:
-                    root.after(20, lambda: _fade(a))
-            _fade()
-            root.after(duration_ms, _close)
-            root.mainloop()
-        except Exception as e:
-            print(f"[bubble] 浮窗异常: {e}")
-
+def _win_toast(title, message):
+    """用独立 PowerShell 进程发 Windows 原生 toast（隔离崩溃风险）。"""
     try:
-        threading.Thread(target=_run, daemon=True).start()
+        import subprocess
+
+        def _esc(s):
+            return str(s).replace("'", "''")
+
+        script = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null;"
+            "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+            "$x = $t.GetElementsByTagName('text');"
+            "$x.Item(0).InnerText = '%s';"
+            "$x.Item(1).InnerText = '%s';"
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($t);"
+            "$n = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe');"
+            "$n.Show($toast);"
+        ) % (_esc(title), _esc(message))
+        flags = 0x08000000  # CREATE_NO_WINDOW
+        subprocess.Popen(["powershell", "-NoProfile", "-Command", script],
+                         creationflags=flags,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
-    except Exception:
+    except Exception as e:
+        print(f"[toast] 发送失败: {e}")
         return False
 
 
@@ -1516,18 +1568,14 @@ def _run_tray_notifier():
                 new_n = overdue - last_overdue
                 names = "、".join(x.get("name","") for x in (d.get("overdue") or [])[:3])
                 try:
-                    with _tray_lock:
-                        tray.notify(f"新增 {new_n} 个逾期交付：{names}",
-                                    APP_TITLE + " · 交付提醒")
+                    _win_toast("交付提醒 · 新增逾期", f"新增 {new_n} 个逾期交付：{names}")
                 except Exception:
                     pass
             # 今日有交付，且当天还没提醒过 → 弹一次
             if tray is not None and today > 0 and tday != notified_day:
                 names = "、".join(x.get("name","") for x in (d.get("today_deliver") or [])[:3])
                 try:
-                    with _tray_lock:
-                        tray.notify(f"今日有 {today} 部交付：{names}",
-                                    APP_TITLE + " · 交付提醒")
+                    _win_toast("交付提醒 · 今日交付", f"今日有 {today} 部交付：{names}")
                 except Exception:
                     pass
                 notified_day = tday
@@ -1585,17 +1633,13 @@ def _register_quit_api(flask_app):
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
-    # 调试：走 Windows 原生托盘气泡（验证系统通知是否已恢复）
+    # 调试：走 Windows 原生 toast（独立进程，验证系统通知是否已恢复）
     @flask_app.route("/api/_self/tray_test", methods=["POST", "GET"])
     def _api_self_tray_test():
         try:
             from flask import jsonify
-            tray = _tray_ref[0]
-            if tray is None:
-                return jsonify({"ok": False, "message": "托盘未就绪"})
-            with _tray_lock:
-                tray.notify("系统通知测试\n看到这条说明 Windows 通知已恢复", APP_TITLE + " · 测试")
-            return jsonify({"ok": True})
+            ok = _win_toast("视频工作台 · 测试", "系统通知测试：看到这条说明 Windows 通知已恢复")
+            return jsonify({"ok": bool(ok)})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 
@@ -1933,17 +1977,10 @@ def _main():
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
             def _tray_bubble(title, message):
-                # 优先自绘浮窗（系统通知被组策略封了，托盘 balloon 弹不出来）
-                if _bubble_popup(title, message):
-                    return
-                tray = _tray_ref[0]
-                if tray is None:
-                    return
-                try:
-                    with _tray_lock:
-                        tray.notify(str(message), "%s · %s" % (APP_TITLE, title))
-                except Exception as e:
-                    print(f"[tray] 气泡通知失败: {e}")
+                # 1) Windows 原生 toast（独立子进程，崩也崩不到主程序）
+                _win_toast(title, message)
+                # 2) 自绘浮窗（单线程队列，不受系统通知策略影响）
+                _bubble_popup(title, message)
             _se_for_tray.notify_hook = _tray_bubble
             print("✅ 完成事件托盘气泡已挂载")
     except Exception as e:
