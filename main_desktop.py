@@ -1463,10 +1463,36 @@ def _accent_for(title):
     return "#0a84ff"
 
 
+def _play_notify_sound(kind="ok"):
+    """播放通知提示音（Python 端，页面在后台/最小化时也能响）。"""
+    try:
+        import winsound
+    except Exception:
+        return
+    aliases = ("SystemNotification",) if kind != "error" else ("SystemHand", "SystemNotification")
+    for a in aliases:
+        try:
+            winsound.PlaySound(a, winsound.SND_ALIAS | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+            return
+        except Exception:
+            continue
+    try:
+        winsound.MessageBeep(winsound.MB_ICONASTERISK if kind != "error" else winsound.MB_ICONHAND)
+    except Exception:
+        pass
+
+
 def _spawn_bubble(root, title, message, duration_ms, active):
-    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条。"""
+    """圆角卡片 + 类型色条 + 滑入 + 底部倒计时条 + 提示音。"""
     import tkinter as tk
     import time as _t
+
+    accent = _accent_for(title)
+    # 先响一声（与弹窗同步）
+    try:
+        _play_notify_sound("error" if accent == "#ff453a" else "ok")
+    except Exception:
+        pass
 
     W, H = 392, 112
     TR = "#0a0b0d"          # 透明键色
@@ -1485,7 +1511,6 @@ def _spawn_bubble(root, title, message, duration_ms, active):
     y_final = sh - H - 72 - slot * (H + 12)
     top.geometry("%dx%d+%d+%d" % (W, H, x, y_final + 28))
 
-    accent = _accent_for(title)
     cv = tk.Canvas(top, width=W, height=H, bg=TR, highlightthickness=0)
     cv.pack()
 
