@@ -1987,8 +1987,9 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project):
     try:
         f_title = ImageFont.truetype(_FONT_BOLD, int(st["title"] * S))
         f_body = ImageFont.truetype(_FONT_REG, int(st["body"] * S))
+        f_meta = ImageFont.truetype(_FONT_REG, int(8.5 * S))
     except Exception:
-        f_title = f_body = None
+        f_title = f_body = f_meta = None
 
     if f_title:
         d.text((text_x, h * 0.36), _fit_text(_strip_emoji(title), 17),
@@ -1997,6 +1998,9 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project):
                font=f_body, fill=st["sub"], anchor="lm")
 
     if theme_light:
+        # 时间放副文行右侧（右上角留给关闭 ×，避免重叠）
+        if f_meta:
+            d.text((w - 24 * S, h * 0.66), tstr, font=f_meta, fill=st["dim"], anchor="rm")
         cx = w - 24 * S
         cy = h * 0.26
         xr = 5 * S
@@ -2109,8 +2113,16 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         _out()
 
     def _on_click(_e=None):
+        # 浅色款右上角是关闭 ×：点它只关闭，不跳转
+        close_only = False
+        try:
+            if _e is not None and st.get("theme_light"):
+                if _e.x >= (W - 40) and _e.y <= 46:
+                    close_only = True
+        except Exception:
+            pass
         _close()
-        if project:
+        if project and not close_only:
             _jump_to_project(project)
 
     top.bind("<Button-1>", _on_click)
