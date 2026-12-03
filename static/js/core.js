@@ -262,7 +262,7 @@ async function checkEditCompleteProjects(){
       if(_editAlertedProjects[p.name]) continue;
       // 获取实时集数
       try{
-        var st = await api('GET', '/api/project/' + encodeURIComponent(p.name) + '/episodes_status');
+        var st = await api('GET', '/api/project/' + encodeURIComponent(p.name) + '/episodes_status?force=1');
         if(st && st.ok && (st.current_count || 0) >= total){
           _editAlertedProjects[p.name] = true;
           showEditCompleteDialog(p.name, total, st.current_count);
@@ -273,6 +273,23 @@ async function checkEditCompleteProjects(){
   }catch(_){}
 }
 function showEditCompleteDialog(name, total, current){
+  // 后台/托盘时靠系统浮窗提醒（页面内弹窗看不到）；前台只响提示音避免重复
+  try{
+    if(document.hidden){
+      fetch('/api/_self/notify_event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'done',
+          project: name,
+          title: '✂️ 项目已剪辑完成',
+          detail: '已产出 ' + current + '/' + total + ' 集'
+        })
+      }).catch(function(){});
+    } else if(typeof playNotifySound === 'function'){
+      playNotifySound('ok');
+    }
+  }catch(_){}
   var overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10000;display:flex;align-items:center;justify-content:center';

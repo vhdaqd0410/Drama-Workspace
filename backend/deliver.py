@@ -1813,7 +1813,7 @@ class DeliverMixin:
                 continue
         return names
 
-    def get_episode_status(self, project_name):
+    def get_episode_status(self, project_name, force=False):
         """返回项目剪辑进度详情，供前端渲染：
         {
             ok, project_name,
@@ -1830,16 +1830,33 @@ class DeliverMixin:
         }
         """
         # 短 TTL 缓存：episodes_status 每次实时扫 NAS（_collect_video_filenames），
-        # 批量面板刷新频繁调用会把 waitress 线程池占满导致"掉线"。25s 内同项目直接命中。
+        # 批量面板刷新频繁调用会把 waitress 线程池占满导致"掉线"。
+        # force=True（手动刷新） 时跳过缓存，必须拿磁盘最新状态。
         try:
             _cached = getattr(self, "_episode_status_cache", None)
-            if _cached is not None and project_name in _cached:
+            if not force and _cached is not None and project_name in _cached:
                 _ts, _res = _cached[project_name]
                 ttl = getattr(self, "_episode_status_ttl", 600.0)
                 if time.time() - _ts < ttl:
                     return _res
         except Exception:
             pass
+
+        # 手动刷新（force）：同时清掉目录缓存，让新出现的成片目录也能被重新发现
+        if force:
+            try:
+                _dc = getattr(self, "_output_dir_cache", None)
+                if isinstance(_dc, dict):
+                    for _k in list(_dc.keys()):
+                        if str(_k).endswith("|" + project_name):
+                            _dc.pop(_k, None)
+                _tsm = getattr(self, "_output_dir_check_ts", None)
+                if isinstance(_tsm, dict):
+                    for _k in list(_tsm.keys()):
+                        if str(_k).endswith("|" + project_name):
+                            _tsm.pop(_k, None)
+            except Exception:
+                pass
 
         proj = self.db.get_project(project_name)
         if not proj:

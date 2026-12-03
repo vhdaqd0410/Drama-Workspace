@@ -486,6 +486,15 @@ async function delivUploadToFenmiaozhen(){
       folder_abs: abs
     });
     if(r && r.ok){
+      // 同时弹出资源管理器并定位到该文件夹，方便直接拖进去上传
+      try{
+        api('POST', '/api/project/' + encodeURIComponent(name) + '/preview_folder', {
+          mode: _deliverablesState.mode,
+          subpath: _deliverablesState.subpath || '',
+          folder: abs,
+          action: 'reveal'
+        }).catch(function(){});
+      }catch(_){}
       var extra = names.length > 1
         ? '（共选 ' + names.length + ' 个，已复制第一个「' + picked[0].name + '」）'
         : '';

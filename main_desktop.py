@@ -1916,6 +1916,34 @@ def _register_quit_api(flask_app):
         except Exception:
             return '{"ok":true}', 200
 
+    # 前端触发一条完成通知（写流水 + 浮窗 + 提示音）：
+    # 用于“项目已剪辑完成”这类前端定时检测出来的事件
+    @flask_app.route("/api/_self/notify_event", methods=["POST"])
+    def _api_self_notify_event():
+        try:
+            from flask import jsonify, request as _rq
+            body = _rq.get_json(silent=True) or {}
+            ev = {
+                "type": (body.get("type") or "done").strip(),
+                "project": (body.get("project") or "").strip(),
+                "status": "done",
+                "title": (body.get("title") or "").strip(),
+                "detail": (body.get("detail") or "").strip(),
+            }
+            try:
+                from backend.app import sync_engine as _se
+                if _se is not None:
+                    _se._record_notify_event(ev)
+                    return jsonify({"ok": True})
+            except Exception as _e:
+                print(f"[notify] 记录失败: {_e}")
+            # 备选：直接弹浮窗
+            _bubble_popup(ev["title"] or "通知",
+                          (ev["project"] + "\n" + ev["detail"]).strip())
+            return jsonify({"ok": True, "fallback": True})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
     # 调试：手动弹一个浮窗，验证通知通道
     @flask_app.route("/api/_self/bubble_test", methods=["POST", "GET"])
     def _api_self_bubble_test():

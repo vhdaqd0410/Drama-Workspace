@@ -1137,7 +1137,9 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         try:
             if sync_engine is None:
                 return jsonify({"ok": False, "message": "sync_engine 不可用"}), 500
-            result = sync_engine.get_episode_status(project_name)
+            # force=1：手动刷新时跳过缓存，必须重新扫盘（否则拿到 10 分钟前的旧集数）
+            _force = str(request.args.get("force") or "").strip().lower() in ("1", "true", "yes")
+            result = sync_engine.get_episode_status(project_name, force=_force)
             return jsonify(result)
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
@@ -1151,12 +1153,14 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """
         body = request.get_json(silent=True) or {}
         names = body.get("names") or []
+        # force=true：手动刷新，跳过缓存重新扫盘
+        _force = bool(body.get("force"))
         if not names or sync_engine is None:
             return jsonify({"ok": False, "message": "参数缺失"}), 400
         results = {}
         for n in names:
             try:
-                r = sync_engine.get_episode_status(n)
+                r = sync_engine.get_episode_status(n, force=_force)
                 if r and r.get("ok"):
                     results[n] = r
             except Exception:

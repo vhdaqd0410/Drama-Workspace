@@ -12,6 +12,7 @@ import time
 import fnmatch
 from datetime import datetime
 from scan import find_dir_recursive
+from scan import find_dir_fuzzy
 from utils import decode_output
 from output_dir_util import get_output_dir_name as _resolve_output_dir_name
 from output_dir_util import get_delivery_folder_name as _resolve_delivery_folder_name
@@ -906,6 +907,16 @@ class SyncMixin:
 
         dir_name = self._get_output_dir_name(project_name)
         dirs = find_dir_recursive(base_path, dir_name)
+        if not dirs:
+            # 精确名对不上（如 01上映单集版-有码版本）时，按关键词模糊找成片目录。
+            # 否则这类项目永远检索不到成片。
+            try:
+                dirs = find_dir_fuzzy(base_path, dir_name)
+                if dirs:
+                    logger.info("项目 %s 精确目录名 %s 未命中，模糊匹配到成片目录: %s",
+                                project_name, dir_name, dirs[0])
+            except Exception as _fe:
+                logger.warning("项目 %s 模糊查找成片目录失败: %s", project_name, _fe)
 
         with self._lock:
             self._output_dir_cache[cache_key] = dirs
@@ -1080,6 +1091,11 @@ class SyncMixin:
         elif t == "sync":
             item["title"] = "剪辑同步完成" if status == "done" else "同步失败"
             item["detail"] = "剪辑同步完成" if status == "done" else "同步失败"
+        # 允许调用方自定义标题（如前端检测到“项目已剪辑完成”）
+        if event.get("title"):
+            item["title"] = str(event["title"])
+        if event.get("detail"):
+            item["detail"] = str(event["detail"])
         lst = getattr(self, "_notify_events", None)
         if lst is None:
             lst = self._load_notify_events()

@@ -181,6 +181,74 @@ def find_dir_recursive(base_path, target_name, max_depth=6):
         pass
     return found
 
+
+# 成片目录常见命名关键词（用于精确名对不上时的模糊匹配）
+# 注意：不要把“交片”放进来——它通常是 03_交片 这种父目录名，会把整层交片目录误当成成片目录
+_OUTPUT_DIR_HINTS = (
+    "上映单集版", "单集版", "有码版本", "无码版本", "有码", "无码",
+    "成片", "final", "output",
+)
+# 明显不是成片的目录（模糊匹配时排除）
+_OUTPUT_DIR_EXCLUDE = (
+    "素材", "抽卡", "粗剪", "音频", "工程", "剧本", "人名条", "前期",
+    "项目完成保存", "备份", "backup",
+)
+
+
+def find_dir_fuzzy(base_path, target_name, max_depth=6):
+    """精确找不到同名目录时，按“名称含关键词”的方式找成片目录。
+
+    背景：部分项目结构是 03_交片\\01上映单集版-有码版本，
+    与配置的默认目录名（01上映单集版）对不上，导致永远检索不到成片。
+    返回按优先级排序的列表：优先含“有码”的（成片通常在有码版本里），
+    其次是名称包含 target_name 的。
+    """
+    tn = str(target_name or "").strip()
+    hits = []  # (path, kind)  kind: 0=包含目标名, 1=仅命中关键词
+
+    def _walk(cur, depth):
+        try:
+            entries = list(os.scandir(cur))
+        except (PermissionError, OSError):
+            return
+        for entry in entries:
+            try:
+                if not entry.is_dir():
+                    continue
+            except OSError:
+                continue
+            nm = entry.name
+            low = nm.lower()
+            if any(x in nm for x in _OUTPUT_DIR_EXCLUDE) or any(x in low for x in _OUTPUT_DIR_EXCLUDE):
+                continue
+            if tn and tn in nm:
+                hits.append((entry.path, 0))
+            elif any(h in nm or h in low for h in _OUTPUT_DIR_HINTS):
+                hits.append((entry.path, 1))
+            if depth > 0:
+                _walk(entry.path, depth - 1)
+
+    _walk(base_path, max_depth)
+
+    def _key(item):
+        path, kind = item
+        base = os.path.basename(path)
+        # “有码”优先（成片常在有码版本），再按命中类型，最后取名字短的（更靠上层）
+        return (0 if "有码" in base else 1, kind, len(base))
+
+    hits.sort(key=_key)
+    # 去掉“上级目录也被命中”的情况：如 03_交片 包含 01上映单集版-有码版本，
+    # 只保留更深的那一层（真正的成片目录）。
+    _paths = [p for p, _k in hits]
+    _kept = []
+    for p in _paths:
+        is_parent_of_other = any((o != p) and o.startswith(p + os.sep) for o in _paths)
+        if is_parent_of_other:
+            continue
+        if p not in _kept:
+            _kept.append(p)
+    return _kept
+
 def _quick_find_file(base_path, filename, max_depth=4, timeout=2.0):
     """浅层快速查找：在 max_depth 层内用 os.scandir 找文件名，超过 timeout 秒直接放弃。
     避免在大的网络盘上 os.walk 阻塞 API。

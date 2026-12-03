@@ -686,9 +686,11 @@ function toggleEpMissingDetail(detailId, btn, defaultLabel){
   if(btn) btn.textContent = show ? opened : label;
 }
 
-function fetchEpisodeStatus(projectName) {
-    if (_episodeStatusPending[projectName]) return _episodeStatusPending[projectName];
-    _episodeStatusPending[projectName] = api('GET', '/api/project/' + encodeURIComponent(projectName) + '/episodes_status')
+function fetchEpisodeStatus(projectName, force) {
+    var _url = '/api/project/' + encodeURIComponent(projectName) + '/episodes_status' + (force ? '?force=1' : '');
+    // 手动刷新必须绕过 pending 去重，否则可能复用旧请求
+    if (!force && _episodeStatusPending[projectName]) return _episodeStatusPending[projectName];
+    var _p = api('GET', _url)
       .then(function(data) {
         if (data && data.ok) _episodeStatusCache[projectName] = data;
         updateCardEpisodeSummary(projectName, data);
@@ -696,10 +698,11 @@ function fetchEpisodeStatus(projectName) {
       }).catch(function() {
         updateCardEpisodeSummary(projectName, { ok: false });
       }).then(function(data) {
-        delete _episodeStatusPending[projectName];
+        if (!force) delete _episodeStatusPending[projectName];
         return data;
       });
-    return _episodeStatusPending[projectName];
+    if (!force) _episodeStatusPending[projectName] = _p;
+    return _p;
   }
 
 function updateCardEpisodeSummary(projectName, data) {
@@ -963,7 +966,7 @@ async function loadAllEpisodeSummary(){
 // === 手动刷新单个项目 ===
 function refreshProjectStatus(name, btn, silent){
   if (btn) { btn.disabled = true; btn.textContent = '⏳ 扫描中...'; }
-  return fetchEpisodeStatus(name).then(function(data){
+  return fetchEpisodeStatus(name, true).then(function(data){
     updateCardEpisodeSummary(name, data);
     if (!silent) toast('✅ ' + name + ' 进度已刷新', 'success');
     return data;
@@ -1076,7 +1079,7 @@ async function runRefreshAllProgress(btn, isAuto, opts){
   // N+1 优化：手动全量刷新时优先用批量接口一次拉回，减少请求数
   if (!isAuto && targets.length >= 3){
     try{
-      const batch = await api('POST','/api/projects/episodes_status_batch', { names: targets });
+      const batch = await api('POST','/api/projects/episodes_status_batch', { names: targets, force: true });
       const results = (batch && batch.ok && batch.results) || {};
       let bo = 0, bf = 0;
       targets.forEach(function(t){
@@ -1109,7 +1112,7 @@ async function runRefreshAllProgress(btn, isAuto, opts){
   function worker() {
     const i = idx++;
     if (i >= targets.length) return Promise.resolve();
-    return fetchEpisodeStatus(targets[i]).then(function(d){
+    return fetchEpisodeStatus(targets[i], !isAuto).then(function(d){
       if(d && d.ok) ok++; else fail++;
       if(btn) btn.textContent = '⏳ ' + (ok+fail) + '/' + targets.length;
       return null;
