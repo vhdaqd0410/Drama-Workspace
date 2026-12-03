@@ -273,22 +273,18 @@ async function checkEditCompleteProjects(){
   }catch(_){}
 }
 function showEditCompleteDialog(name, total, current){
-  // 后台/托盘时靠系统浮窗提醒（页面内弹窗看不到）；前台只响提示音避免重复
+  // 不管前台后台都走后端通知通道：右下角浮窗 + 提示音（前台也不会漏）
   try{
-    if(document.hidden){
-      fetch('/api/_self/notify_event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'done',
-          project: name,
-          title: '✂️ 项目已剪辑完成',
-          detail: '已产出 ' + current + '/' + total + ' 集'
-        })
-      }).catch(function(){});
-    } else if(typeof playNotifySound === 'function'){
-      playNotifySound('ok');
-    }
+    fetch('/api/_self/notify_event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'done',
+        project: name,
+        title: '✂️ 项目已剪辑完成',
+        detail: '已产出 ' + current + '/' + total + ' 集'
+      })
+    }).catch(function(){});
   }catch(_){}
   var overlay = document.createElement('div');
   overlay.className = 'modal-overlay';

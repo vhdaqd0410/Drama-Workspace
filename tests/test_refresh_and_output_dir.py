@@ -45,8 +45,7 @@ class EditCompleteNotifyTests(unittest.TestCase):
         js = read("static/js/core.js")
         i = js.find("function showEditCompleteDialog")
         seg = js[i:i + 900]
-        self.assertIn("/api/_self/notify_event", seg, "剪辑完成没触发后端通知（后台收不到）")
-        self.assertIn("document.hidden", seg, "没有区分前后台")
+        self.assertIn("/api/_self/notify_event", seg, "剪辑完成没触发后端通知（前台/后台都会看不到气泡）")
 
     def test_backend_route(self):
         py = read("main_desktop.py")
