@@ -60,9 +60,11 @@ class BubbleNotifyTests(unittest.TestCase):
     def test_popup_function(self):
         py = read("main_desktop.py")
         self.assertIn("def _bubble_popup", py, "缺少自绘浮窗")
-        i = py.find("def _bubble_popup")
-        seg = py[i:i + 2600]
-        self.assertIn("tkinter", seg, "浮窗没用 tkinter")
+        # 重构后：所有 Tk 操作收敛到单线程 worker + _spawn_bubble
+        self.assertIn("def _bubble_worker", py, "没有单线程 worker（多线程建 Tk 会崩）")
+        i = py.find("def _spawn_bubble")
+        seg = py[i:i + 2000]
+        self.assertIn("Toplevel", seg, "浮窗不是在常驻 root 下开 Toplevel")
         self.assertIn("overrideredirect", seg, "浮窗不是无边框")
         self.assertIn("-topmost", seg, "浮窗不是置顶")
 
@@ -70,7 +72,14 @@ class BubbleNotifyTests(unittest.TestCase):
         py = read("main_desktop.py")
         i = py.find("def _tray_bubble")
         seg = py[i:i + 900]
-        self.assertIn("_bubble_popup", seg, "hook 没有优先走自绘浮窗")
+        self.assertIn("_win_toast", seg, "hook 没有发系统原生 toast")
+        self.assertIn("_bubble_popup", seg, "hook 没有发自绘浮窗")
+
+    def test_toast_is_isolated_process(self):
+        py = read("main_desktop.py")
+        i = py.find("def _win_toast")
+        seg = py[i:i + 2000]
+        self.assertIn("subprocess", seg, "系统 toast 没有用独立进程（崩溃会拖垮主程序）")
 
     def test_test_route(self):
         py = read("main_desktop.py")
