@@ -2069,6 +2069,26 @@ def _register_quit_api(flask_app):
             except Exception as _pe:
                 print(f"[fm] 解析成片目录失败: {_pe}")
 
+        # 前端指定具体文件夹（如「修改文件夹/1203」）时优先用它，但必须在该项目目录内
+        folder_abs = (body.get("folder_abs") or "").strip()
+        if folder_abs and project and os.path.isdir(folder_abs):
+            try:
+                from backend.app import sync_engine as _se3
+                _p3 = _se3.db.get_project(project) or {}
+                _bases = [(_p3.get("group_path") or "").strip(),
+                          (_p3.get("production_path") or "").strip()]
+                _fa = os.path.abspath(folder_abs)
+                for _b in _bases:
+                    if _b and os.path.isdir(_b):
+                        _ba = os.path.abspath(_b)
+                        if _fa == _ba or _fa.startswith(_ba + os.sep):
+                            copy_path = folder_abs
+                            break
+                else:
+                    print(f"[fm] 目标文件夹不在项目目录内，已忽略: {folder_abs}")
+            except Exception as _fe:
+                print(f"[fm] 校验目标文件夹失败: {_fe}")
+
         copied = False
         if copy_path:
             # 复用已修好的 _set_clipboard（内联版在 64 位下有句柄截断问题）

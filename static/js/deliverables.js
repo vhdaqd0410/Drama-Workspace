@@ -378,6 +378,7 @@ function renderDeliverablesModal(){
                 + '<span style="flex:1"></span>'
                 + '<button class="btn btn-sm" onclick="delivNewFolder()" style="padding:2px 10px;font-size:11px" title="在当前位置新建文件夹（默认当天日期+修改）">📁 新建文件夹</button>'
                 + (_m === 'revising' ? '<button class="btn btn-sm" onclick="delivNewTodayRevFolder()" style="padding:2px 10px;font-size:11px;background:#fff3cd;color:#856404" title="一键新建当天日期的修改文件夹（如 0825修改）">📅 当日修改文件夹</button>' : '')
+                + '<button class="btn btn-sm" onclick="delivUploadToFenmiaozhen()" style="padding:2px 10px;font-size:11px;background:#0071e3;color:#fff"' + (selFolderCount===0?' disabled':'') + ' title="打开分秒帧窗口并把选中文件夹路径复制到剪贴板，可直接拖拽或 Ctrl+V 上传">📤 上传到分秒帧</button>'
                 + '<button class="btn btn-sm btn-primary" onclick="deliverFolders()" style="padding:2px 10px;font-size:11px"' + (selFolderCount===0?' disabled':'') + '>⚡ ' + (_m === 'delivery' ? '回传到制作部' : '回传选中文件夹') + '</button>'
               + '</div>'
             : '';
@@ -444,6 +445,57 @@ function renderDeliverablesModal(){
       )
     )
     + '</div>';
+}
+
+// ===== 上传到分秒帧：打开分秒帧窗口 + 把选中文件夹路径复制到剪贴板 =====
+// 分秒帧的上传是在它自己网页里发起的（腾讯云 COS 分片），后端拿不到文件句柄，
+// 所以无法真正代它上传。这里做的是“最接近一键”的方案：
+//   1) 自动打开该项目对应的分秒帧窗口
+//   2) 把选中文件夹的绝对路径写入剪贴板
+//   3) 用户直接拖文件夹进窗口，或在分秒帧上传框里 Ctrl+V 定位
+async function delivUploadToFenmiaozhen(){
+  var name = _deliverablesState.projectName || '';
+  var sel = _deliverablesState.selectedFolders || {};
+  var names = Object.keys(sel).filter(function(k){ return sel[k]; });
+  if(!names.length){ toast('请先勾选要上传的文件夹', 'warning'); return; }
+  var folders = _deliverablesState.folders || [];
+  var picked = folders.filter(function(f){ return names.indexOf(f.name) >= 0; });
+  if(!picked.length){ toast('找不到选中的文件夹', 'error'); return; }
+  var abs = picked[0].abs_path || picked[0].path || '';
+  if(!abs){ toast('无法获取文件夹路径', 'error'); return; }
+
+  try{
+    // 1) 拿分秒帧链接（没有就让用户填一次，之后记住）
+    var d = await api('GET', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
+    var url = (d && d.ok && d.has_link) ? d.url : '';
+    if(!url){
+      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的审核链接：', 'https://app.mediatrack.cn/');
+      if(!entered) return;
+      entered = entered.trim();
+      if(entered.indexOf('mediatrack.cn') < 0){ toast('只允许分秒帧（mediatrack.cn）网址', 'error'); return; }
+      var saved = await api('POST', '/api/fenmiaozhen/link/' + encodeURIComponent(name), { url: entered });
+      if(!(saved && saved.ok)){ toast((saved && saved.msg) || '分秒帧链接保存失败', 'error'); return; }
+      url = saved.url || entered;
+    }
+
+    // 2) 打开窗口 + 复制文件夹路径（后端会校验路径在本项目内）
+    var r = await api('POST', '/api/_self/fenmiaozhen', {
+      url: url,
+      title: '分秒帧 - ' + name,
+      project: name,
+      folder_abs: abs
+    });
+    if(r && r.ok){
+      var extra = names.length > 1
+        ? '（共选 ' + names.length + ' 个，已复制第一个「' + picked[0].name + '」）'
+        : '';
+      toast('✅ 已打开分秒帧窗口，文件夹路径已复制' + extra + '。把文件夹拖进去，或在上传处 Ctrl+V', 'success');
+    } else {
+      toast((r && r.message) || '打开分秒帧窗口失败', 'error');
+    }
+  }catch(e){
+    toast('上传到分秒帧失败: ' + (e.message || e), 'error');
+  }
 }
 
 function toggleDelivRow(filename){
