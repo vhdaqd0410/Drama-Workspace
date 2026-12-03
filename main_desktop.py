@@ -2248,14 +2248,28 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         cv.create_text(W / 2, H / 2, text=str(title), fill="#ffffff",
                        font=("Microsoft YaHei UI", 12, "bold"))
 
-    # 环形倒计时：沿卡片边框顺时针逐渐缩短
+    # 环形倒计时：白色半透明扫光，沿卡片边框顺时针缩短
     ring = None
+    ring_shadow = None
+    ring_head = None
     ring_pts = []
     try:
         ring_pts = _rounded_rect_points(W, H, st["radius"])
         if len(ring_pts) > 4:
-            ring = cv.create_line(0, 0, 1, 1, fill=accent, width=3,
+            _is_dark_bg = st["bg"][0] < 95
+            # 浅色底上白色环本身看不见，靠底下一层灰影托出来
+            ring_shadow = cv.create_line(
+                0, 0, 1, 1,
+                fill="#000000" if _is_dark_bg else "#8a93a6",
+                width=5 if _is_dark_bg else 6,
+                stipple="gray12" if _is_dark_bg else "gray50",
+                capstyle="round", joinstyle="round")
+            # 主环：白色半透明扫光
+            ring = cv.create_line(0, 0, 1, 1, fill="#ffffff", width=3,
+                                  stipple="gray75",
                                   capstyle="round", joinstyle="round")
+            # 光点：扫光头部
+            ring_head = cv.create_oval(0, 0, 0, 0, fill="#ffffff", outline="")
     except Exception as e:
         print(f"[bubble] 环形进度初始化失败: {e}")
         ring = None
@@ -2342,10 +2356,20 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         if ring is not None and ring_pts:
             try:
                 flat = _ring_flat(ring_pts, p)
-                if flat:
+                if flat and len(flat) >= 4:
                     cv.coords(ring, *flat)
+                    if ring_shadow is not None:
+                        cv.coords(ring_shadow, *flat)
+                    if ring_head is not None:
+                        hx, hy = flat[-2], flat[-1]
+                        rr = 3.0
+                        cv.coords(ring_head, hx - rr, hy - rr, hx + rr, hy + rr)
                 else:
                     cv.coords(ring, 0, 0, 1, 1)
+                    if ring_shadow is not None:
+                        cv.coords(ring_shadow, 0, 0, 1, 1)
+                    if ring_head is not None:
+                        cv.coords(ring_head, 0, 0, 0, 0)
             except Exception:
                 pass
         if left[0] <= 0:
@@ -2634,7 +2658,15 @@ def _register_quit_api(flask_app):
                     _flat = _ring_flat(_pts, _pg)
                     if _flat:
                         _pairs = [(_flat[i], _flat[i + 1]) for i in range(0, len(_flat), 2)]
-                        _ID2.Draw(img).line(_pairs, fill=_accent_hex_for(title, st), width=3, joint="curve")
+                        _dr = _ID2.Draw(img)
+                        _bg_dark = st["bg"][0] < 95
+                        if _bg_dark:
+                            _dr.line(_pairs, fill=(0, 0, 0, 30), width=5, joint="curve")
+                        else:
+                            _dr.line(_pairs, fill=(138, 147, 166, 120), width=6, joint="curve")
+                        _dr.line(_pairs, fill=(255, 255, 255, 205), width=3, joint="curve")
+                        _hx, _hy = _flat[-2], _flat[-1]
+                        _dr.ellipse([_hx - 3, _hy - 3, _hx + 3, _hy + 3], fill=(255, 255, 255, 235))
                 except Exception as _e:
                     print(f"[bubble] 预览环绘制失败: {_e}")
             outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
