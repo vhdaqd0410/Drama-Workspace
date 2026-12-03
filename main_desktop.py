@@ -1978,7 +1978,7 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
     S = 3
     actions = actions or []
     W = st["w"]
-    H = st["h"] + (34 if actions else 0)      # 有按钮时卡片加高
+    H = st["h"] + (50 if actions else 0)      # 有按钮时卡片加高
     w, h = W * S, H * S
     r = int(st["radius"] * S)
 
@@ -2092,48 +2092,46 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
         except Exception:
             pass
 
-    # ---- 底部按钮区 ----
+    # ---- 底部按钮区（大按钮，两列均分）----
     rects = []
     if actions:
         content_h = int(st["h"] * S)
-        sep_y = content_h + 4 * S
-        sep_c = (0, 0, 0, 26) if theme_light else (255, 255, 255, 28)
+        sep_y = content_h + 6 * S
+        sep_c = (0, 0, 0, 24) if theme_light else (255, 255, 255, 26)
         d.line([(16 * S, sep_y), (w - 16 * S, sep_y)], fill=sep_c, width=max(1, S // 2))
 
-        btn_y = content_h + 10 * S
-        btn_h = 18 * S
-        bx = 16 * S
+        pad = 14 * S
+        gap = 8 * S
+        btn_top = content_h + 14 * S
+        btn_h = 30 * S
+        n = len(actions)
+        avail = w - pad * 2 - gap * (n - 1)
+        bw = int(avail / n)
+
         try:
-            f_btn = ImageFont.truetype(_FONT_REG, int(9.5 * S))
+            f_btn = ImageFont.truetype(_FONT_BOLD, int(11.2 * S))
         except Exception:
             f_btn = None
 
-        for label, kind in actions:
-            tw = 0
-            if f_btn:
-                try:
-                    tw = int(d.textlength(label, font=f_btn))
-                except Exception:
-                    tw = len(label) * int(9.5 * S)
-            bw = tw + 18 * S
-            if bx + bw > w - 16 * S:
-                break
+        for idx, (label, kind) in enumerate(actions):
+            bx = pad + idx * (bw + gap)
+            primary = (idx == 0)
             if theme_light:
-                fill_c = (255, 255, 255, 180)
-                line_c = accent[:3] + (90,)
-                txt_c = accent
+                fill_c = accent[:3] + (255,) if primary else (255, 255, 255, 210)
+                line_c = accent[:3] + (255,) if primary else (accent[0], accent[1], accent[2], 70)
+                txt_c = (255, 255, 255, 255) if primary else accent
             else:
-                fill_c = (255, 255, 255, 20)
-                line_c = (255, 255, 255, 40)
-                txt_c = st["fg"]
-            d.rounded_rectangle([bx, btn_y, bx + bw, btn_y + btn_h],
-                                radius=btn_h / 2.0, fill=fill_c, outline=line_c,
+                fill_c = accent[:3] + (235,) if primary else (255, 255, 255, 26)
+                line_c = accent[:3] + (255,) if primary else (255, 255, 255, 45)
+                txt_c = (255, 255, 255, 255) if primary else st["fg"]
+            d.rounded_rectangle([bx, btn_top, bx + bw, btn_top + btn_h],
+                                radius=9 * S, fill=fill_c, outline=line_c,
                                 width=max(1, S // 2))
             if f_btn:
-                d.text((bx + bw / 2.0, btn_y + btn_h / 2.0 - 0.5 * S), label,
+                d.text((bx + bw / 2.0, btn_top + btn_h / 2.0), label,
                        font=f_btn, fill=txt_c, anchor="mm")
-            rects.append((int(bx / S), int(btn_y / S), int((bx + bw) / S), int((btn_y + btn_h) / S), kind))
-            bx += bw + 8 * S
+            rects.append((int(bx / S), int(btn_top / S),
+                          int((bx + bw) / S), int((btn_top + btn_h) / S), kind))
 
     return img.resize((W, H), Image.LANCZOS), rects
 
@@ -2195,7 +2193,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     # 底部进度条（动态）
     track = None
     bar_pad = 20
-    bar_y = H - 9
+    bar_y = (st["h"] - 9) if actions else (H - 9)
     if bar_h:
         cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
                             fill="#2c2d34" if st["bg"][0] < 95 else "#f0f0f5", outline="")
