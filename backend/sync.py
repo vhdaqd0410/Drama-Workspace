@@ -1121,11 +1121,16 @@ class SyncMixin:
             lst = lst[-self._NOTIFY_EVENT_MAX:]
         self._notify_events = lst
         self._save_notify_events(lst)
+        # 没有明确标题的事件（默认“完成”）不弹浮窗，只记流水，
+        # 避免跳转/普通操作时冒出无意义的气泡打断。
+        if not str(item.get("title") or "").strip():
+            logger.info("通知无标题，跳过气泡: %s", item.get("project"))
+            return True
         # 托盘气泡通知：软件在后台/托盘/前台时都能“跳出来”
         try:
             hook = getattr(self, "notify_hook", None)
             if hook:
-                _title = item.get("title") or "完成"
+                _title = item.get("title") or ""
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
                 _proj = item.get("project") or ""
                 _pth = item.get("path") or ""

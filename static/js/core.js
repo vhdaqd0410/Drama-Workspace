@@ -646,23 +646,19 @@ function jumpToProject(name){
     }
     // 滚动到卡片
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // 跳转后批量强制刷新所有项目集数（只刷当前项目会让其他卡片停在“扫描中”）
+    // 跳转后：对页面上所有卡片逐个 force 刷新集数
+    // （不依赖 allSections 内部状态，避免“只刷当前项目、其他停在扫描目录中”）
     setTimeout(function(){
       try{
-        var _names = [];
-        (allSections || []).forEach(function(sec){
-          (sec.projects || []).forEach(function(p){ if(p && p.name) _names.push(p.name); });
+        var seen = {};
+        document.querySelectorAll('[data-project-name]').forEach(function(el){
+          var nm = el.getAttribute('data-project-name');
+          if(!nm || seen[nm]) return;
+          seen[nm] = 1;
+          try{ if(typeof fetchEpisodeStatus === 'function') fetchEpisodeStatus(nm, true); }catch(_){}
         });
-        if(!_names.length) return;
-        api('POST', '/api/projects/episodes_status_batch', { names: _names, force: true })
-          .then(function(d){
-            var rs = (d && d.results) || {};
-            Object.keys(rs).forEach(function(k){
-              try{ updateCardEpisodeSummary(k, rs[k]); }catch(_){}
-            });
-          }).catch(function(){ });
       }catch(e){ console.warn('[jump] 刷新失败', e); }
-    }, 800);
+    }, 700);
     // 高亮动画
     target.classList.add('search-highlight');
     // 移除旧的高亮（清理）
