@@ -1949,66 +1949,84 @@ def _mini_flyout_side():
         return "left"
 
 
-def _show_mini_flyout(root):
-    """最小化悬停：在图标旁弹出任务列表（图标保留，不替换）。"""
-    import tkinter as tk
-    items = _task_win.get("tasks") or []
-    if not items:
-        return
+def _hide_mini_flyout():
+    """收起最小化悬停列表。"""
     tip = _task_win.get("hover_tip")
+    if tip is not None:
+        try:
+            tip.withdraw()
+        except Exception:
+            pass
+
+
+def _show_mini_flyout(root):
+    """最小化悬停：在图标旁弹出任务列表（图标保留，背景透明无黑框）。"""
+    import tkinter as tk
+
+    items = _task_win.get("tasks") or []
     win = _task_win.get("win")
-    if win is None:
+    if not items or win is None:
         return
+
+    TR = "#0b0d0e"
+    tip = _task_win.get("hover_tip")
     if tip is None:
         tip = tk.Toplevel(root)
         tip.overrideredirect(True)
         tip.attributes("-topmost", True)
-        tip.configure(bg="#0b0d0e")
+        tip.configure(bg=TR)
         try:
-            tip.attributes("-alpha", 0.97)
+            tip.attributes("-transparentcolor", TR)
         except Exception:
             pass
-        tip._cv = tk.Canvas(tip, bg="#0b0d0e", highlightthickness=0)
-        tip._cv.pack()
+        cv0 = tk.Canvas(tip, bg=TR, highlightthickness=0)
+        cv0.pack()
+        tip._cv = cv0
         _task_win["hover_tip"] = tip
 
     cv = tip._cv
-    W, ROW, PAD = 330, 38, 10
-    H = PAD * 2 + len(items) * ROW + 26
+    W, ROW, PAD = 330, 40, 14
+    H = PAD * 2 + 22 + len(items) * ROW
+
     cv.configure(width=W, height=H)
     cv.delete("all")
-    cv.create_rectangle(0, 0, W, H, fill="#17181d", outline="#33363f")
-    cv.create_text(PAD, PAD + 8, text="进行中 %d 项" % len(items),
-                   fill="#eef0f4", anchor="w", font=("Microsoft YaHei UI", 9, "bold"))
+    cv.create_rectangle(1, 1, W - 1, H - 1, fill="#17181d", outline="#33363f")
+    cv.create_text(PAD, PAD, text="进行中 %d 项" % len(items),
+                   fill="#eef0f4", anchor="w",
+                   font=("Microsoft YaHei UI", 9, "bold"))
 
-    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff", "watch": "#8b8ff5", "edit": "#8b8ff5"}
+    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff",
+             "watch": "#8b8ff5", "edit": "#8b8ff5", "sync": "#30d158"}
     for i, it in enumerate(items):
-        y0 = PAD + 26 + i * ROW
+        y0 = PAD + 22 + i * ROW
         col = COLOR.get(it.get("type") or "", "#30d158")
-        cv.create_oval(PAD + 2, y0 + 8, PAD + 10, y0 + 16, fill=col, outline="")
-        cv.create_text(PAD + 18, y0 + 12, text=str(it.get("kind") or ""),
-                       fill=col, anchor="w", font=("Microsoft YaHei UI", 8, "bold"))
+        cv.create_oval(PAD, y0 + 6, PAD + 8, y0 + 14, fill=col, outline="")
+        cv.create_text(PAD + 14, y0 + 10, text=str(it.get("kind") or ""),
+                       fill=col, anchor="w",
+                       font=("Microsoft YaHei UI", 8, "bold"))
         nm = str(it.get("project") or "")
-        cv.create_text(PAD + 58, y0 + 12, text=(nm if len(nm) <= 24 else nm[:24] + "…"),
-                       fill="#c9ccd4", anchor="w", font=("Microsoft YaHei UI", 8))
+        cv.create_text(PAD + 54, y0 + 10,
+                       text=(nm if len(nm) <= 22 else nm[:22] + "…"),
+                       fill="#c9ccd4", anchor="w",
+                       font=("Microsoft YaHei UI", 8))
         if it.get("type") in ("watch", "edit"):
             right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
         else:
             right = "%d%%" % int(it.get("pct") or 0)
-        cv.create_text(W - PAD, y0 + 12, text=right, fill="#8b90a0", anchor="e",
+        cv.create_text(W - PAD, y0 + 10, text=right, fill="#8b90a0", anchor="e",
                        font=("Microsoft YaHei UI", 8))
-        cv.create_rectangle(PAD + 2, y0 + 22, W - PAD - 2, y0 + 25,
-                            fill="#2a2c34", outline="")
+        bx0, bx1 = PAD, W - PAD
+        cv.create_rectangle(bx0, y0 + 20, bx1, y0 + 23, fill="#2a2c34", outline="")
         pctv = int(it.get("pct") or 0)
         if pctv > 0:
-            cv.create_rectangle(PAD + 2, y0 + 22,
-                                PAD + 2 + int((W - PAD * 2 - 4) * pctv / 100.0), y0 + 25,
-                                fill=col, outline="")
+            cv.create_rectangle(bx0, y0 + 20, bx0 + int((bx1 - bx0) * pctv / 100.0),
+                                y0 + 23, fill=col, outline="")
 
     try:
+        tip.update_idletasks()
         wx, wy, ww = win.winfo_x(), win.winfo_y(), win.winfo_width()
         sw = tip.winfo_screenwidth()
-        if _mini_flyout_side() == "left":
+        if (wx + ww / 2.0) > (sw / 2.0):
             tx = max(8, wx - W - 10)
         else:
             tx = min(sw - W - 8, wx + ww + 10)
@@ -2017,15 +2035,17 @@ def _show_mini_flyout(root):
         tip.deiconify()
         tip.lift()
     except Exception as e:
-        print(f"[tasks] 悬停浮层定位失败: {e}")
+        print(f"[tasks] 悬停列表定位失败: {e}")
 
 
 def _mini_hover(root, entering):
-    """最小化时鼠标悬停弹出列表（图标保留）；双击才永久展开。"""
+    """最小化时悬停弹出任务列表（图标保留）；双击才永久展开。"""
     if _task_win.get("mini_pinned"):
         return
-    # 最小化时悬停不弹任何浮层（双击才展开），避免黑窗与闪烁
-    return
+    if entering:
+        _show_mini_flyout(root)
+    else:
+        _hide_mini_flyout()
 
 
 def _render_mini(root):
