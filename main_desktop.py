@@ -2017,6 +2017,24 @@ def _show_mini_flyout(root, pin=False):
     cv.create_text(PAD, PAD, text="进行中 %d 项" % len(items),
                    fill="#eef0f4", anchor="w",
                    font=("Microsoft YaHei UI", 9, "bold"))
+    # 右上角刷新按钮
+    cv.create_text(W - PAD - 6, PAD, text="↻", fill="#5ac8fa", anchor="e",
+                   font=("Segoe UI Symbol", 13))
+
+    def _flyout_refresh(_e):
+        try:
+            for _it in items:
+                _fetch_detail_async(_it.get("project") or "")
+            _task_win["hint"] = "已刷新 %d 个项目" % len(items)
+            _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                               0, "", None, ""))
+        except Exception:
+            pass
+
+    try:
+        cv.tag_bind("__rf__", "<Button-1>", _flyout_refresh)
+    except Exception:
+        pass
 
     COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff",
              "watch": "#8b8ff5", "edit": "#8b8ff5", "sync": "#30d158"}
@@ -2047,6 +2065,10 @@ def _show_mini_flyout(root, pin=False):
 
     # 点击某一行 → 跳转该项目并高亮（与浮窗点击逻辑一致）
     def _row_click(_e):
+        # 右上角刷新按钮
+        if _e.y <= PAD + 16 and _e.x >= W - PAD - 34:
+            _flyout_refresh(_e)
+            return
         _idx = int((_e.y - (PAD + 22)) // ROW)
         if 0 <= _idx < len(items):
             _proj = items[_idx].get("project") or ""
@@ -2634,6 +2656,31 @@ def _tasks_poller():
             tasks = (d or {}).get("tasks") or []
             sig = tuple((t.get("project"), t.get("pct"), t.get("type")) for t in tasks)
             _show_tasks = [] if _task_hidden[0] else tasks
+
+            # 有实时任务（同步/回传/质检/交付）时自动从图标展开，全部结束后缩回
+            _live_now = any(
+                (t.get("live") is True) or (t.get("type") in ("qa", "deliver", "sync"))
+                for t in tasks
+            )
+            if _live_now and not _task_win.get("auto_expanded"):
+                _task_win["auto_expanded"] = True
+                _task_win["mini"] = False
+                _task_win["mini_pinned"] = True
+                print("[tasks] 有实时任务，自动展开浮窗")
+                try:
+                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
+                except Exception:
+                    pass
+            elif (not _live_now) and _task_win.get("auto_expanded"):
+                _task_win["auto_expanded"] = False
+                _task_win["mini_pinned"] = False
+                _task_win["mini"] = True
+                print("[tasks] 实时任务结束，缩回图标")
+                try:
+                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
+                except Exception:
+                    pass
+
             if sig != _last_sig[0]:
                 _last_sig[0] = sig
                 _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))

@@ -922,7 +922,7 @@ async function loadSoundConfig(){
     _bubbleStyles = d.bubble_styles || [];
     var cfg = d.config || {};
     var map = cfg.map || {};
-    _pickedBubbleStyle = cfg.style || 'dark';
+    _pickedBubbleStyle = cfg.style || 'light';
     var en = document.getElementById('sndEnabled');
     if(en) en.checked = cfg.enabled !== false;
     var vol = document.getElementById('sndVolume');

@@ -759,6 +759,11 @@ class SyncMixin:
         self.db.add_sync_log(
             project_name, "同步完成", "production->group",
             status="success", message="所有素材同步完成")
+        # 同步完成弹气泡（之前漏了这一步，用户收不到通知）
+        try:
+            self._notify_desktop("✅ 素材同步完成", project_name + " 已同步到组内")
+        except Exception as _ne:
+            logger.warning("同步完成通知失败: %s", _ne)
         # 同步完成后自动推断总集数（若尚未设置），并记入同步日志
         if not (proj.get("total_episodes") or 0) > 0:
             try:
