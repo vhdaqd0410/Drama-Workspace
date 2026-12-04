@@ -313,6 +313,10 @@ function initEditCompleteWatcher(){
   setInterval(checkEditCompleteProjects, 3*60*1000);
 }
 async function checkEditCompleteProjects(){
+  // 刚跳转过项目时，15 秒内不跑自动完成检测（避免打断跳转）
+  try{
+    if(window._suppressEditAlertUntil && Date.now() < window._suppressEditAlertUntil) return;
+  }catch(_){}
   try{
     var flat = [];
     try{
@@ -595,8 +599,9 @@ function jumpToProjectItem(el){
   jumpToProject(name);
 }
 function jumpToProject(name){
-  // 标记已完成提醒，避免跳转瞬间又弹“已剪辑完成”通知
+  // 标记已完成提醒（多个入口都要覆盖），避免跳转瞬间又弹“已剪辑完成”通知
   try{ _editAlertedProjects[name] = true; }catch(_){}
+  try{ window._suppressEditAlertUntil = Date.now() + 15000; }catch(_){}
   // 切到 dashboard tab
   try{ switchTab('dashboard'); }catch(_){}
   // 清除所有筛选，确保卡片可见
@@ -637,10 +642,15 @@ function jumpToProject(name){
     }
     // 滚动到卡片
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // 跳转后自动强制刷新一次该项目进度，避免刚跳过来时进度为空/旧值
+    // 跳转后模拟一次“一键刷新进度”，把所有进行中项目都刷一遍
+    // （只刷当前项目会让其他卡片停在“扫描中”）
     setTimeout(function(){
       try{
-        if(typeof refreshProjectStatus === 'function') refreshProjectStatus(name, null, true);
+        if(typeof runRefreshAllProgress === 'function'){
+          runRefreshAllProgress(null, false);
+        } else if(typeof refreshProjectStatus === 'function'){
+          refreshProjectStatus(name, null, true);
+        }
       }catch(_){}
     }, 350);
     // 高亮动画

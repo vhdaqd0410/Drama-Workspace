@@ -1723,6 +1723,26 @@ def _hide_task_card():
             pass
 
 
+def _compress_ranges(nums):
+    """[52,53,54,58] → '52-54、58'"""
+    try:
+        arr = sorted(set(int(x) for x in nums))
+    except Exception:
+        return ""
+    if not arr:
+        return ""
+    out = []
+    s = p = arr[0]
+    for n in arr[1:]:
+        if n == p + 1:
+            p = n
+        else:
+            out.append((s, p))
+            s = p = n
+    out.append((s, p))
+    return "、".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out)
+
+
 def _hide_detail_tip():
     tip = _task_win.get("hover_tip")
     if tip is not None:
@@ -1749,6 +1769,18 @@ def _show_detail_tip(root, project, item):
             tip.attributes("-alpha", 0.97)
         except Exception:
             pass
+        # 让浮层不接受鼠标（否则鼠标移到浮层上会被判成离开卡片 → 闪烁）
+        try:
+            import ctypes
+            hwnd = int(tip.winfo_id())
+            parent = ctypes.windll.user32.GetParent(hwnd)
+            if parent:
+                hwnd = parent
+            style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
+            ctypes.windll.user32.SetWindowLongW(hwnd, -20,
+                                                style | 0x80000 | 0x20)
+        except Exception as e:
+            print(f"[tasks] 浮层穿透设置失败: {e}")
         _task_win["hover_tip"] = tip
 
     cv = getattr(tip, "_cv", None)
@@ -1757,9 +1789,11 @@ def _show_detail_tip(root, project, item):
         cv.pack()
         tip._cv = cv
 
-    # 触发一次强制刷新（后台），回来后再重绘
-    if _task_win.get("hover_proj") != project:
-        _task_win["hover_proj"] = project
+    # 触发一次强制刷新（同一项目 10 秒内不重复刷），回来后重绘
+    import time as _tm
+    _ts_map = _task_win.setdefault("detail_ts", {})
+    if _tm.time() - _ts_map.get(project, 0) > 10:
+        _ts_map[project] = _tm.time()
         try:
             import urllib.request
             import urllib.parse
@@ -1790,35 +1824,54 @@ def _show_detail_tip(root, project, item):
     missing = d.get("missing") or []
     pend = int(d.get("pending_count") or 0)
 
-    W = 300
+    # 缺集按人分组（和项目卡片一致：人名 + 集数区间）
+    by_ed = {}
+    for x in (d.get("editor_missing") or []):
+        ed = str(x.get("editor") or "").strip() or "未分配"
+        by_ed.setdefault(ed, []).append(x.get("episode"))
+    rows = []
+    for ed, eps in by_ed.items():
+        rows.append((ed, _compress_ranges(eps), len(eps)))
+    rows.sort(key=lambda r: (-r[2], r[0]))
+
+    W = 320
     PAD = 12
-    lines = 1 + 2 + (1 if missing else 0) + (1 if pend else 0)
-    H = PAD * 2 + 22 + lines * 20 + 8
+    n_rows = min(len(rows), 6)
+    H = PAD * 2 + 24 + 22 + 20 + n_rows * 19 + (20 if pend else 0) + 10
 
     cv.configure(width=W, height=H)
     cv.delete("all")
     cv.create_rectangle(0, 0, W, H, fill="#1b1d23", outline="#33363f")
 
     y = PAD + 10
-    # 完整项目名（自动换行由截断控制）
     name = str(project)
-    show = name if len(name) <= 40 else name[:40] + "…"
-    cv.create_text(PAD, y, text=show, fill="#eef0f4", anchor="w",
+    cv.create_text(PAD, y, text=(name if len(name) <= 42 else name[:42] + "…"),
+                   fill="#eef0f4", anchor="w",
                    font=("Microsoft YaHei UI", 9, "bold"))
-    y += 22
-    cv.create_text(PAD, y, text="已完成  %d / %d 集" % (cur, tot), fill="#8b90a0", anchor="w",
+    y += 24
+    cv.create_text(PAD, y, text="已完成 %d / %d 集  ·  %d%%" % (
+        cur, tot, int(cur * 100 / max(1, tot))), fill="#8b90a0", anchor="w",
                    font=("Microsoft YaHei UI", 8))
-    y += 20
-    if tot:
-        cv.create_text(PAD, y, text="进度  %d%%" % int(cur * 100 / max(1, tot)),
-                       fill="#8b90a0", anchor="w", font=("Microsoft YaHei UI", 8))
-        y += 20
-    if missing:
-        mtext = "缺集  " + "、".join(str(x) for x in missing[:14])
-        if len(missing) > 14:
-            mtext += " 等 %d 集" % len(missing)
-        cv.create_text(PAD, y, text=mtext, fill="#ff9f0a", anchor="w",
-                       font=("Microsoft YaHei UI", 8))
+    y += 22
+    if rows:
+        cv.create_text(PAD, y, text="缺集：", fill="#ff9f0a", anchor="w",
+                       font=("Microsoft YaHei UI", 8, "bold"))
+        y += 19
+        for ed, rg, cnt in rows[:6]:
+            line = "%s  %s" % (ed, rg)
+            if len(line) > 40:
+                line = line[:40] + "…"
+            cv.create_text(PAD + 8, y, text=line, fill="#c9ccd4", anchor="w",
+                           font=("Microsoft YaHei UI", 8))
+            y += 19
+        if len(rows) > 6:
+            cv.create_text(PAD + 8, y, text="…共 %d 位剪辑师有缺集" % len(rows),
+                           fill="#6b7280", anchor="w",
+                           font=("Microsoft YaHei UI", 8))
+            y += 19
+    else:
+        cv.create_text(PAD, y, text="✓ 无缺集", fill="#34c759", anchor="w",
+                       font=("Microsoft YaHei UI", 8, "bold"))
         y += 20
     if pend:
         cv.create_text(PAD, y, text="输出中  %d 个文件" % pend, fill="#5f8f85", anchor="w",
@@ -1963,6 +2016,8 @@ def _render_mini(root):
     TR = "#0b0d0e"
     try:
         win.configure(bg=TR)
+        win.attributes("-transparentcolor", TR)
+        win.attributes("-alpha", 1.0)
     except Exception:
         pass
     cv.configure(width=W, height=W, bg=TR)
@@ -2083,17 +2138,32 @@ def _update_task_widget(root, tasks):
         cv.bind("<B1-Motion>", _move)
         cv.bind("<ButtonRelease-1>", _release)
 
+        def _do_show_hover(nm, it):
+            _show_detail_tip(root, nm, it)
+
         def _motion(e):
             try:
                 cy = e.y - (HEAD_H + PAD)
                 idx = int(cy // ROW_H)
                 items = _task_win.get("tasks") or []
-                if 0 <= idx < len(items):
-                    nm = items[idx].get("project")
-                    if nm and _task_win.get("hover_proj") != nm:
-                        _show_detail_tip(root, nm, items[idx])
-                        return
-                _hide_detail_tip()
+                nm = items[idx].get("project") if 0 <= idx < len(items) else None
+                if nm == _task_win.get("hover_proj"):
+                    return
+                # 防抖：鼠标停留 250ms 才弹，快速划过不触发
+                tmr = _task_win.get("hover_timer")
+                if tmr is not None:
+                    try:
+                        cv.after_cancel(tmr)
+                    except Exception:
+                        pass
+                    _task_win["hover_timer"] = None
+                if nm:
+                    _task_win["hover_proj"] = nm
+                    _task_win["hover_timer"] = cv.after(
+                        250, lambda n=nm, i=items[idx]: _do_show_hover(n, i))
+                else:
+                    _task_win["hover_proj"] = None
+                    _hide_detail_tip()
             except Exception:
                 pass
 
