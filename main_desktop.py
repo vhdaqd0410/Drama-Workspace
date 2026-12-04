@@ -1554,7 +1554,8 @@ def _jump_to_project(project):
 # ============================================================
 _task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None,
              "mini": False, "alpha": 0.96, "click_through": False,
-             "hover_tip": None, "hover_proj": None, "detail": {}, "mini_pinned": False}
+             "hover_tip": None, "hover_proj": None, "detail": {}, "mini_pinned": False,
+             "width": 320, "started_mini": False}
 _task_hidden = [False]     # 用户手动隐藏任务卡
 _tb_state = {"obj": None, "failed": False}
 
@@ -2127,7 +2128,7 @@ def _update_task_widget(root, tasks):
         _hide_detail_tip()
         return
 
-    W = 320
+    W = int(_task_win.get("width") or 320)
     ROW_H = 36
     HEAD_H = 30
     PAD = 10
@@ -2186,6 +2187,31 @@ def _update_task_widget(root, tasks):
             moved = abs(e.x_root - was_drag[0]) + abs(e.y_root - was_drag[1])
             if moved > 6:
                 return
+            # 先判断是否点在右侧快捷图标上
+            try:
+                _ix0 = W - PAD - 20 * 3 - 6
+                if e.x >= _ix0 and e.x <= W - PAD:
+                    _idx = _row_at(e.y)
+                    _items = _task_win.get("tasks") or []
+                    if 0 <= _idx < len(_items) and e.y <= _cursor_total():
+                        _k = int((e.x - _ix0) // 20)
+                        _act = ("refresh", "top", "mini")[_k] if 0 <= _k <= 2 else ""
+                        if _act == "refresh":
+                            _fetch_detail_async(_items[_idx].get("project") or "")
+                            _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                        elif _act == "top":
+                            try:
+                                cur = bool(win.attributes("-topmost"))
+                                win.attributes("-topmost", not cur)
+                            except Exception:
+                                pass
+                        elif _act == "mini":
+                            _task_win["mini"] = True
+                            _task_win["mini_pinned"] = False
+                            _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                        return
+            except Exception:
+                pass
             # 点击：判断落在哪一行
             cy = e.y - (HEAD_H + PAD)
             idx = int(cy // ROW_H)
@@ -2202,6 +2228,9 @@ def _update_task_widget(root, tasks):
         cv.bind("<Button-1>", _press)
         cv.bind("<B1-Motion>", _move)
         cv.bind("<ButtonRelease-1>", _release)
+
+        def _cursor_total():
+            return HEAD_H + PAD + sum(row_heights)
 
         def _row_at(y):
             """按可变行高反查鼠标在第几行。"""
@@ -2240,6 +2269,15 @@ def _update_task_widget(root, tasks):
 
     cv = _task_win["canvas"]
 
+    # 首次显示默认用图标形态：先正常渲染建立窗口，随后自动转成图标
+    if not _task_win.get("started_mini"):
+        _task_win["started_mini"] = True
+        _task_win["mini"] = True
+        try:
+            root.after(400, lambda: _render_mini(root))
+        except Exception:
+            pass
+
     # ---- 右键菜单（只建一次）----
     if not _task_win.get("menu_ready"):
         _task_win["menu_ready"] = True
@@ -2275,6 +2313,14 @@ def _update_task_widget(root, tasks):
                 print(f"[tasks] 鼠标穿透: {'开' if on else '关'}")
             except Exception as e:
                 print(f"[tasks] 穿透切换失败: {e}")
+
+        def _set_width(v):
+            _task_win["width"] = int(v)
+            try:
+                _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                                   0, "", None, ""))
+            except Exception:
+                pass
 
         def _set_alpha(v):
             try:
@@ -2323,6 +2369,12 @@ def _update_task_widget(root, tasks):
                 menu.add_command(label="展开" if _task_win.get("mini") else "最小化为图标",
                                  command=_toggle_mini)
                 menu.add_separator()
+                wsub = tk.Menu(menu, tearoff=0)
+                for _w in (320, 400, 480, 560):
+                    _mark = "✓ " if int(_task_win.get("width") or 320) == _w else "   "
+                    wsub.add_command(label=_mark + ("%d px" % _w),
+                                     command=lambda v=_w: _set_width(v))
+                menu.add_cascade(label="窗口宽度", menu=wsub)
                 menu.add_command(label="刷新项目进度", command=_refresh_progress)
                 menu.add_command(label="隐藏浮窗", command=_hide_task_card)
             except Exception as e:
@@ -2385,7 +2437,15 @@ def _update_task_widget(root, tasks):
             _right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
         else:
             _right = ("%d%%" % pct) if pct else (it.get("detail") or "")
-        cv.create_text(W - PAD, y0 + 13, text=_right,
+        # 右侧快捷图标：刷新 / 置顶 / 最小化（每个 20px）
+        _ico_y = y0 + 13
+        _icons = (("↻", "refresh"), ("⇧", "top"), ("⤓", "mini"))
+        _ix = W - PAD - 20 * 3 - 6
+        for _sym, _act in _icons:
+            cv.create_text(_ix + 10, _ico_y, text=_sym, fill="#7d8494",
+                           font=("Segoe UI Symbol", 10))
+            _ix += 20
+        cv.create_text(W - PAD - 66, y0 + 13, text=_right,
                        fill="#8b90a0", anchor="e",
                        font=("Microsoft YaHei UI", 8))
 
