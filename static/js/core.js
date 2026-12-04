@@ -335,6 +335,10 @@ async function checkEditCompleteProjects(){
       try{
         var st = await api('GET', '/api/project/' + encodeURIComponent(p.name) + '/episodes_status?force=1');
         if(st && st.ok && (st.current_count || 0) >= total){
+          // 二次检查：跳转/刚操作过的 15 秒内不弹提醒
+          try{
+            if(window._suppressEditAlertUntil && Date.now() < window._suppressEditAlertUntil) continue;
+          }catch(_){}
           _editAlertedProjects[p.name] = true;
           // 只发通知（右下角浮窗 + 提示音），不再弹居中窗口打断操作
           try{
@@ -651,8 +655,8 @@ function jumpToProject(name){
         } else if(typeof refreshProjectStatus === 'function'){
           refreshProjectStatus(name, null, true);
         }
-      }catch(_){}
-    }, 350);
+      }catch(e){ console.warn('[jump] 刷新进度失败', e); }
+    }, 800);
     // 高亮动画
     target.classList.add('search-highlight');
     // 移除旧的高亮（清理）

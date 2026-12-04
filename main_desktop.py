@@ -1743,13 +1743,42 @@ def _compress_ranges(nums):
     return "、".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out)
 
 
+def _fetch_detail_async(project):
+    """后台拉一次项目详情（force），回来后刷新任务卡。"""
+    try:
+        import urllib.request
+        import urllib.parse
+        key = _api_secret()
+        headers = {"X-API-KEY": key} if key else {}
+        url = ("http://127.0.0.1:%d/api/project/%s/episodes_status?force=1"
+               % (_SERVER_PORT, urllib.parse.quote(project)))
+        req = urllib.request.Request(url, headers=headers)
+
+        def _go():
+            import json as _j
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    d = _j.loads(r.read().decode("utf-8", "replace"))
+                if d and d.get("ok"):
+                    _task_win["detail"][project] = d
+                    _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                                       0, "", None, ""))
+            except Exception as e:
+                print(f"[tasks] 详情刷新失败: {e}")
+        threading.Thread(target=_go, daemon=True).start()
+    except Exception as e:
+        print(f"[tasks] 详情请求失败: {e}")
+
+
 def _hide_detail_tip():
+    """卡内展开方案下不再需要独立浮层，保留空实现供旧调用点使用。"""
     tip = _task_win.get("hover_tip")
     if tip is not None:
         try:
-            tip.withdraw()
+            tip.destroy()
         except Exception:
             pass
+        _task_win["hover_tip"] = None
 
 
 def _show_detail_tip(root, project, item):
@@ -2015,11 +2044,12 @@ def _render_mini(root):
         pass
     TR = "#0b0d0e"
     try:
+        win.attributes("-alpha", 1.0)
         win.configure(bg=TR)
         win.attributes("-transparentcolor", TR)
-        win.attributes("-alpha", 1.0)
-    except Exception:
-        pass
+        win.update_idletasks()
+    except Exception as e:
+        print(f"[tasks] 最小化透明设置失败: {e}")
     cv.configure(width=W, height=W, bg=TR)
     cv.delete("all")
     # 用图标包里的应用图标
@@ -2082,7 +2112,23 @@ def _update_task_widget(root, tasks):
     ROW_H = 36
     HEAD_H = 30
     PAD = 10
-    H = HEAD_H + PAD + len(tasks) * ROW_H + PAD
+
+    # 悬停行展开：该行加高显示完整名 + 集数 + 缺集（人名+区间）
+    hover = _task_win.get("hover_proj")
+    row_heights = []
+    for _it in tasks:
+        _nm = _it.get("project")
+        if hover and hover == _nm:
+            _d = (_task_win.get("detail") or {}).get(_nm) or {}
+            _by = {}
+            for _x in (_d.get("editor_missing") or []):
+                _ed = str(_x.get("editor") or "").strip() or "未分配"
+                _by.setdefault(_ed, []).append(_x.get("episode"))
+            _extra = 24 + (min(len(_by), 5) * 18 if _by else 18)
+            row_heights.append(ROW_H + _extra)
+        else:
+            row_heights.append(ROW_H)
+    H = HEAD_H + PAD + sum(row_heights) + PAD
 
     if win is None:
         win = tk.Toplevel(root)
@@ -2138,32 +2184,31 @@ def _update_task_widget(root, tasks):
         cv.bind("<B1-Motion>", _move)
         cv.bind("<ButtonRelease-1>", _release)
 
-        def _do_show_hover(nm, it):
-            _show_detail_tip(root, nm, it)
+        def _row_at(y):
+            """按可变行高反查鼠标在第几行。"""
+            acc = HEAD_H + PAD
+            for i, hh in enumerate(row_heights):
+                if acc <= y < acc + hh:
+                    return i
+                acc += hh
+            return -1
 
         def _motion(e):
             try:
-                cy = e.y - (HEAD_H + PAD)
-                idx = int(cy // ROW_H)
                 items = _task_win.get("tasks") or []
+                idx = _row_at(e.y)
                 nm = items[idx].get("project") if 0 <= idx < len(items) else None
                 if nm == _task_win.get("hover_proj"):
                     return
-                # 防抖：鼠标停留 250ms 才弹，快速划过不触发
-                tmr = _task_win.get("hover_timer")
-                if tmr is not None:
-                    try:
-                        cv.after_cancel(tmr)
-                    except Exception:
-                        pass
-                    _task_win["hover_timer"] = None
+                _task_win["hover_proj"] = nm
                 if nm:
-                    _task_win["hover_proj"] = nm
-                    _task_win["hover_timer"] = cv.after(
-                        250, lambda n=nm, i=items[idx]: _do_show_hover(n, i))
-                else:
-                    _task_win["hover_proj"] = None
-                    _hide_detail_tip()
+                    # 拉一次该项目详情（10 秒内不重复）
+                    import time as _tm
+                    _ts = _task_win.setdefault("detail_ts", {})
+                    if _tm.time() - _ts.get(nm, 0) > 10:
+                        _ts[nm] = _tm.time()
+                        _fetch_detail_async(nm)
+                _bubble_queue.put(("__tasks__", items, 0, "", None, ""))
             except Exception:
                 pass
 
@@ -2301,9 +2346,11 @@ def _update_task_widget(root, tasks):
                    font=("Microsoft YaHei UI", 8))
     cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2a2c34")
 
-    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff", "watch": "#8b8ff5"}
+    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff", "watch": "#8b8ff5", "edit": "#8b8ff5"}
+    _cursor = HEAD_H + PAD
     for i, it in enumerate(tasks):
-        y0 = HEAD_H + PAD + i * ROW_H
+        y0 = _cursor
+        _cursor += row_heights[i]
         typ = it.get("type") or ""
         col = COLOR.get(typ, "#30d158")
         pct = int(it.get("pct") or 0)
@@ -2330,6 +2377,33 @@ def _update_task_widget(root, tasks):
         if pct > 0:
             cv.create_rectangle(bx0, by, bx0 + int((bx1 - bx0) * pct / 100.0), by + 3,
                                 fill=col, outline="")
+
+        # 悬停展开：完整项目名 + 已完成/缺集（人名 + 区间）
+        if hover and hover == it.get("project"):
+            _d = (_task_win.get("detail") or {}).get(hover) or {}
+            _cur2 = int(_d.get("current_count") or it.get("current") or 0)
+            _tot2 = int(_d.get("total") or it.get("total") or 0)
+            _by2 = {}
+            for _x in (_d.get("editor_missing") or []):
+                _ed = str(_x.get("editor") or "").strip() or "未分配"
+                _by2.setdefault(_ed, []).append(_x.get("episode"))
+            _rows2 = sorted(((_ed, _compress_ranges(_eps), len(_eps))
+                             for _ed, _eps in _by2.items()),
+                            key=lambda r: (-r[2], r[0]))
+            yy = y0 + 36
+            cv.create_text(PAD + 4, yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
+                           fill="#8bd68b", anchor="w",
+                           font=("Microsoft YaHei UI", 8))
+            yy += 18
+            if _rows2:
+                for _ed, _rg, _cnt in _rows2[:5]:
+                    cv.create_text(PAD + 4, yy, text="缺 %s  %s" % (_ed, _rg),
+                                   fill="#ff9f0a", anchor="w",
+                                   font=("Microsoft YaHei UI", 8))
+                    yy += 18
+            else:
+                cv.create_text(PAD + 4, yy, text="无缺集", fill="#6b7280", anchor="w",
+                               font=("Microsoft YaHei UI", 8))
 
     try:
         win.deiconify()
