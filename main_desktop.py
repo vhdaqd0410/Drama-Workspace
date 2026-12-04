@@ -951,6 +951,76 @@ def _do_restart():
 # 菜单只需构建一次，无需在每次点击时重建，避免反复 update_menu 导致
 # 托盘线程与 Win32 句柄竞争而卡死/无响应。
 # ============================================================
+def _clear_click_through(icon=None, item=None):
+    """解除鼠标穿透：清掉任务卡/浮层窗口的 WS_EX_TRANSPARENT。"""
+    try:
+        import ctypes
+        GWL_EXSTYLE = -20
+        WS_EX_TRANSPARENT = 0x20
+        targets = []
+        for key in ("win", "hover_tip"):
+            w = _task_win.get(key)
+            if w is not None:
+                try:
+                    h = int(w.winfo_id())
+                    parent = ctypes.windll.user32.GetParent(h)
+                    targets.append(parent or h)
+                except Exception:
+                    pass
+        # 兜底：本进程所有可见顶层窗口都清一遍
+        try:
+            pid = os.getpid()
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+            def _cb(hwnd, _l):
+                try:
+                    wpid = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
+                    if wpid.value == pid and user32.IsWindowVisible(hwnd):
+                        targets.append(int(hwnd))
+                except Exception:
+                    pass
+                return True
+            user32.EnumWindows(EnumProc(_cb), 0)
+        except Exception:
+            pass
+
+        n = 0
+        for hwnd in set(targets):
+            try:
+                style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if style & WS_EX_TRANSPARENT:
+                    ctypes.windll.user32.SetWindowLongW(
+                        hwnd, GWL_EXSTYLE, style & ~WS_EX_TRANSPARENT)
+                    n += 1
+            except Exception:
+                pass
+        _task_win["click_through"] = False
+        print(f"[tasks] 已解除鼠标穿透，处理窗口 {n} 个")
+        try:
+            _bubble_popup("已解除鼠标穿透", "浮窗现在可以正常点击了")
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"[tasks] 解除穿透失败: {e}")
+
+
+def _reset_task_widget(icon=None, item=None):
+    """把任务卡恢复到可交互的默认状态（解除穿透 + 取消最小化 + 显示）。"""
+    _clear_click_through()
+    try:
+        _task_hidden[0] = False
+        _task_win["mini"] = False
+        _task_win["mini_pinned"] = False
+        _task_win["click_through"] = False
+        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+        print("[tasks] 任务卡已重置为可交互状态")
+    except Exception as e:
+        print(f"[tasks] 重置任务卡失败: {e}")
+
+
 def _build_menu(visible=True):
     import pystray
     # text 用 callable 动态求值（保留，虽单击已固定为显示，但菜单仍可提示状态）
@@ -980,6 +1050,9 @@ def _build_menu(visible=True):
         pystray.MenuItem("📂 打开数据目录", _open_data_dir),
         pystray.MenuItem("📋 查看日志", _open_log),
         pystray.MenuItem("⚙️ 打开配置文件", _open_config),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("🖱 解除鼠标穿透", _clear_click_through),
+        pystray.MenuItem("🧩 重置桌面浮窗", _reset_task_widget),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("🔄 重启软件", _do_restart_tray),
         pystray.MenuItem("🚪 退出", _do_quit_tray),
