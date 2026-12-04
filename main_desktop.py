@@ -1555,7 +1555,7 @@ def _jump_to_project(project):
 _task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None,
              "mini": False, "alpha": 0.96, "click_through": False,
              "hover_tip": None, "hover_proj": None, "detail": {}, "mini_pinned": False,
-             "width": 320, "started_mini": False}
+             "width": 320, "started_mini": False, "hint": "", "flyout_pinned": False}
 _task_hidden = [False]     # 用户手动隐藏任务卡
 _tb_state = {"obj": None, "failed": False}
 
@@ -1960,14 +1960,16 @@ def _hide_mini_flyout():
             pass
 
 
-def _show_mini_flyout(root):
-    """最小化悬停：在图标旁弹出任务列表（图标保留，背景透明无黑框）。"""
+def _show_mini_flyout(root, pin=False):
+    """最小化悬停/右键：在图标旁弹出任务列表；pin=True 时常驻并可点击跳转。"""
     import tkinter as tk
 
     items = _task_win.get("tasks") or []
     win = _task_win.get("win")
     if not items or win is None:
         return
+    if pin:
+        _task_win["flyout_pinned"] = True
 
     TR = "#0b0d0e"
     tip = _task_win.get("hover_tip")
@@ -2023,6 +2025,20 @@ def _show_mini_flyout(root):
             cv.create_rectangle(bx0, y0 + 20, bx0 + int((bx1 - bx0) * pctv / 100.0),
                                 y0 + 23, fill=col, outline="")
 
+    # 点击某一行 → 跳转该项目并高亮（与浮窗点击逻辑一致）
+    def _row_click(_e):
+        _idx = int((_e.y - (PAD + 22)) // ROW)
+        if 0 <= _idx < len(items):
+            _proj = items[_idx].get("project") or ""
+            _task_win["flyout_pinned"] = False
+            _hide_mini_flyout()
+            if _proj:
+                _jump_to_project(_proj)
+    try:
+        cv.bind("<Button-1>", _row_click)
+    except Exception:
+        pass
+
     try:
         tip.update_idletasks()
         wx, wy, ww = win.winfo_x(), win.winfo_y(), win.winfo_width()
@@ -2046,7 +2062,8 @@ def _mini_hover(root, entering):
     if entering:
         _show_mini_flyout(root)
     else:
-        _hide_mini_flyout()
+        if not _task_win.get("flyout_pinned"):
+            _hide_mini_flyout()
 
 
 def _render_mini(root):
@@ -2103,6 +2120,8 @@ def _render_mini(root):
         cv.bind("<Enter>", lambda e: _mini_hover(root, True))
         cv.bind("<Leave>", lambda e: _mini_hover(root, False))
         cv.bind("<Double-Button-1>", lambda e: _expand_from_mini(root, pin=True))
+        # 右键：弹出常驻项目列表（可选择项目直接跳转）
+        cv.bind("<Button-3>", lambda e: _show_mini_flyout(root, pin=True))
     except Exception:
         pass
 
@@ -2198,13 +2217,32 @@ def _update_task_widget(root, tasks):
                     _act = ("refresh", "top", "mini")[_k] if 0 <= _k <= 2 else ""
                     _items = _task_win.get("tasks") or []
                     if _act == "refresh":
+                        _n = 0
                         for _it in _items:
                             _fetch_detail_async(_it.get("project") or "")
+                            _n += 1
+                        _task_win["hint"] = "已刷新 %d 个项目" % _n
                         _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                        try:
+                            root.after(2500, lambda: (_task_win.__setitem__("hint", ""),
+                                                      _bubble_queue.put(("__tasks__",
+                                                                         _task_win.get("tasks") or [],
+                                                                         0, "", None, ""))))
+                        except Exception:
+                            pass
                     elif _act == "top":
                         try:
                             cur = bool(win.attributes("-topmost"))
                             win.attributes("-topmost", not cur)
+                            _task_win["hint"] = "已置顶" if (not cur) else "已取消置顶"
+                        except Exception:
+                            pass
+                        _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                        try:
+                            root.after(2500, lambda: (_task_win.__setitem__("hint", ""),
+                                                      _bubble_queue.put(("__tasks__",
+                                                                         _task_win.get("tasks") or [],
+                                                                         0, "", None, ""))))
                         except Exception:
                             pass
                     elif _act == "mini":
@@ -2245,6 +2283,21 @@ def _update_task_widget(root, tasks):
 
         def _motion(e):
             try:
+                # 标题栏图标悬停提示
+                _ix0 = W - PAD - 24 * 3 - 8
+                if e.y <= HEAD_H and e.x >= _ix0:
+                    _k = int((e.x - _ix0) // 24)
+                    _tips = ("刷新全部项目数据", "切换窗口置顶", "最小化为图标")
+                    _nh = _tips[_k] if 0 <= _k <= 2 else ""
+                    if _task_win.get("hint") != _nh:
+                        _task_win["hint"] = _nh
+                        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                                           0, "", None, ""))
+                    return
+                if _task_win.get("hint"):
+                    _task_win["hint"] = ""
+                    _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                                       0, "", None, ""))
                 items = _task_win.get("tasks") or []
                 idx = _row_at(e.y)
                 nm = items[idx].get("project") if 0 <= idx < len(items) else None
@@ -2417,8 +2470,10 @@ def _update_task_widget(root, tasks):
         cv.create_text(_ix + 12, _iy, text=_sym, fill=_col,
                        font=("Segoe UI Symbol", 15))
         _ix += 24
-    cv.create_text(W - PAD - 80, HEAD_H / 2, text="拖动可移动",
-                   fill="#5b6170", anchor="e",
+    _hint = str(_task_win.get("hint") or "")
+    cv.create_text(W - PAD - 80, HEAD_H / 2,
+                   text=(_hint if _hint else "拖动可移动"),
+                   fill=("#8bd68b" if _hint else "#5b6170"), anchor="e",
                    font=("Microsoft YaHei UI", 8))
     cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2a2c34")
 
