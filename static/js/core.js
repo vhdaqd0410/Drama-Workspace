@@ -114,6 +114,21 @@ function _showQaDoneModal(p){
 /* ============ 监控项目（钉到悬浮任务卡） ============ */
 window.__watched = window.__watched || new Set();
 
+async function toggleTaskCard(){
+  try{
+    var r = await api('POST', '/api/_self/toggle_taskcard');
+    if(r && r.ok){
+      toast(r.hidden ? '已隐藏桌面浮窗' : '已显示桌面浮窗', 'success');
+      var b = document.getElementById('btnTaskCard');
+      if(b) b.style.opacity = r.hidden ? '0.45' : '1';
+    } else {
+      toast((r && r.message) || '操作失败', 'error');
+    }
+  }catch(e){
+    toast('操作失败: ' + (e.message || e), 'error');
+  }
+}
+
 async function loadWatchedSet(){
   try{
     var d = await api('GET', '/api/monitored');

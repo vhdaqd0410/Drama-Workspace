@@ -12,7 +12,7 @@
   • 通知事件（交付完成/失败）通过 SSE → Toast 推送
 """
 
-import os, sys, time, threading, ctypes, traceback, re
+import os, sys, time, threading, ctypes, traceback, re, json
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1552,7 +1552,9 @@ def _jump_to_project(project):
 # ============================================================
 # 正在进行的任务：悬浮任务卡（A） + 任务栏进度（C）
 # ============================================================
-_task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None}
+_task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None,
+             "mini": False, "alpha": 0.96, "click_through": False}
+_task_hidden = [False]     # 用户手动隐藏任务卡
 _tb_state = {"obj": None, "failed": False}
 
 
@@ -1710,9 +1712,46 @@ def _truncate(text, n):
     return s if len(s) <= n else s[:n] + "…"
 
 
+def _hide_task_card():
+    _task_hidden[0] = True
+    w = _task_win.get("win")
+    if w is not None:
+        try:
+            w.withdraw()
+        except Exception:
+            pass
+
+
+def _render_mini(root):
+    """最小化：缩成 52x52 图标（显示任务数），点击展开。"""
+    import tkinter as tk
+    win = _task_win.get("win")
+    cv = _task_win.get("canvas")
+    if win is None or cv is None:
+        return
+    n = len(_task_win.get("tasks") or [])
+    W = 52
+    try:
+        win.geometry("%dx%d+%d+%d" % (W, W, win.winfo_x(), win.winfo_y()))
+    except Exception:
+        pass
+    cv.configure(width=W, height=W)
+    cv.delete("all")
+    cv.create_rectangle(0, 0, W, W, fill="#17181d", outline="#3a3d47")
+    cv.create_text(W / 2, W / 2 - 6, text="📋", font=("Segoe UI Emoji", 16))
+    cv.create_text(W / 2, W - 12, text=str(n), fill="#8b8ff5",
+                   font=("Microsoft YaHei UI", 9, "bold"))
+
+
 def _update_task_widget(root, tasks):
     """刷新悬浮任务卡；无任务时隐藏。"""
     import tkinter as tk
+
+    if tasks:
+        _task_win["tasks"] = list(tasks)
+    if _task_win.get("mini") and tasks:
+        _render_mini(root)
+        return
 
     win = _task_win["win"]
     if not tasks:
@@ -1783,6 +1822,106 @@ def _update_task_widget(root, tasks):
         cv.bind("<Button-1>", _press)
         cv.bind("<B1-Motion>", _move)
         cv.bind("<ButtonRelease-1>", _release)
+
+    cv = _task_win["canvas"]
+
+    # ---- 右键菜单（只建一次）----
+    if not _task_win.get("menu_ready"):
+        _task_win["menu_ready"] = True
+        menu = tk.Menu(win, tearoff=0)
+        _task_win["menu"] = menu
+
+        def _toggle_top():
+            try:
+                cur = bool(win.attributes("-topmost"))
+                win.attributes("-topmost", not cur)
+                print(f"[tasks] 置顶: {not cur}")
+            except Exception:
+                pass
+
+        def _toggle_clickthrough():
+            try:
+                import ctypes
+                hwnd = int(win.winfo_id())
+                parent = ctypes.windll.user32.GetParent(hwnd)
+                if parent:
+                    hwnd = parent
+                GWL_EXSTYLE = -20
+                WS_EX_LAYERED = 0x80000
+                WS_EX_TRANSPARENT = 0x20
+                style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                on = not _task_win.get("click_through")
+                if on:
+                    style |= (WS_EX_LAYERED | WS_EX_TRANSPARENT)
+                else:
+                    style &= ~WS_EX_TRANSPARENT
+                ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+                _task_win["click_through"] = on
+                print(f"[tasks] 鼠标穿透: {'开' if on else '关'}")
+            except Exception as e:
+                print(f"[tasks] 穿透切换失败: {e}")
+
+        def _set_alpha(v):
+            try:
+                win.attributes("-alpha", v)
+                _task_win["alpha"] = v
+                print(f"[tasks] 透明度: {int(v*100)}%")
+            except Exception:
+                pass
+
+        def _toggle_mini():
+            _task_win["mini"] = not _task_win.get("mini")
+            try:
+                _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+            except Exception:
+                pass
+
+        def _refresh_progress():
+            try:
+                import urllib.request
+                key = _api_secret()
+                headers = {"X-API-KEY": key} if key else {}
+                req = urllib.request.Request(
+                    "http://127.0.0.1:%d/api/monitored/refresh" % _SERVER_PORT,
+                    method="POST", headers=headers)
+                threading.Thread(target=lambda: urllib.request.urlopen(req, timeout=40).read(),
+                                 daemon=True).start()
+                print("[tasks] 已请求刷新项目进度")
+            except Exception as e:
+                print(f"[tasks] 刷新失败: {e}")
+
+        def _build_menu():
+            try:
+                menu.delete(0, "end")
+                top = bool(win.attributes("-topmost"))
+                menu.add_command(label=("✓ " if top else "   ") + "置顶显示", command=_toggle_top)
+                ct = _task_win.get("click_through")
+                menu.add_command(label=("✓ " if ct else "   ") + "鼠标穿透", command=_toggle_clickthrough)
+                sub = tk.Menu(menu, tearoff=0)
+                cur_a = _task_win.get("alpha", 0.96)
+                for pct, label in ((1.0, "100%"), (0.9, "90%"), (0.8, "80%"),
+                                   (0.7, "70%"), (0.5, "50%")):
+                    mark = "✓ " if abs(cur_a - pct) < 0.02 else "   "
+                    sub.add_command(label=mark + label, command=lambda v=pct: _set_alpha(v))
+                menu.add_cascade(label="透明度", menu=sub)
+                menu.add_command(label="展开" if _task_win.get("mini") else "最小化为图标",
+                                 command=_toggle_mini)
+                menu.add_separator()
+                menu.add_command(label="刷新项目进度", command=_refresh_progress)
+                menu.add_command(label="隐藏浮窗", command=_hide_task_card)
+            except Exception as e:
+                print(f"[tasks] 菜单构建失败: {e}")
+
+        def _show_menu(e):
+            _build_menu()
+            try:
+                menu.tk_popup(e.x_root, e.y_root)
+            except Exception:
+                pass
+
+        _task_win["build_menu"] = _build_menu
+        cv.bind("<Button-3>", _show_menu)
+        print("[tasks] 右键菜单已就绪")
 
     cv = _task_win["canvas"]
     try:
@@ -1894,9 +2033,10 @@ def _tasks_poller():
             d = _http_json_local("/api/tasks/active" + ("?demo=1" if _demo_on() else ""))
             tasks = (d or {}).get("tasks") or []
             sig = tuple((t.get("project"), t.get("pct"), t.get("type")) for t in tasks)
+            _show_tasks = [] if _task_hidden[0] else tasks
             if sig != _last_sig[0]:
                 _last_sig[0] = sig
-                _bubble_queue.put(("__tasks__", tasks, 0, "", None, ""))
+                _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
                 _update_tray_tooltip(tasks)
         except Exception:
             pass
@@ -2760,7 +2900,7 @@ _MON_FILE = os.path.join(BASE_DIR, "data", "monitored_projects.json")
 def _load_monitored():
     """读取手工加入浮窗监控的项目名列表。"""
     try:
-        with io.open(_MON_FILE, encoding="utf-8") as f:
+        with open(_MON_FILE, "r", encoding="utf-8") as f:
             d = json.load(f)
         if isinstance(d, dict):
             d = d.get("projects") or []
@@ -2772,7 +2912,7 @@ def _load_monitored():
 def _save_monitored(lst):
     try:
         os.makedirs(os.path.dirname(_MON_FILE), exist_ok=True)
-        with io.open(_MON_FILE, "w", encoding="utf-8") as f:
+        with open(_MON_FILE, "w", encoding="utf-8") as f:
             json.dump(sorted(set(lst)), f, ensure_ascii=False, indent=2)
         return True
     except Exception as e:
@@ -3120,6 +3260,42 @@ def _register_quit_api(flask_app):
             return jsonify({"ok": True, "tasks": tasks, "count": len(tasks)})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e), "tasks": []}), 200
+
+    # 任务卡显示/隐藏（顶栏按钮调用）
+    @flask_app.route("/api/_self/toggle_taskcard", methods=["POST", "GET"])
+    def _api_toggle_taskcard():
+        try:
+            from flask import jsonify
+            _task_hidden[0] = not _task_hidden[0]
+            try:
+                _bubble_queue.put(("__tasks__", [] if _task_hidden[0] else None, 0, "", None, ""))
+            except Exception:
+                pass
+            return jsonify({"ok": True, "hidden": _task_hidden[0]})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 刷新监控项目进度（清缓存重扫）
+    @flask_app.route("/api/monitored/refresh", methods=["POST", "GET"])
+    def _api_monitored_refresh():
+        try:
+            from flask import jsonify
+            names = _load_monitored()
+            n_ok = 0
+            try:
+                from backend.app import sync_engine as _se
+            except Exception:
+                _se = None
+            for n in names:
+                try:
+                    if _se is not None:
+                        _se.get_episode_status(n, force=True)
+                        n_ok += 1
+                except Exception:
+                    pass
+            return jsonify({"ok": True, "refreshed": n_ok, "total": len(names)})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
 
     # ===== 浮窗监控项目：列表 / 增删 =====
     @flask_app.route("/api/monitored", methods=["GET"])
