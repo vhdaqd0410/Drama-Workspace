@@ -2415,6 +2415,22 @@ class DeliverMixin:
 
         dst_dir = os.path.join(dst_base, rev_folder_name)
 
+        # 登记任务：让悬浮窗能显示“回传中”
+        try:
+            with self._lock:
+                self._deliver_tasks[project_name] = {
+                    "task_type": "revision_folder",
+                    "status": "running",
+                    "dst": dst_dir,
+                    "total": 0, "current": 0, "pct": 0,
+                    "message": "回传修改文件夹中…",
+                    "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+            self._sse_publish({"type": "deliver", "project": project_name,
+                               "status": "running"})
+        except Exception:
+            pass
+
         try:
             try:
                 os.makedirs(dst_dir, exist_ok=True)
@@ -2454,7 +2470,17 @@ class DeliverMixin:
             with self._lock:
                 t = self._deliver_tasks.get(project_name, {})
                 t["dst"] = dst_dir
+                t["status"] = "done"
+                t["pct"] = 100
+                t["message"] = "回传完成"
                 self._deliver_tasks[project_name] = t
+            try:
+                self._sse_publish({"type": "deliver", "project": project_name,
+                                   "status": "done", "path": dst_dir})
+                self._notify_desktop("✅ 修改文件夹回传完成",
+                                     project_name + " / " + rev_folder_name)
+            except Exception:
+                pass
             return True, "文件夹修改回传成功: " + dst_dir + " (" + str(file_count) + " 个文件)"
         except Exception as e:
             self.db.add_delivery_log(
