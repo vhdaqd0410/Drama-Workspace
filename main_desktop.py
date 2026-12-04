@@ -2144,7 +2144,10 @@ def _update_task_widget(root, tasks):
             for _x in (_d.get("editor_missing") or []):
                 _ed = str(_x.get("editor") or "").strip() or "未分配"
                 _by.setdefault(_ed, []).append(_x.get("episode"))
-            _extra = 24 + (min(len(_by), 5) * 18 if _by else 18)
+            # 完整项目名可能换行，按可用宽度估算行数
+            _chars = max(8, int((W - PAD * 2 - 8) / 12))
+            _nl = max(1, (len(str(_nm)) + _chars - 1) // _chars)
+            _extra = _nl * 18 + 6 + 20 + (min(len(_by), 5) * 18 if _by else 18)
             row_heights.append(ROW_H + _extra)
         else:
             row_heights.append(ROW_H)
@@ -2187,29 +2190,28 @@ def _update_task_widget(root, tasks):
             moved = abs(e.x_root - was_drag[0]) + abs(e.y_root - was_drag[1])
             if moved > 6:
                 return
-            # 先判断是否点在右侧快捷图标上
+            # 先判断是否点在标题栏右上角的三个快捷图标上
             try:
-                _ix0 = W - PAD - 20 * 3 - 6
-                if e.x >= _ix0 and e.x <= W - PAD:
-                    _idx = _row_at(e.y)
+                _ix0 = W - PAD - 24 * 3 - 8
+                if e.x >= _ix0 and e.x <= W - PAD and e.y <= HEAD_H:
+                    _k = int((e.x - _ix0) // 24)
+                    _act = ("refresh", "top", "mini")[_k] if 0 <= _k <= 2 else ""
                     _items = _task_win.get("tasks") or []
-                    if 0 <= _idx < len(_items) and e.y <= _cursor_total():
-                        _k = int((e.x - _ix0) // 20)
-                        _act = ("refresh", "top", "mini")[_k] if 0 <= _k <= 2 else ""
-                        if _act == "refresh":
-                            _fetch_detail_async(_items[_idx].get("project") or "")
-                            _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
-                        elif _act == "top":
-                            try:
-                                cur = bool(win.attributes("-topmost"))
-                                win.attributes("-topmost", not cur)
-                            except Exception:
-                                pass
-                        elif _act == "mini":
-                            _task_win["mini"] = True
-                            _task_win["mini_pinned"] = False
-                            _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
-                        return
+                    if _act == "refresh":
+                        for _it in _items:
+                            _fetch_detail_async(_it.get("project") or "")
+                        _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                    elif _act == "top":
+                        try:
+                            cur = bool(win.attributes("-topmost"))
+                            win.attributes("-topmost", not cur)
+                        except Exception:
+                            pass
+                    elif _act == "mini":
+                        _task_win["mini"] = True
+                        _task_win["mini_pinned"] = False
+                        _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
+                    return
             except Exception:
                 pass
             # 点击：判断落在哪一行
@@ -2369,12 +2371,6 @@ def _update_task_widget(root, tasks):
                 menu.add_command(label="展开" if _task_win.get("mini") else "最小化为图标",
                                  command=_toggle_mini)
                 menu.add_separator()
-                wsub = tk.Menu(menu, tearoff=0)
-                for _w in (320, 400, 480, 560):
-                    _mark = "✓ " if int(_task_win.get("width") or 320) == _w else "   "
-                    wsub.add_command(label=_mark + ("%d px" % _w),
-                                     command=lambda v=_w: _set_width(v))
-                menu.add_cascade(label="窗口宽度", menu=wsub)
                 menu.add_command(label="刷新项目进度", command=_refresh_progress)
                 menu.add_command(label="隐藏浮窗", command=_hide_task_card)
             except Exception as e:
@@ -2412,8 +2408,17 @@ def _update_task_widget(root, tasks):
     cv.create_text(PAD + 6, HEAD_H / 2, text="进行中任务 %d" % len(tasks),
                    fill="#e8eaef", anchor="w",
                    font=("Microsoft YaHei UI", 10, "bold"))
-    cv.create_text(W - PAD, HEAD_H / 2, text="拖动可移动 · 点击跳转",
-                   fill="#6b7280", anchor="e",
+    # 标题栏右侧：刷新 / 置顶 / 最小化（放大 + 亮色，好点好认）
+    _iy = HEAD_H / 2
+    _ix = W - PAD - 24 * 3 - 8
+    for _sym, _act, _col in (("↻", "refresh", "#5ac8fa"),
+                             ("⇧", "top", "#8b8ff5"),
+                             ("⤓", "mini", "#ffd479")):
+        cv.create_text(_ix + 12, _iy, text=_sym, fill=_col,
+                       font=("Segoe UI Symbol", 15))
+        _ix += 24
+    cv.create_text(W - PAD - 80, HEAD_H / 2, text="拖动可移动",
+                   fill="#5b6170", anchor="e",
                    font=("Microsoft YaHei UI", 8))
     cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2a2c34")
 
@@ -2437,15 +2442,7 @@ def _update_task_widget(root, tasks):
             _right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
         else:
             _right = ("%d%%" % pct) if pct else (it.get("detail") or "")
-        # 右侧快捷图标：刷新 / 置顶 / 最小化（每个 20px）
-        _ico_y = y0 + 13
-        _icons = (("↻", "refresh"), ("⇧", "top"), ("⤓", "mini"))
-        _ix = W - PAD - 20 * 3 - 6
-        for _sym, _act in _icons:
-            cv.create_text(_ix + 10, _ico_y, text=_sym, fill="#7d8494",
-                           font=("Segoe UI Symbol", 10))
-            _ix += 20
-        cv.create_text(W - PAD - 66, y0 + 13, text=_right,
+        cv.create_text(W - PAD, y0 + 13, text=_right,
                        fill="#8b90a0", anchor="e",
                        font=("Microsoft YaHei UI", 8))
 
@@ -2469,11 +2466,18 @@ def _update_task_widget(root, tasks):
             _rows2 = sorted(((_ed, _compress_ranges(_eps), len(_eps))
                              for _ed, _eps in _by2.items()),
                             key=lambda r: (-r[2], r[0]))
-            yy = y0 + 36
+            yy = y0 + 34
+            # 第一行：完整项目名（自动换行，不截断）
+            _name_item = cv.create_text(PAD + 2, yy, text=str(hover),
+                                        fill="#ffffff", anchor="nw",
+                                        width=W - PAD * 2 - 8,
+                                        font=("Microsoft YaHei UI", 9, "bold"))
+            _bb = cv.bbox(_name_item)
+            yy = (_bb[3] if _bb else yy + 18) + 6
             cv.create_text(PAD + 4, yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
                            fill="#8bd68b", anchor="w",
                            font=("Microsoft YaHei UI", 8))
-            yy += 18
+            yy += 19
             if _rows2:
                 for _ed, _rg, _cnt in _rows2[:5]:
                     cv.create_text(PAD + 4, yy, text="缺 %s  %s" % (_ed, _rg),
