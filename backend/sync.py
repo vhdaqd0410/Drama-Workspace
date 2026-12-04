@@ -1064,10 +1064,18 @@ class SyncMixin:
 
     def _record_notify_event(self, event):
         """只记录用户真正关心的完成类事件，供通知中心展示。"""
-        t = (event or {}).get("type") or "done"
-        # 允许前端自定义类型（如剪辑完成 done），未知类型统一当普通完成
-        if t not in ("qa_done", "deliver", "sync", "done", "delivery"):
+        t0 = (event or {}).get("type") or "done"
+        # notify 是 _notify_desktop 发的通用完成事件（如同步完成），也弹浮窗
+        if t0 == "notify":
             t = "done"
+        elif t0 in ("qa_done", "deliver", "sync", "done", "delivery"):
+            t = t0
+        else:
+            t = "done"
+        # notify 用 message 字段携带正文，统一成 detail
+        if event.get("message") and not event.get("detail"):
+            event = dict(event)
+            event["detail"] = event.get("message")
         status = event.get("status") or ("done" if t == "qa_done" else "")
         if t in ("deliver", "sync") and status not in ("done", "error"):
             return False

@@ -1918,6 +1918,8 @@ def _actions_for(title, path, project):
         acts.append(("打开路径", "open"))
     if "质检" in s:
         acts.append(("去质检页", "goto_qa"))
+    if "同步" in s or "剪辑完成" in s or "已剪辑" in s:
+        acts.append(("去分集", "goto_fenji"))
     if ("剪辑完成" in s or "已剪辑" in s) and project:
         acts.append(("上传到分秒帧", "fm"))
     return acts
@@ -1942,6 +1944,9 @@ def _run_bubble_action(kind, path, project):
             return
         if kind == "goto_qa":
             _goto_tab("qa")
+            return
+        if kind == "goto_fenji":
+            _goto_tab("fenji")
             return
         if kind == "fm":
             _open_fm_upload(project)
@@ -1991,6 +1996,7 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
     W = st["w"]
     H = st["h"] + (50 if actions else 0)      # 有按钮时卡片加高
     w, h = W * S, H * S
+    ch = int(st["h"] * S)       # 内容区高度（不含底部按钮区）
     r = int(st["radius"] * S)
 
     theme_light = bool(st.get("theme_light"))
@@ -2043,7 +2049,7 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
     # ---- 左侧竖条（浅色款贴边胶囊，其余款短竖线）----
     icon_size = int(st.get("icon_size", 46) * S)
     icon_x = int(20 * S)
-    icon_y = int((h - icon_size) / 2)
+    icon_y = int((ch - icon_size) / 2)
 
     if theme_light:
         # 参考图：贴左的圆角胶囊，宽 5px，上下各留 14
@@ -2055,7 +2061,7 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
         d.rounded_rectangle([bx, by0, bx + bw, by1], radius=bw / 2.0, fill=bar_col + (255,))
     elif st.get("side"):
         line_h = h * 0.42
-        cy = h / 2
+        cy = ch / 2.0
         d.rounded_rectangle([16 * S, cy - line_h / 2, 19 * S, cy + line_h / 2],
                             radius=1.5 * S, fill=accent)
         icon_x = int(28 * S)
@@ -2078,26 +2084,26 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
         f_title = f_body = f_meta = None
 
     if f_title:
-        d.text((text_x, h * 0.36), _fit_text(_strip_emoji(title), 17),
+        d.text((text_x, ch * 0.36), _fit_text(_strip_emoji(title), 17),
                font=f_title, fill=st["fg"], anchor="lm")
-        d.text((text_x, h * 0.65), _fit_text(_strip_emoji(message), 24),
+        d.text((text_x, ch * 0.65), _fit_text(_strip_emoji(message), 24),
                font=f_body, fill=st["sub"], anchor="lm")
 
     if theme_light:
         # 时间放副文行右侧（右上角留给关闭 ×，避免重叠）
         if f_meta:
-            d.text((w - 24 * S, h * 0.66), tstr, font=f_meta, fill=st["dim"], anchor="rm")
+            d.text((w - 24 * S, ch * 0.66), tstr, font=f_meta, fill=st["dim"], anchor="rm")
         cx = w - 24 * S
-        cy = h * 0.26
+        cy = ch * 0.26
         xr = 5 * S
         d.line([(cx - xr, cy - xr), (cx + xr, cy + xr)], fill=st["dim"], width=max(2, S))
         d.line([(cx - xr, cy + xr), (cx + xr, cy - xr)], fill=st["dim"], width=max(2, S))
     else:
         try:
             f_meta = ImageFont.truetype(_FONT_REG, int(8 * S))
-            d.text((w - 18 * S, h * 0.26), tstr, font=f_meta, fill=st["dim"], anchor="rm")
+            d.text((w - 18 * S, ch * 0.26), tstr, font=f_meta, fill=st["dim"], anchor="rm")
             if project:
-                d.text((w - 18 * S, h * 0.62), "›",
+                d.text((w - 18 * S, ch * 0.62), "›",
                        font=ImageFont.truetype(_FONT_REG, int(13 * S)),
                        fill=st["dim"], anchor="rm")
         except Exception:
@@ -2248,31 +2254,19 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         cv.create_text(W / 2, H / 2, text=str(title), fill="#ffffff",
                        font=("Microsoft YaHei UI", 12, "bold"))
 
-    # 环形倒计时：白色半透明扫光，沿卡片边框顺时针缩短
-    ring = None
-    ring_shadow = None
-    ring_head = None
-    ring_pts = []
+    # 底部倒计时横条（类型色）
+    track = None
+    bar_pad = 20
+    bar_h = int(st.get("bar", 2) or 2)
+    bar_y = (st["h"] - 10) if actions else (H - 10)
     try:
-        ring_pts = _rounded_rect_points(W, H, st["radius"])
-        if len(ring_pts) > 4:
-            _is_dark_bg = st["bg"][0] < 95
-            # 浅色底上白色环本身看不见，靠底下一层灰影托出来
-            ring_shadow = cv.create_line(
-                0, 0, 1, 1,
-                fill="#000000" if _is_dark_bg else "#8a93a6",
-                width=5 if _is_dark_bg else 6,
-                stipple="gray12" if _is_dark_bg else "gray50",
-                capstyle="round", joinstyle="round")
-            # 主环：白色半透明扫光
-            ring = cv.create_line(0, 0, 1, 1, fill="#ffffff", width=3,
-                                  stipple="gray75",
-                                  capstyle="round", joinstyle="round")
-            # 光点：扫光头部
-            ring_head = cv.create_oval(0, 0, 0, 0, fill="#ffffff", outline="")
+        cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
+                            fill="#2c2d34" if st["bg"][0] < 95 else "#eceef3", outline="")
+        track = cv.create_rectangle(bar_pad, bar_y, W - bar_pad, bar_y + bar_h,
+                                    fill=accent, outline="")
     except Exception as e:
-        print(f"[bubble] 环形进度初始化失败: {e}")
-        ring = None
+        print(f"[bubble] 进度条初始化失败: {e}")
+        track = None
 
     closed = [False]
     total = [max(1, duration_ms)]
@@ -2353,25 +2347,12 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
             return
         left[0] -= 60
         p = max(0.0, left[0] / float(total[0]))
-        if ring is not None and ring_pts:
+        if track is not None:
             try:
-                flat = _ring_flat(ring_pts, p)
-                if flat and len(flat) >= 4:
-                    cv.coords(ring, *flat)
-                    if ring_shadow is not None:
-                        cv.coords(ring_shadow, *flat)
-                    if ring_head is not None:
-                        hx, hy = flat[-2], flat[-1]
-                        rr = 3.0
-                        cv.coords(ring_head, hx - rr, hy - rr, hx + rr, hy + rr)
-                else:
-                    cv.coords(ring, 0, 0, 1, 1)
-                    if ring_shadow is not None:
-                        cv.coords(ring_shadow, 0, 0, 1, 1)
-                    if ring_head is not None:
-                        cv.coords(ring_head, 0, 0, 0, 0)
+                cv.coords(track, bar_pad, bar_y,
+                          bar_pad + (W - bar_pad * 2) * p, bar_y + bar_h)
             except Exception:
-                pass
+                return
         if left[0] <= 0:
             _close()
         else:
@@ -2643,7 +2624,9 @@ def _register_quit_api(flask_app):
             acts = []
             _raw = (_rq.args.get("actions") or "").strip()
             _map = {"copy": ("复制路径", "copy"), "open": ("打开路径", "open"),
-                    "goto_qa": ("去质检页", "goto_qa"), "fm": ("上传到分秒帧", "fm")}
+                    "goto_qa": ("去质检页", "goto_qa"),
+                    "goto_fenji": ("去分集", "goto_fenji"),
+                    "fm": ("上传到分秒帧", "fm")}
             for _n in _raw.split(","):
                 _k = _n.strip()
                 if _k in _map:
@@ -2654,21 +2637,18 @@ def _register_quit_api(flask_app):
             if _pg > 0:
                 try:
                     from PIL import ImageDraw as _ID2
-                    _pts = _rounded_rect_points(img.width, img.height, st["radius"])
-                    _flat = _ring_flat(_pts, _pg)
-                    if _flat:
-                        _pairs = [(_flat[i], _flat[i + 1]) for i in range(0, len(_flat), 2)]
-                        _dr = _ID2.Draw(img)
-                        _bg_dark = st["bg"][0] < 95
-                        if _bg_dark:
-                            _dr.line(_pairs, fill=(0, 0, 0, 30), width=5, joint="curve")
-                        else:
-                            _dr.line(_pairs, fill=(138, 147, 166, 120), width=6, joint="curve")
-                        _dr.line(_pairs, fill=(255, 255, 255, 205), width=3, joint="curve")
-                        _hx, _hy = _flat[-2], _flat[-1]
-                        _dr.ellipse([_hx - 3, _hy - 3, _hx + 3, _hy + 3], fill=(255, 255, 255, 235))
+                    _dr = _ID2.Draw(img)
+                    _bh = int(st.get("bar", 2) or 2)
+                    _by = (st["h"] - 10) if acts else (img.height - 10)
+                    _track = (44, 45, 52) if st["bg"][0] < 95 else (236, 238, 243)
+                    _dr.rounded_rectangle([20, _by, img.width - 20, _by + _bh],
+                                          radius=_bh / 2.0, fill=_track)
+                    _ac = _accent_hex_for(title, st).lstrip("#")
+                    _rgb = tuple(int(_ac[i:i + 2], 16) for i in (0, 2, 4))
+                    _dr.rounded_rectangle([20, _by, 20 + int((img.width - 40) * _pg), _by + _bh],
+                                          radius=_bh / 2.0, fill=_rgb + (255,))
                 except Exception as _e:
-                    print(f"[bubble] 预览环绘制失败: {_e}")
+                    print(f"[bubble] 预览进度条绘制失败: {_e}")
             outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
             os.makedirs(os.path.dirname(outp), exist_ok=True)
             img.save(outp)
