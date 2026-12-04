@@ -2029,8 +2029,10 @@ def _show_mini_flyout(root, pin=False):
     cv.configure(width=W, height=H)
     cv.delete("all")
     cv.create_rectangle(1, 1, W - 1, H - 1, fill="#17181d", outline="#33363f")
-    cv.create_text(PAD, PAD, text="进行中 %d 项" % len(items),
-                   fill="#eef0f4", anchor="w",
+    _fh = str(_task_win.get("flyout_hint") or "")
+    cv.create_text(PAD, PAD,
+                   text=(_fh if _fh else ("进行中 %d 项" % len(items))),
+                   fill=("#8bd68b" if _fh else "#eef0f4"), anchor="w",
                    font=("Microsoft YaHei UI", 9, "bold"))
     # 右上角刷新按钮
     cv.create_text(W - PAD - 6, PAD, text="↻", fill="#5ac8fa", anchor="e",
@@ -2040,11 +2042,22 @@ def _show_mini_flyout(root, pin=False):
         try:
             for _it in items:
                 _fetch_detail_async(_it.get("project") or "")
-            _task_win["hint"] = "已刷新 %d 个项目" % len(items)
-            _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
-                               0, "", None, ""))
-        except Exception:
-            pass
+            # 列表内反馈：标题短暂变成“已刷新 N 个项目”
+            _task_win["flyout_hint"] = "已刷新 %d 个项目" % len(items)
+            _show_mini_flyout(root, pin=True)
+
+            def _clear():
+                _task_win["flyout_hint"] = ""
+                try:
+                    _show_mini_flyout(root, pin=True)
+                except Exception:
+                    pass
+            try:
+                tip.after(2000, _clear)
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"[tasks] 列表刷新失败: {e}")
 
     try:
         cv.tag_bind("__rf__", "<Button-1>", _flyout_refresh)
