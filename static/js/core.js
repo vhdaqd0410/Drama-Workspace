@@ -332,7 +332,19 @@ async function checkEditCompleteProjects(){
         var st = await api('GET', '/api/project/' + encodeURIComponent(p.name) + '/episodes_status?force=1');
         if(st && st.ok && (st.current_count || 0) >= total){
           _editAlertedProjects[p.name] = true;
-          showEditCompleteDialog(p.name, total, st.current_count);
+          // 只发通知（右下角浮窗 + 提示音），不再弹居中窗口打断操作
+          try{
+            fetch('/api/_self/notify_event', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                type: 'done',
+                project: p.name,
+                title: '✂️ 项目已剪辑完成',
+                detail: '已产出 ' + (st.current_count || 0) + '/' + total + ' 集'
+              })
+            }).catch(function(){});
+          }catch(_){}
           break;  // 一次提醒一个，避免轰炸
         }
       }catch(_){}
@@ -623,6 +635,12 @@ function jumpToProject(name){
     }
     // 滚动到卡片
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // 跳转后自动强制刷新一次该项目进度，避免刚跳过来时进度为空/旧值
+    setTimeout(function(){
+      try{
+        if(typeof refreshProjectStatus === 'function') refreshProjectStatus(name, null, true);
+      }catch(_){}
+    }, 350);
     // 高亮动画
     target.classList.add('search-highlight');
     // 移除旧的高亮（清理）

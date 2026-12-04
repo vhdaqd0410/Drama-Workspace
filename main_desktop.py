@@ -1553,7 +1553,8 @@ def _jump_to_project(project):
 # 正在进行的任务：悬浮任务卡（A） + 任务栏进度（C）
 # ============================================================
 _task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None,
-             "mini": False, "alpha": 0.96, "click_through": False}
+             "mini": False, "alpha": 0.96, "click_through": False,
+             "hover_tip": None, "hover_proj": None, "detail": {}, "mini_pinned": False}
 _task_hidden = [False]     # 用户手动隐藏任务卡
 _tb_state = {"obj": None, "failed": False}
 
@@ -1722,15 +1723,154 @@ def _hide_task_card():
             pass
 
 
+def _hide_detail_tip():
+    tip = _task_win.get("hover_tip")
+    if tip is not None:
+        try:
+            tip.withdraw()
+        except Exception:
+            pass
+
+
+def _show_detail_tip(root, project, item):
+    """悬停：在卡片左侧弹出完整项目名 + 集数详情（自动先刷新一次）。"""
+    import tkinter as tk
+
+    tip = _task_win.get("hover_tip")
+    win = _task_win.get("win")
+    if win is None:
+        return
+    if tip is None:
+        tip = tk.Toplevel(root)
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)
+        tip.configure(bg="#0b0d0e")
+        try:
+            tip.attributes("-alpha", 0.97)
+        except Exception:
+            pass
+        _task_win["hover_tip"] = tip
+
+    cv = getattr(tip, "_cv", None)
+    if cv is None:
+        cv = tk.Canvas(tip, bg="#0b0d0e", highlightthickness=0)
+        cv.pack()
+        tip._cv = cv
+
+    # 触发一次强制刷新（后台），回来后再重绘
+    if _task_win.get("hover_proj") != project:
+        _task_win["hover_proj"] = project
+        try:
+            import urllib.request
+            import urllib.parse
+            key = _api_secret()
+            headers = {"X-API-KEY": key} if key else {}
+            url = ("http://127.0.0.1:%d/api/project/%s/episodes_status?force=1"
+                   % (_SERVER_PORT, urllib.parse.quote(project)))
+            req = urllib.request.Request(url, headers=headers)
+
+            def _fetch():
+                import json as _j
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        d = _j.loads(r.read().decode("utf-8", "replace"))
+                    if d and d.get("ok"):
+                        _task_win["detail"][project] = d
+                        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
+                                           0, "", None, ""))
+                except Exception as e:
+                    print(f"[tasks] 悬停刷新失败: {e}")
+            threading.Thread(target=_fetch, daemon=True).start()
+        except Exception:
+            pass
+
+    d = _task_win["detail"].get(project) or {}
+    cur = int(d.get("current_count") or item.get("current") or 0)
+    tot = int(d.get("total") or item.get("total") or 0)
+    missing = d.get("missing") or []
+    pend = int(d.get("pending_count") or 0)
+
+    W = 300
+    PAD = 12
+    lines = 1 + 2 + (1 if missing else 0) + (1 if pend else 0)
+    H = PAD * 2 + 22 + lines * 20 + 8
+
+    cv.configure(width=W, height=H)
+    cv.delete("all")
+    cv.create_rectangle(0, 0, W, H, fill="#1b1d23", outline="#33363f")
+
+    y = PAD + 10
+    # 完整项目名（自动换行由截断控制）
+    name = str(project)
+    show = name if len(name) <= 40 else name[:40] + "…"
+    cv.create_text(PAD, y, text=show, fill="#eef0f4", anchor="w",
+                   font=("Microsoft YaHei UI", 9, "bold"))
+    y += 22
+    cv.create_text(PAD, y, text="已完成  %d / %d 集" % (cur, tot), fill="#8b90a0", anchor="w",
+                   font=("Microsoft YaHei UI", 8))
+    y += 20
+    if tot:
+        cv.create_text(PAD, y, text="进度  %d%%" % int(cur * 100 / max(1, tot)),
+                       fill="#8b90a0", anchor="w", font=("Microsoft YaHei UI", 8))
+        y += 20
+    if missing:
+        mtext = "缺集  " + "、".join(str(x) for x in missing[:14])
+        if len(missing) > 14:
+            mtext += " 等 %d 集" % len(missing)
+        cv.create_text(PAD, y, text=mtext, fill="#ff9f0a", anchor="w",
+                       font=("Microsoft YaHei UI", 8))
+        y += 20
+    if pend:
+        cv.create_text(PAD, y, text="输出中  %d 个文件" % pend, fill="#5f8f85", anchor="w",
+                       font=("Microsoft YaHei UI", 8))
+
+    # 定位：卡片左侧
+    try:
+        wx, wy = win.winfo_x(), win.winfo_y()
+        ww = win.winfo_width()
+        tx = max(8, wx - W - 10)
+        ty = wy
+        tip.geometry("%dx%d+%d+%d" % (W, H, tx, ty))
+        tip.deiconify()
+        tip.lift()
+    except Exception as e:
+        print(f"[tasks] 详情浮层定位失败: {e}")
+
+
+def _expand_from_mini(root, pin=False):
+    """从最小化恢复完整卡片；pin=True 表示双击固定展开。"""
+    if pin:
+        _task_win["mini_pinned"] = True
+    _task_win["mini"] = False
+    try:
+        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+    except Exception:
+        pass
+
+
+def _mini_hover(root, entering):
+    """最小化时鼠标悬停临时展开，离开收回（双击固定后不再自动收起）。"""
+    if _task_win.get("mini_pinned"):
+        return
+    if entering:
+        _expand_from_mini(root)
+    else:
+        _task_win["mini"] = True
+        try:
+            _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+        except Exception:
+            pass
+
+
 def _render_mini(root):
-    """最小化：缩成 52x52 图标（显示任务数），点击展开。"""
+    """最小化：缩成 56x56 应用图标（右下角显示任务数），双击展开。"""
     import tkinter as tk
     win = _task_win.get("win")
     cv = _task_win.get("canvas")
     if win is None or cv is None:
         return
     n = len(_task_win.get("tasks") or [])
-    W = 52
+    W = 56
     try:
         win.geometry("%dx%d+%d+%d" % (W, W, win.winfo_x(), win.winfo_y()))
     except Exception:
@@ -1738,9 +1878,33 @@ def _render_mini(root):
     cv.configure(width=W, height=W)
     cv.delete("all")
     cv.create_rectangle(0, 0, W, W, fill="#17181d", outline="#3a3d47")
-    cv.create_text(W / 2, W / 2 - 6, text="📋", font=("Segoe UI Emoji", 16))
-    cv.create_text(W / 2, W - 12, text=str(n), fill="#8b8ff5",
-                   font=("Microsoft YaHei UI", 9, "bold"))
+    # 用图标包里的应用图标
+    photo = None
+    try:
+        from PIL import Image, ImageTk
+        p = os.path.join(BASE_DIR, "static", "img", "icon_64.png")
+        if os.path.isfile(p):
+            im = Image.open(p).convert("RGBA").resize((40, 40), Image.LANCZOS)
+            photo = ImageTk.PhotoImage(im)
+            cv.create_image(W / 2, W / 2 - 2, image=photo)
+            cv._mini_icon = photo      # 防 GC
+    except Exception as e:
+        print(f"[tasks] 最小化图标加载失败: {e}")
+    if photo is None:
+        cv.create_text(W / 2, W / 2 - 4, text="🎬", font=("Segoe UI Emoji", 20))
+    # 任务数角标
+    if n > 0:
+        cv.create_oval(W - 20, W - 20, W - 4, W - 4, fill="#8b8ff5", outline="#17181d")
+        cv.create_text(W - 12, W - 12, text=str(n), fill="#ffffff",
+                       font=("Microsoft YaHei UI", 8, "bold"))
+
+    # 悬停临时展开 / 双击固定展开
+    try:
+        cv.bind("<Enter>", lambda e: _mini_hover(root, True))
+        cv.bind("<Leave>", lambda e: _mini_hover(root, False))
+        cv.bind("<Double-Button-1>", lambda e: _expand_from_mini(root, pin=True))
+    except Exception:
+        pass
 
 
 def _update_task_widget(root, tasks):
@@ -1749,7 +1913,8 @@ def _update_task_widget(root, tasks):
 
     if tasks:
         _task_win["tasks"] = list(tasks)
-    if _task_win.get("mini") and tasks:
+    if _task_win.get("mini") and tasks and not _task_win.get("mini_pinned"):
+        # 最小化但鼠标悬停时临时展开（离开收回）；mini_pinned=True 表示双击固定展开
         _render_mini(root)
         return
 
@@ -1760,6 +1925,7 @@ def _update_task_widget(root, tasks):
                 win.withdraw()
             except Exception:
                 pass
+        _hide_detail_tip()
         return
 
     W = 320
@@ -1822,6 +1988,27 @@ def _update_task_widget(root, tasks):
         cv.bind("<B1-Motion>", _move)
         cv.bind("<ButtonRelease-1>", _release)
 
+        def _motion(e):
+            try:
+                cy = e.y - (HEAD_H + PAD)
+                idx = int(cy // ROW_H)
+                items = _task_win.get("tasks") or []
+                if 0 <= idx < len(items):
+                    nm = items[idx].get("project")
+                    if nm and _task_win.get("hover_proj") != nm:
+                        _show_detail_tip(root, nm, items[idx])
+                        return
+                _hide_detail_tip()
+            except Exception:
+                pass
+
+        def _leave(_e=None):
+            _hide_detail_tip()
+            _task_win["hover_proj"] = None
+
+        cv.bind("<Motion>", _motion)
+        cv.bind("<Leave>", _leave)
+
     cv = _task_win["canvas"]
 
     # ---- 右键菜单（只建一次）----
@@ -1870,6 +2057,7 @@ def _update_task_widget(root, tasks):
 
         def _toggle_mini():
             _task_win["mini"] = not _task_win.get("mini")
+            _task_win["mini_pinned"] = False
             try:
                 _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
             except Exception:
