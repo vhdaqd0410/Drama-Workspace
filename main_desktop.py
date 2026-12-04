@@ -2009,7 +2009,22 @@ def _show_mini_flyout(root, pin=False):
 
     cv = tip._cv
     W, ROW, PAD = 330, 40, 14
-    H = PAD * 2 + 22 + len(items) * ROW
+    _hover = _task_win.get("hover_proj")
+    row_heights = []
+    for _it in items:
+        _nm = _it.get("project")
+        if _hover and _hover == _nm:
+            _d = (_task_win.get("detail") or {}).get(_nm) or {}
+            _by = {}
+            for _x in (_d.get("editor_missing") or []):
+                _ed = str(_x.get("editor") or "").strip() or "未分配"
+                _by.setdefault(_ed, []).append(_x.get("episode"))
+            _chars = max(8, int((W - PAD * 2 - 8) / 12))
+            _nl = max(1, (len(str(_nm)) + _chars - 1) // _chars)
+            row_heights.append(ROW + _nl * 17 + 20 + min(len(_by), 4) * 17)
+        else:
+            row_heights.append(ROW)
+    H = PAD * 2 + 22 + sum(row_heights)
 
     cv.configure(width=W, height=H)
     cv.delete("all")
@@ -2038,8 +2053,10 @@ def _show_mini_flyout(root, pin=False):
 
     COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff",
              "watch": "#8b8ff5", "edit": "#8b8ff5", "sync": "#30d158"}
+    _cur = PAD + 22
     for i, it in enumerate(items):
-        y0 = PAD + 22 + i * ROW
+        y0 = _cur
+        _cur += row_heights[i]
         col = COLOR.get(it.get("type") or "", "#30d158")
         cv.create_oval(PAD, y0 + 6, PAD + 8, y0 + 14, fill=col, outline="")
         cv.create_text(PAD + 14, y0 + 10, text=str(it.get("kind") or ""),
@@ -2063,13 +2080,53 @@ def _show_mini_flyout(root, pin=False):
             cv.create_rectangle(bx0, y0 + 20, bx0 + int((bx1 - bx0) * pctv / 100.0),
                                 y0 + 23, fill=col, outline="")
 
+        # 悬停展开：完整项目名 + 已完成 + 缺集（人名 + 区间）
+        if _hover and _hover == it.get("project"):
+            _d = (_task_win.get("detail") or {}).get(_hover) or {}
+            _cur2 = int(_d.get("current_count") or it.get("current") or 0)
+            _tot2 = int(_d.get("total") or it.get("total") or 0)
+            _by2 = {}
+            for _x in (_d.get("editor_missing") or []):
+                _ed = str(_x.get("editor") or "").strip() or "未分配"
+                _by2.setdefault(_ed, []).append(_x.get("episode"))
+            _rows2 = sorted(((_ed, _compress_ranges(_eps), len(_eps))
+                             for _ed, _eps in _by2.items()),
+                            key=lambda r: (-r[2], r[0]))
+            _yy = y0 + 30
+            _ni = cv.create_text(PAD, _yy, text=str(_hover), fill="#ffffff",
+                                 anchor="nw", width=W - PAD * 2,
+                                 font=("Microsoft YaHei UI", 9, "bold"))
+            _bb = cv.bbox(_ni)
+            _yy = (_bb[3] if _bb else _yy + 17) + 4
+            cv.create_text(PAD, _yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
+                           fill="#8bd68b", anchor="nw",
+                           font=("Microsoft YaHei UI", 8))
+            _yy += 17
+            if _rows2:
+                for _ed, _rg, _cnt in _rows2[:4]:
+                    cv.create_text(PAD, _yy, text="缺 %s  %s" % (_ed, _rg),
+                                   fill="#ff9f0a", anchor="nw",
+                                   font=("Microsoft YaHei UI", 8))
+                    _yy += 17
+            else:
+                cv.create_text(PAD, _yy, text="无缺集", fill="#6b7280", anchor="nw",
+                               font=("Microsoft YaHei UI", 8))
+
     # 点击某一行 → 跳转该项目并高亮（与浮窗点击逻辑一致）
+    def _row_at_fly(y):
+        _acc = PAD + 22
+        for _i, _hh in enumerate(row_heights):
+            if _acc <= y < _acc + _hh:
+                return _i
+            _acc += _hh
+        return -1
+
     def _row_click(_e):
         # 右上角刷新按钮
         if _e.y <= PAD + 16 and _e.x >= W - PAD - 34:
             _flyout_refresh(_e)
             return
-        _idx = int((_e.y - (PAD + 22)) // ROW)
+        _idx = _row_at_fly(_e.y)
         if 0 <= _idx < len(items):
             _proj = items[_idx].get("project") or ""
             _task_win["flyout_pinned"] = False
@@ -2083,8 +2140,27 @@ def _show_mini_flyout(root, pin=False):
             _hide_mini_flyout()
             if _proj:
                 _jump_to_project(_proj)
+    def _fly_motion(e):
+        try:
+            _idx = _row_at_fly(e.y)
+            _nm = items[_idx].get("project") if 0 <= _idx < len(items) else None
+            if _nm == _task_win.get("hover_proj"):
+                return
+            _task_win["hover_proj"] = _nm
+            if _nm:
+                import time as _tm2
+                _ts2 = _task_win.setdefault("detail_ts", {})
+                if _tm2.time() - _ts2.get(_nm, 0) > 10:
+                    _ts2[_nm] = _tm2.time()
+                    _fetch_detail_async(_nm)
+                _schedule_flyout_hide(root, 6000)   # 悬停时延长，别中途收起
+            _show_mini_flyout(root, pin=True)
+        except Exception:
+            pass
+
     try:
         cv.bind("<Button-1>", _row_click)
+        cv.bind("<Motion>", _fly_motion)
     except Exception:
         pass
 
