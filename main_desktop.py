@@ -1549,6 +1549,357 @@ def _jump_to_project(project):
         print(f"[bubble] 跳转失败: {e}")
 
 
+# ============================================================
+# 正在进行的任务：悬浮任务卡（A） + 任务栏进度（C）
+# ============================================================
+_task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None}
+_tb_state = {"obj": None, "failed": False}
+
+
+def _find_main_hwnd():
+    """找主窗口句柄：优先用 pywebview 的原生句柄，失败再枚举窗口标题。"""
+    # 1) pywebview 原生句柄（最可靠）
+    try:
+        w = _window_ref[0]
+        if w is not None:
+            nat = getattr(w, "native", None)
+            if nat is not None:
+                h = getattr(nat, "Handle", None)
+                if h is not None:
+                    try:
+                        v = int(h.ToInt64())
+                    except Exception:
+                        v = int(h)
+                    if v:
+                        return v
+    except Exception:
+        pass
+
+    # 2) 用 pywin32 枚举本进程窗口（比 ctypes 枚举更稳）
+    try:
+        import win32gui
+        import win32process
+        pid = os.getpid()
+        acc = []
+
+        def _cb(hwnd, _l):
+            try:
+                if not win32gui.IsWindowVisible(hwnd):
+                    return True
+                _t, wpid = win32process.GetWindowThreadProcessId(hwnd)
+                if wpid != pid:
+                    return True
+                rect = win32gui.GetWindowRect(hwnd)
+                ww = rect[2] - rect[0]
+                hh = rect[3] - rect[1]
+                acc.append((ww * hh, hwnd, win32gui.GetWindowText(hwnd), ww, hh))
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(_cb, None)
+        if acc:
+            acc.sort(reverse=True)
+            big = [x for x in acc if x[3] >= 600 and x[4] >= 400]
+            if big:
+                return int(big[0][1])
+            if not _tb_state.get("dumped2"):
+                _tb_state["dumped2"] = True
+                print("[taskbar] 本进程窗口: %s" % [(x[2], x[3], x[4]) for x in acc[:8]])
+    except Exception as _e:
+        if not _tb_state.get("warned2"):
+            _tb_state["warned2"] = True
+            print(f"[taskbar] pywin32 枚举失败: {_e}")
+
+    # 3) 回退：FindWindowW 精确匹配
+    try:
+        import ctypes
+        hwnd = ctypes.windll.user32.FindWindowW(None, APP_TITLE)
+        if hwnd:
+            return int(hwnd)
+    except Exception:
+        pass
+
+    # 4) 回退：枚举可见顶层窗口，标题包含关键字
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        found = []
+        EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def _cb(hwnd, lparam):
+            try:
+                n = user32.GetWindowTextLengthW(hwnd)
+                if n > 0:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(hwnd, buf, n + 1)
+                    title = buf.value or ""
+                    if "视频工作台" in title and user32.IsWindowVisible(hwnd):
+                        found.append(hwnd)
+                        return False
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows(EnumProc(_cb), 0)
+        if found:
+            return int(found[0])
+        if not _tb_state.get("dumped"):
+            _tb_state["dumped"] = True
+            titles = []
+
+            def _cb2(hwnd, lparam):
+                try:
+                    n2 = user32.GetWindowTextLengthW(hwnd)
+                    if n2 > 0 and user32.IsWindowVisible(hwnd):
+                        b2 = ctypes.create_unicode_buffer(n2 + 1)
+                        user32.GetWindowTextW(hwnd, b2, n2 + 1)
+                        titles.append(b2.value)
+                except Exception:
+                    pass
+                return True
+
+            user32.EnumWindows(EnumProc(_cb2), 0)
+            print("[taskbar] 可见窗口标题: %s" % titles[:12])
+    except Exception:
+        pass
+    return 0
+
+
+def _taskbar_progress(pct):
+    """任务栏按钮进度：pct=None 清除，0-100 设置。"""
+    try:
+        hwnd = _find_main_hwnd()
+        if not hwnd:
+            if not _tb_state.get("warned"):
+                _tb_state["warned"] = True
+                print("[taskbar] 未找到主窗口，暂不显示任务栏进度")
+            return
+        if _tb_state["obj"] is None and not _tb_state["failed"]:
+            try:
+                import win32com.client
+                obj = win32com.client.Dispatch("TaskbarList.TaskbarList")
+                obj.HrInit()
+                _tb_state["obj"] = obj
+                print("[taskbar] 任务栏进度已就绪")
+            except Exception as e:
+                print(f"[taskbar] 初始化失败: {e}")
+                _tb_state["failed"] = True
+                return
+        obj = _tb_state["obj"]
+        if obj is None:
+            return
+        if pct is None:
+            obj.SetProgressState(hwnd, 0)      # NOPROGRESS
+            if not _tb_state.get("cleared"):
+                _tb_state["cleared"] = True
+                _tb_state.pop("shown", None)
+        else:
+            obj.SetProgressState(hwnd, 2)      # NORMAL
+            obj.SetProgressValue(hwnd, int(max(0, min(100, pct))), 100)
+            if not _tb_state.get("shown"):
+                _tb_state["shown"] = True
+                print(f"[taskbar] 任务栏进度已生效: {int(pct)}%")
+    except Exception as e:
+        print(f"[taskbar] 设置进度失败: {e}")
+
+
+def _truncate(text, n):
+    s = str(text or "")
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _update_task_widget(root, tasks):
+    """刷新悬浮任务卡；无任务时隐藏。"""
+    import tkinter as tk
+
+    win = _task_win["win"]
+    if not tasks:
+        if win is not None:
+            try:
+                win.withdraw()
+            except Exception:
+                pass
+        _task_win["tasks"] = []
+        return
+
+    W = 320
+    ROW_H = 36
+    HEAD_H = 30
+    PAD = 10
+    H = HEAD_H + PAD + len(tasks) * ROW_H + PAD
+
+    if win is None:
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#0b0d0e")
+        try:
+            win.attributes("-alpha", 0.96)
+        except Exception:
+            pass
+        _task_win["win"] = win
+        _task_win["canvas"] = tk.Canvas(win, bg="#0b0d0e", highlightthickness=0)
+        _task_win["canvas"].pack()
+        cv = _task_win["canvas"]
+
+        def _press(e):
+            _task_win["drag"] = (e.x_root, e.y_root,
+                                 win.winfo_x(), win.winfo_y())
+
+        def _move(e):
+            d = _task_win["drag"]
+            if not d:
+                return
+            dx = e.x_root - d[0]
+            dy = e.y_root - d[1]
+            try:
+                win.geometry("+%d+%d" % (d[2] + dx, d[3] + dy))
+            except Exception:
+                pass
+
+        def _release(e):
+            was_drag = _task_win["drag"]
+            _task_win["drag"] = None
+            if not was_drag:
+                return
+            moved = abs(e.x_root - was_drag[0]) + abs(e.y_root - was_drag[1])
+            if moved > 6:
+                return
+            # 点击：判断落在哪一行
+            cy = e.y - (HEAD_H + PAD)
+            idx = int(cy // ROW_H)
+            items = _task_win["tasks"]
+            if 0 <= idx < len(items):
+                it = items[idx]
+                proj = it.get("project") or ""
+                tab = it.get("tab") or "dashboard"
+                if proj:
+                    _jump_to_project(proj)
+                else:
+                    _goto_tab(tab)
+
+        cv.bind("<Button-1>", _press)
+        cv.bind("<B1-Motion>", _move)
+        cv.bind("<ButtonRelease-1>", _release)
+
+    cv = _task_win["canvas"]
+    try:
+        sw = cv.winfo_screenwidth()
+        sh = cv.winfo_screenheight()
+        if win.winfo_width() <= 1:
+            win.geometry("%dx%d+%d+%d" % (W, H, sw - W - 24, sh - H - 220))
+        else:
+            win.geometry("%dx%d" % (W, H))
+    except Exception:
+        pass
+
+    _task_win["tasks"] = list(tasks)
+    cv.configure(width=W, height=H)
+    cv.delete("all")
+
+    # 卡片底
+    cv.create_rectangle(0, 0, W, H, fill="#17181d", outline="#2a2c34")
+    # 顶部标题
+    cv.create_text(PAD + 6, HEAD_H / 2, text="进行中任务 %d" % len(tasks),
+                   fill="#e8eaef", anchor="w",
+                   font=("Microsoft YaHei UI", 10, "bold"))
+    cv.create_text(W - PAD, HEAD_H / 2, text="拖动可移动 · 点击跳转",
+                   fill="#6b7280", anchor="e",
+                   font=("Microsoft YaHei UI", 8))
+    cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2a2c34")
+
+    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff"}
+    for i, it in enumerate(tasks):
+        y0 = HEAD_H + PAD + i * ROW_H
+        typ = it.get("type") or ""
+        col = COLOR.get(typ, "#30d158")
+        pct = int(it.get("pct") or 0)
+
+        cv.create_oval(PAD + 4, y0 + 9, PAD + 12, y0 + 17, fill=col, outline="")
+        cv.create_text(PAD + 20, y0 + 13, text=str(it.get("kind") or ""),
+                       fill=col, anchor="w",
+                       font=("Microsoft YaHei UI", 9, "bold"))
+        cv.create_text(PAD + 62, y0 + 13, text=_truncate(it.get("project"), 16),
+                       fill="#c9ccd4", anchor="w",
+                       font=("Microsoft YaHei UI", 9))
+        cv.create_text(W - PAD, y0 + 13,
+                       text=("%d%%" % pct) if pct else (it.get("detail") or ""),
+                       fill="#8b90a0", anchor="e",
+                       font=("Microsoft YaHei UI", 8))
+
+        # 进度条
+        bx0, bx1 = PAD + 4, W - PAD - 4
+        by = y0 + 25
+        cv.create_rectangle(bx0, by, bx1, by + 3, fill="#2a2c34", outline="")
+        if pct > 0:
+            cv.create_rectangle(bx0, by, bx0 + int((bx1 - bx0) * pct / 100.0), by + 3,
+                                fill=col, outline="")
+
+    try:
+        win.deiconify()
+        win.lift()
+        print("[tasks] 任务卡已显示 %d 项 (位置 %s)" % (len(tasks), win.geometry()))
+    except Exception:
+        pass
+
+
+def _http_json_local(path, timeout=6):
+    import json as _j
+    import urllib.request
+    key = _api_secret()
+    headers = {"X-API-KEY": key} if key else {}
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (_SERVER_PORT, path),
+                                 headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return _j.loads(r.read().decode("utf-8", "replace"))
+
+
+def _update_tray_tooltip(tasks):
+    """托盘图标悬停提示显示当前任务（替代任务栏进度，不依赖窗口句柄）。"""
+    tray = _tray_ref[0]
+    if tray is None:
+        return
+    try:
+        if not tasks:
+            tray.title = APP_TITLE
+        else:
+            parts = []
+            for t in tasks[:2]:
+                _pct = int(t.get("pct") or 0)
+                parts.append("%s %d%%" % (t.get("kind") or "任务", _pct))
+            tray.title = "%s — %s" % (APP_TITLE, " · ".join(parts))
+    except Exception:
+        pass
+
+
+def _demo_on():
+    """data/task_demo.flag 存在时，任务卡显示演示数据（方便调样式）。"""
+    try:
+        return os.path.isfile(os.path.join(BASE_DIR, "data", "task_demo.flag"))
+    except Exception:
+        return False
+
+
+def _tasks_poller():
+    """每 2 秒拉一次进行中任务，刷新悬浮卡与任务栏进度。"""
+    import time as _t
+    _last_sig = [None]
+    while True:
+        try:
+            d = _http_json_local("/api/tasks/active" + ("?demo=1" if _demo_on() else ""))
+            tasks = (d or {}).get("tasks") or []
+            sig = tuple((t.get("project"), t.get("pct"), t.get("type")) for t in tasks)
+            if sig != _last_sig[0]:
+                _last_sig[0] = sig
+                _bubble_queue.put(("__tasks__", tasks, 0, "", None, ""))
+                _update_tray_tooltip(tasks)
+        except Exception:
+            pass
+        _t.sleep(2.0)
+
+
 def _bubble_worker():
     import tkinter as tk
     try:
@@ -1566,6 +1917,12 @@ def _bubble_worker():
         try:
             while True:
                 item = _bubble_queue.get_nowait()
+                if item and item[0] == "__tasks__":
+                    try:
+                        _update_task_widget(root, item[1])
+                    except Exception as _te:
+                        print(f"[tasks] 任务卡刷新失败: {_te}")
+                    continue
                 title, message, dur, project, style, path = item
                 try:
                     _spawn_bubble(root, title, message, dur, active,
@@ -2360,12 +2717,19 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     top.after(60, _tick)
 
 
+def _ensure_bubble_worker():
+    """确保 Tk 浮窗线程已启动（任务卡也靠它渲染，不能等第100条通知才启）。"""
+    if _bubble_worker_started[0]:
+        return True
+    _bubble_worker_started[0] = True
+    threading.Thread(target=_bubble_worker, daemon=True).start()
+    return True
+
+
 def _bubble_popup(title, message, duration_ms=6000, project="", style=None, path=""):
     """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
     try:
-        if not _bubble_worker_started[0]:
-            _bubble_worker_started[0] = True
-            threading.Thread(target=_bubble_worker, daemon=True).start()
+        _ensure_bubble_worker()
         _bubble_queue.put((title, message, duration_ms, project, style, path))
         return True
     except Exception as e:
@@ -2527,6 +2891,76 @@ def _register_quit_api(flask_app):
             return jsonify({"ok": True, "fallback": True})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 当前正在进行的任务（质检 / 回传 / 交付），供悬浮任务窗与任务栏进度使用
+    @flask_app.route("/api/tasks/active", methods=["GET"])
+    def _api_tasks_active():
+        try:
+            from flask import jsonify, request as _rq
+            if _rq.args.get("demo"):
+                return jsonify({"ok": True, "count": 2, "demo": True, "tasks": [
+                    {"type": "qa", "kind": "质检", "project": "1054-13203《闪婚错认》",
+                     "current": 45, "total": 70, "pct": 64, "tab": "qa"},
+                    {"type": "deliver", "kind": "回传", "project": "H0411-13054《租个男友是大佬》",
+                     "current": 62, "total": 100, "pct": 62, "tab": "dashboard"},
+                ]})
+            tasks = []
+            # ---- 质检 ----
+            try:
+                from backend.app import qa_engine as _qe
+                if _qe is not None:
+                    _latest = {}
+                    try:
+                        with _qe._progress_lock:
+                            _latest = dict(getattr(_qe, "_latest_progress", {}) or {})
+                    except Exception:
+                        _latest = {}
+                    for _nm, _p in _latest.items():
+                        try:
+                            if not _qe.is_running(_nm):
+                                continue
+                        except Exception:
+                            continue
+                        _tot = int((_p or {}).get("total") or 0)
+                        _done = int((_p or {}).get("done") or 0)
+                        tasks.append({
+                            "type": "qa", "kind": "质检",
+                            "project": _nm,
+                            "detail": (_p or {}).get("current_video") or "",
+                            "current": _done, "total": _tot,
+                            "pct": int(_done * 100 / _tot) if _tot else 0,
+                            "tab": "qa",
+                        })
+            except Exception as _e:
+                print(f"[tasks] 质检状态读取失败: {_e}")
+
+            # ---- 回传 / 交付 ----
+            try:
+                from backend.app import sync_engine as _se
+                _dt = getattr(_se, "_deliver_tasks", {}) if _se else {}
+                for _nm, _t in list((_dt or {}).items()):
+                    _st = str((_t or {}).get("status") or "")
+                    if _st not in ("running", "copying", "start"):
+                        continue
+                    _tot = int((_t or {}).get("total") or 0)
+                    _cur = int((_t or {}).get("current") or 0)
+                    _pct = int((_t or {}).get("pct") or 0)
+                    if not _pct and _tot:
+                        _pct = int(_cur * 100 / _tot)
+                    tasks.append({
+                        "type": "deliver",
+                        "kind": "交付" if ("交付" in str((_t or {}).get("message") or "")) else "回传",
+                        "project": _nm,
+                        "detail": (_t or {}).get("message") or "",
+                        "current": _cur, "total": _tot, "pct": min(_pct, 99),
+                        "tab": "dashboard",
+                    })
+            except Exception as _e:
+                print(f"[tasks] 回传状态读取失败: {_e}")
+
+            return jsonify({"ok": True, "tasks": tasks, "count": len(tasks)})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e), "tasks": []}), 200
 
     # 唤回窗口并切到指定页签（浮窗按钮用）
     @flask_app.route("/api/_self/goto_tab", methods=["POST", "GET"])
@@ -3104,6 +3538,14 @@ def _main():
         print("📣 托盘交付提醒已启动")
     except Exception as e:
         print(f"[tray] 交付提醒启动失败: {e}")
+
+    # 3.42 进行中任务悬浮卡 + 任务栏进度
+    try:
+        _ensure_bubble_worker()      # 先拉起 Tk 线程，任务卡靠它渲染
+        threading.Thread(target=_tasks_poller, daemon=True).start()
+        print("📋 任务悬浮卡/任务栏进度已启动")
+    except Exception as e:
+        print(f"[tasks] 悬浮卡启动失败: {e}")
 
     # 3.45 完成事件托盘气泡：质检/回传/交付/剪辑同步完成时，即使窗口在后台
     # 也能从右下角弹出气泡（pystray 的 balloon 通知）
