@@ -1950,6 +1950,26 @@ def _mini_flyout_side():
         return "left"
 
 
+def _schedule_flyout_hide(root, ms=2000):
+    """安排列表在 ms 毫秒后自动收起（重复调用会重置计时）。"""
+    try:
+        _tm = _task_win.get("flyout_timer")
+        if _tm is not None:
+            try:
+                root.after_cancel(_tm)
+            except Exception:
+                pass
+
+        def _do():
+            _task_win["flyout_timer"] = None
+            _task_win["flyout_pinned"] = False
+            _hide_mini_flyout()
+
+        _task_win["flyout_timer"] = root.after(int(ms), _do)
+    except Exception:
+        pass
+
+
 def _hide_mini_flyout():
     """收起最小化悬停列表。"""
     tip = _task_win.get("hover_tip")
@@ -2031,6 +2051,13 @@ def _show_mini_flyout(root, pin=False):
         if 0 <= _idx < len(items):
             _proj = items[_idx].get("project") or ""
             _task_win["flyout_pinned"] = False
+            _t2 = _task_win.get("flyout_timer")
+            if _t2 is not None:
+                try:
+                    tip.after_cancel(_t2)
+                except Exception:
+                    pass
+                _task_win["flyout_timer"] = None
             _hide_mini_flyout()
             if _proj:
                 _jump_to_project(_proj)
@@ -2060,10 +2087,11 @@ def _mini_hover(root, entering):
     if _task_win.get("mini_pinned"):
         return
     if entering:
-        _show_mini_flyout(root)
+        _show_mini_flyout(root, pin=True)
+        _schedule_flyout_hide(root, 2000)
     else:
-        if not _task_win.get("flyout_pinned"):
-            _hide_mini_flyout()
+        # 离开不立即收，留给 2 秒定时器（期间仍可点击项目）
+        _schedule_flyout_hide(root, 2000)
 
 
 def _render_mini(root):
@@ -2120,8 +2148,14 @@ def _render_mini(root):
         cv.bind("<Enter>", lambda e: _mini_hover(root, True))
         cv.bind("<Leave>", lambda e: _mini_hover(root, False))
         cv.bind("<Double-Button-1>", lambda e: _expand_from_mini(root, pin=True))
-        # 右键：弹出常驻项目列表（可选择项目直接跳转）
-        cv.bind("<Button-3>", lambda e: _show_mini_flyout(root, pin=True))
+        # 右键：沿用主卡那份菜单（置顶/穿透/透明度/最小化/刷新/隐藏）
+        def _mini_menu(e):
+            try:
+                _task_win["build_menu"]()
+                _task_win["menu"].tk_popup(e.x_root, e.y_root)
+            except Exception as _me:
+                print(f"[tasks] 最小化菜单失败: {_me}")
+        cv.bind("<Button-3>", _mini_menu)
     except Exception:
         pass
 
