@@ -111,6 +111,39 @@ function _showQaDoneModal(p){
   setTimeout(function(){ if(document.body.contains(ov)) close(); }, 30000);
 }
 
+/* ============ 监控项目（钉到悬浮任务卡） ============ */
+window.__watched = window.__watched || new Set();
+
+async function loadWatchedSet(){
+  try{
+    var d = await api('GET', '/api/monitored');
+    window.__watched = new Set((d && d.projects) || []);
+  }catch(e){
+    window.__watched = new Set();
+  }
+}
+
+async function toggleWatch(name, btn){
+  try{
+    var d = await api('POST', '/api/monitored/toggle', { name: name });
+    if(d && d.ok){
+      window.__watched = new Set(d.projects || []);
+      var on = !!d.monitored;
+      toast(on ? ('📌 已加入监控：' + name) : ('已取消监控：' + name), 'success');
+      if(btn){
+        btn.textContent = on ? '📌 已监控' : '📌 监控';
+        btn.style.background = on ? '#8b8ff5' : '';
+        btn.style.color = on ? '#fff' : '';
+        btn.style.borderColor = on ? '#8b8ff5' : '';
+      }
+    } else {
+      toast((d && d.message) || '操作失败', 'error');
+    }
+  }catch(e){
+    toast('操作失败: ' + (e.message || e), 'error');
+  }
+}
+
 /* ============ 桌面版 SSE 实时通知 ============ */
 let _sseSource=null;
 function initDesktopSSE(){
@@ -172,6 +205,19 @@ function initDesktopSSE(){
           try{
             if(payload.tab && typeof switchTab === 'function') switchTab(payload.tab);
           }catch(_){}
+        } else if(payload.type==='open_deliver'){
+          // 浮窗按钮「去回传」：跳到项目并打开成片输出/交付预览
+          try{
+            var _dp = payload.project || '';
+            if(_dp){
+              if(typeof jumpToProject === 'function') jumpToProject(_dp);
+              setTimeout(function(){
+                try{
+                  if(typeof openDeliverablesModal === 'function') openDeliverablesModal(_dp, 'delivery');
+                }catch(_){}
+              }, 700);
+            }
+          }catch(_){}
         } else if(payload.type==='search'){
           // 全局搜索热键按下 → 打开搜索框
           if(typeof openSearchModal === 'function'){
@@ -192,6 +238,7 @@ function initDesktopSSE(){
       console.warn('[SSE] 连接断开，3s 后重连');
       _sseSource=null;
       setTimeout(()=>{try{initDesktopSSE();}catch(_){}},3000);
+setTimeout(()=>{try{loadWatchedSet().then(function(){ if(typeof loadProjects==='function') loadProjects(); });}catch(_){}},3500);
     };
   }catch(e){console.warn('SSE init exception',e);}
 }
@@ -1463,6 +1510,14 @@ function projectCardHTML(p){
   } else if (hasProd) {
     openBtns += `<button class="btn btn-sm" onclick="openSmart('${pname}','prod')">📁 打开项目</button>`;
   }
+  // 监控：钉到右下角悬浮任务卡，持续显示集数进度
+  (function(){
+    var _on = window.__watched && window.__watched.has(p.name);
+    openBtns += '<button class="btn btn-sm" onclick="event.stopPropagation();toggleWatch(\'' + pname + '\',this)" '
+      + 'title="' + (_on ? '点击取消监控' : '钉到悬浮任务卡，持续显示集数进度') + '" '
+      + 'style="' + (_on ? 'background:#8b8ff5;color:#fff;border-color:#8b8ff5' : '') + '">'
+      + '📌 ' + (_on ? '已监控' : '监控') + '</button>';
+  })();
   const _isDone2 = status === '已完成';
   // 制作部按钮：非已完成项目打开制作部项目根，已完成项目打开制作部的 000交付
   if (hasProd && (p.project_type === 'production' || p.has_production_match || _isDone2)) {

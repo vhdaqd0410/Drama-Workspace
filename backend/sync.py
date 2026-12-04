@@ -1067,6 +1067,11 @@ class SyncMixin:
         t0 = (event or {}).get("type") or "done"
         # notify 是 _notify_desktop 发的通用完成事件（如同步完成），也弹浮窗
         if t0 == "notify":
+            _tt = str(event.get("title") or "")
+            # 回传/交付/质检都有自己的专用事件（带路径、带按钮），
+            # 这里再弹一条会重复且没有按钮，直接跳过
+            if any(k in _tt for k in ("回传", "交付", "质检")):
+                return False
             t = "done"
         elif t0 in ("qa_done", "deliver", "sync", "done", "delivery"):
             t = t0

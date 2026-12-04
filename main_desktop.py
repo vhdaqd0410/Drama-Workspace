@@ -1810,7 +1810,7 @@ def _update_task_widget(root, tasks):
                    font=("Microsoft YaHei UI", 8))
     cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2a2c34")
 
-    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff"}
+    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff", "watch": "#8b8ff5"}
     for i, it in enumerate(tasks):
         y0 = HEAD_H + PAD + i * ROW_H
         typ = it.get("type") or ""
@@ -1824,8 +1824,11 @@ def _update_task_widget(root, tasks):
         cv.create_text(PAD + 62, y0 + 13, text=_truncate(it.get("project"), 16),
                        fill="#c9ccd4", anchor="w",
                        font=("Microsoft YaHei UI", 9))
-        cv.create_text(W - PAD, y0 + 13,
-                       text=("%d%%" % pct) if pct else (it.get("detail") or ""),
+        if typ == "watch":
+            _right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
+        else:
+            _right = ("%d%%" % pct) if pct else (it.get("detail") or "")
+        cv.create_text(W - PAD, y0 + 13, text=_right,
                        fill="#8b90a0", anchor="e",
                        font=("Microsoft YaHei UI", 8))
 
@@ -2275,10 +2278,13 @@ def _actions_for(title, path, project):
         acts.append(("打开路径", "open"))
     if "质检" in s:
         acts.append(("去质检页", "goto_qa"))
-    if "同步" in s or "剪辑完成" in s or "已剪辑" in s:
+    if "同步" in s:
         acts.append(("去分集", "goto_fenji"))
-    if ("剪辑完成" in s or "已剪辑" in s) and project:
-        acts.append(("上传到分秒帧", "fm"))
+    if "剪辑完成" in s or "已剪辑" in s:
+        # 剪辑完的下一步是回传到制作部，不是去分集
+        acts.append(("去回传", "open_deliver"))
+        if project:
+            acts.append(("上传到分秒帧", "fm"))
     return acts
 
 
@@ -2305,6 +2311,9 @@ def _run_bubble_action(kind, path, project):
         if kind == "goto_fenji":
             _goto_tab("fenji")
             return
+        if kind == "open_deliver":
+            _open_deliver(project)
+            return
         if kind == "fm":
             _open_fm_upload(project)
             return
@@ -2330,7 +2339,26 @@ def _goto_tab(tab):
         print(f"[bubble] 跳转页签失败: {e}")
 
 
+def _open_deliver(project):
+    """跳到项目并直接打开成片输出 / 交付预览（用户在里面点回传到制作部）。"""
+    try:
+        _show_window()
+    except Exception:
+        pass
+    try:
+        import urllib.request
+        import urllib.parse
+        url = ("http://127.0.0.1:%d/api/_self/open_deliver?project=%s"
+               % (_SERVER_PORT, urllib.parse.quote(project or "")))
+        threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=8).read(),
+                         daemon=True).start()
+        print(f"[bubble] 打开交付预览: {project}")
+    except Exception as e:
+        print(f"[bubble] 打开交付预览失败: {e}")
+
+
 def _open_fm_upload(project):
+    """成片完成后：打开分秒帧窗口 + 资源管理器定位成片目录 + 复制路径。"""
     """成片完成后：打开分秒帧窗口 + 资源管理器定位成片目录 + 复制路径。"""
     try:
         import urllib.request
@@ -2726,6 +2754,73 @@ def _ensure_bubble_worker():
     return True
 
 
+_MON_FILE = os.path.join(BASE_DIR, "data", "monitored_projects.json")
+
+
+def _load_monitored():
+    """读取手工加入浮窗监控的项目名列表。"""
+    try:
+        with io.open(_MON_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            d = d.get("projects") or []
+        return [str(x) for x in d if x]
+    except Exception:
+        return []
+
+
+def _save_monitored(lst):
+    try:
+        os.makedirs(os.path.dirname(_MON_FILE), exist_ok=True)
+        with io.open(_MON_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(set(lst)), f, ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        print(f"[monitor] 保存失败: {e}")
+        return False
+
+
+def _parse_pct(text):
+    """从 “45% 复制中...” 这类字符串里抠出百分比。"""
+    import re as _re
+    m = _re.search(r"(\d{1,3})\s*%", str(text or ""))
+    if m:
+        try:
+            return max(0, min(100, int(m.group(1))))
+        except Exception:
+            return 0
+    return 0
+
+
+def _query_live_projects():
+    """从库里取 同步中 / 剪辑中 的项目，返回 {name: {...}}。轻量 SQL，适合秒级轮询。"""
+    out = {}
+    try:
+        import sqlite3
+        db = os.path.join(BASE_DIR, "data", "workbench.db")
+        con = sqlite3.connect(db, timeout=3)
+        try:
+            rows = con.execute(
+                "SELECT name, custom_status, sync_status, sync_progress, "
+                "current_episodes, total_episodes FROM projects "
+                "WHERE custom_status = ? OR sync_status = ?",
+                ("剪辑中", "syncing"),
+            ).fetchall()
+        finally:
+            con.close()
+        for nm, cst, sst, sprog, cur, tot in rows:
+            out[str(nm)] = {
+                "custom_status": str(cst or ""),
+                "sync_status": str(sst or ""),
+                "sync_progress": str(sprog or ""),
+                "current": int(cur or 0),
+                "total": int(tot or 0),
+            }
+    except Exception as e:
+        print(f"[tasks] 项目状态查询失败: {e}")
+    return out
+
+
 def _bubble_popup(title, message, duration_ms=6000, project="", style=None, path=""):
     """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
     try:
@@ -2904,12 +2999,14 @@ def _register_quit_api(flask_app):
                     {"type": "deliver", "kind": "回传", "project": "H0411-13054《租个男友是大佬》",
                      "current": 62, "total": 100, "pct": 62, "tab": "dashboard"},
                 ]})
+
             tasks = []
-            # ---- 质检 ----
+            running_names = set()
+
+            # ---- 1. 质检（运行中）----
             try:
                 from backend.app import qa_engine as _qe
                 if _qe is not None:
-                    _latest = {}
                     try:
                         with _qe._progress_lock:
                             _latest = dict(getattr(_qe, "_latest_progress", {}) or {})
@@ -2923,18 +3020,18 @@ def _register_quit_api(flask_app):
                             continue
                         _tot = int((_p or {}).get("total") or 0)
                         _done = int((_p or {}).get("done") or 0)
+                        running_names.add(_nm)
                         tasks.append({
-                            "type": "qa", "kind": "质检",
-                            "project": _nm,
+                            "type": "qa", "kind": "质检", "project": _nm,
                             "detail": (_p or {}).get("current_video") or "",
                             "current": _done, "total": _tot,
                             "pct": int(_done * 100 / _tot) if _tot else 0,
-                            "tab": "qa",
+                            "tab": "qa", "live": True,
                         })
             except Exception as _e:
                 print(f"[tasks] 质检状态读取失败: {_e}")
 
-            # ---- 回传 / 交付 ----
+            # ---- 2. 回传 / 交付（运行中）----
             try:
                 from backend.app import sync_engine as _se
                 _dt = getattr(_se, "_deliver_tasks", {}) if _se else {}
@@ -2947,20 +3044,136 @@ def _register_quit_api(flask_app):
                     _pct = int((_t or {}).get("pct") or 0)
                     if not _pct and _tot:
                         _pct = int(_cur * 100 / _tot)
+                    _msg = str((_t or {}).get("message") or "")
+                    _kind = "交付" if "交付" in _msg else "回传"
+                    running_names.add(_nm)
                     tasks.append({
-                        "type": "deliver",
-                        "kind": "交付" if ("交付" in str((_t or {}).get("message") or "")) else "回传",
-                        "project": _nm,
-                        "detail": (_t or {}).get("message") or "",
-                        "current": _cur, "total": _tot, "pct": min(_pct, 99),
-                        "tab": "dashboard",
+                        "type": "deliver", "kind": _kind, "project": _nm,
+                        "detail": _msg, "current": _cur, "total": _tot,
+                        "pct": min(max(_pct, 0), 99), "tab": "dashboard", "live": True,
                     })
             except Exception as _e:
                 print(f"[tasks] 回传状态读取失败: {_e}")
 
+            # ---- 3. 素材同步（库里的 syncing 状态）----
+            live = _query_live_projects()
+            for _nm, _info in live.items():
+                if _info.get("sync_status") == "syncing" and _nm not in running_names:
+                    running_names.add(_nm)
+                    tasks.append({
+                        "type": "sync", "kind": "同步", "project": _nm,
+                        "detail": _info.get("sync_progress") or "同步中",
+                        "current": 0, "total": 0,
+                        "pct": _parse_pct(_info.get("sync_progress")),
+                        "tab": "dashboard", "live": True,
+                    })
+
+            # ---- 4. 常驻：手工监控项目 + 所有「剪辑中」项目 ----
+            monitored = set(_load_monitored())
+            try:
+                from backend.app import sync_engine as _se_live
+            except Exception:
+                _se_live = None
+            for _nm, _info in live.items():
+                if _nm in running_names:
+                    continue
+                _is_mon = _nm in monitored
+                _is_edit = _info.get("custom_status") == "剪辑中"
+                if not (_is_mon or _is_edit):
+                    continue
+                _tot = int(_info.get("total") or 0)
+                _cur = int(_info.get("current") or 0)
+                # DB 里的 current 经常没同步（永远是 0），改用实时扫描结果（带 10 分钟缓存）
+                try:
+                    _st = _se_live.get_episode_status(_nm) if _se_live else None
+                    if _st and _st.get("ok"):
+                        _tot = int(_st.get("total") or _tot or 0)
+                        _cur = int(_st.get("current_count") or 0)
+                except Exception:
+                    pass
+                tasks.append({
+                    "type": "edit",
+                    "kind": "剪辑中" if _is_edit else "监控",
+                    "project": _nm,
+                    "detail": ("%d/%d 集" % (_cur, _tot)) if _tot else (_info.get("custom_status") or ""),
+                    "current": _cur, "total": _tot,
+                    "pct": int(_cur * 100 / _tot) if _tot else 0,
+                    "tab": "dashboard", "live": False, "pinned": bool(_is_mon),
+                })
+
+            # 手工监控但库里查不到的项目（比如已归档），也给一行
+            for _nm in monitored:
+                if _nm in running_names:
+                    continue
+                if any(x.get("project") == _nm for x in tasks):
+                    continue
+                tasks.append({
+                    "type": "edit", "kind": "监控", "project": _nm,
+                    "detail": "不在当前库", "current": 0, "total": 0, "pct": 0,
+                    "tab": "dashboard", "live": False, "pinned": True,
+                })
+
+            # 运行中的排前面，其次手工监控，最后剪辑中
+            tasks.sort(key=lambda x: (0 if x.get("live") else 1,
+                                      0 if x.get("pinned") else 1,
+                                      x.get("project") or ""))
             return jsonify({"ok": True, "tasks": tasks, "count": len(tasks)})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e), "tasks": []}), 200
+
+    # ===== 浮窗监控项目：列表 / 增删 =====
+    @flask_app.route("/api/monitored", methods=["GET"])
+    def _api_monitored_list():
+        try:
+            from flask import jsonify
+            return jsonify({"ok": True, "projects": _load_monitored()})
+        except Exception as e:
+            return jsonify({"ok": False, "projects": [], "message": str(e)}), 200
+
+    @flask_app.route("/api/monitored/toggle", methods=["POST"])
+    def _api_monitored_toggle():
+        try:
+            from flask import jsonify, request as _rq
+            data = _rq.get_json(silent=True) or {}
+            name = str(data.get("name") or "").strip()
+            if not name:
+                return jsonify({"ok": False, "message": "缺少项目名"}), 200
+            lst = _load_monitored()
+            if name in lst:
+                lst = [x for x in lst if x != name]
+                added = False
+            else:
+                lst.append(name)
+                added = True
+            _save_monitored(lst)
+            print(f"[monitor] {'加入' if added else '移出'}浮窗: {name}（共 {len(lst)} 个）")
+            return jsonify({"ok": True, "monitored": added, "projects": lst})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
+
+    # 跳到项目并打开交付预览（浮窗“去回传”按钮）
+    @flask_app.route("/api/_self/open_deliver", methods=["POST", "GET"])
+    def _api_self_open_deliver():
+        try:
+            from flask import jsonify, request as _rq
+            project = (_rq.args.get("project") or "").strip()
+            if not project:
+                return jsonify({"ok": False, "message": "缺少 project"}), 400
+            try:
+                _show_window()
+            except Exception:
+                pass
+            published = False
+            try:
+                from backend.app import sync_engine as _se
+                if _se is not None:
+                    _se._sse_publish({"type": "open_deliver", "project": project})
+                    published = len(_se._sse_clients) > 0
+            except Exception:
+                pass
+            return jsonify({"ok": True, "project": project, "sse_clients": published})
+        except Exception as e:
+            return jsonify({"ok": False, "message": str(e)}), 200
 
     # 唤回窗口并切到指定页签（浮窗按钮用）
     @flask_app.route("/api/_self/goto_tab", methods=["POST", "GET"])
