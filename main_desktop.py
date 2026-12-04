@@ -1760,7 +1760,6 @@ def _update_task_widget(root, tasks):
                 win.withdraw()
             except Exception:
                 pass
-        _task_win["tasks"] = []
         return
 
     W = 320
@@ -1983,8 +1982,8 @@ def _update_task_widget(root, tasks):
         win.deiconify()
         win.lift()
         print("[tasks] 任务卡已显示 %d 项 (位置 %s)" % (len(tasks), win.geometry()))
-    except Exception:
-        pass
+    except Exception as _se:
+        print(f"[tasks] 显示失败: {_se}")
 
 
 def _http_json_local(path, timeout=6):
@@ -3267,10 +3266,15 @@ def _register_quit_api(flask_app):
         try:
             from flask import jsonify
             _task_hidden[0] = not _task_hidden[0]
+            # 恢复显示时要用上一次缓存的任务列表（传 None 会被当成“无任务”又隐藏）
             try:
-                _bubble_queue.put(("__tasks__", [] if _task_hidden[0] else None, 0, "", None, ""))
-            except Exception:
-                pass
+                _cached = list(_task_win.get("tasks") or [])
+                _now = [] if _task_hidden[0] else _cached
+                print(f"[tasks] toggle hidden={_task_hidden[0]} 缓存={len(_cached)} 投递={len(_now)}")
+                _bubble_queue.put(("__tasks__", _now, 0, "", None, ""))
+            except Exception as _pe:
+                print(f"[tasks] 投递失败: {_pe}")
+            print(f"[tasks] 浮窗{'隐藏' if _task_hidden[0] else '显示'}")
             return jsonify({"ok": True, "hidden": _task_hidden[0]})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
