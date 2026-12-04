@@ -1554,10 +1554,18 @@ def api_check_on_group(project_name):
                 group_path = cand
                 break
         if on_group and proj:
-            sync_engine.db.update_project(project_name, {
-                "sync_status": "synced",
-                "last_synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            })
+            # 更新状态失败不影响“是否在组盘”的判定结果
+            try:
+                if hasattr(sync_engine.db, "update_project"):
+                    sync_engine.db.update_project(project_name, {
+                        "sync_status": "synced",
+                        "last_synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    })
+                else:
+                    sync_engine.db.update_project_status(
+                        project_name, sync_status="synced")
+            except Exception as _ue:
+                logger.warning("check_on_group 状态更新失败 %s: %s", project_name, _ue)
         return jsonify({
             "ok": True,
             "name": project_name,
@@ -1566,6 +1574,7 @@ def api_check_on_group(project_name):
             "was_updated": on_group,
         })
     except Exception as e:
+        logger.exception("check_on_group 失败: %s", project_name)
         return jsonify({"ok": False, "message": str(e)}), 500
 
 

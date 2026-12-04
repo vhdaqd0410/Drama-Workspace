@@ -646,16 +646,15 @@ function jumpToProject(name){
     }
     // 滚动到卡片
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // 跳转后：对页面上所有卡片逐个 force 刷新集数
-    // （不依赖 allSections 内部状态，避免“只刷当前项目、其他停在扫描目录中”）
+    // 跳转后：先用缓存把页面上的卡片填上（不 force，避免几十个项目同时扫盘把服务拖慢）
     setTimeout(function(){
       try{
-        var seen = {};
+        var seen = {}, n = 0;
         document.querySelectorAll('[data-project-name]').forEach(function(el){
           var nm = el.getAttribute('data-project-name');
-          if(!nm || seen[nm]) return;
-          seen[nm] = 1;
-          try{ if(typeof fetchEpisodeStatus === 'function') fetchEpisodeStatus(nm, true); }catch(_){}
+          if(!nm || seen[nm] || n >= 30) return;
+          seen[nm] = 1; n++;
+          try{ if(typeof fetchEpisodeStatus === 'function') fetchEpisodeStatus(nm, false); }catch(_){}
         });
       }catch(e){ console.warn('[jump] 刷新失败', e); }
     }, 700);

@@ -1750,7 +1750,7 @@ def _fetch_detail_async(project):
         import urllib.parse
         key = _api_secret()
         headers = {"X-API-KEY": key} if key else {}
-        url = ("http://127.0.0.1:%d/api/project/%s/episodes_status?force=1"
+        url = ("http://127.0.0.1:%d/api/project/%s/episodes_status"
                % (_SERVER_PORT, urllib.parse.quote(project)))
         req = urllib.request.Request(url, headers=headers)
 
