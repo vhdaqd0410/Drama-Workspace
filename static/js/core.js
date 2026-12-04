@@ -308,9 +308,9 @@ var _editAlertedProjects = {};  // 记录已提醒过的项目，避免重复提
 function initEditCompleteWatcher(){
   if(_editWatcherStarted) return;
   _editWatcherStarted = true;
-  // 首次启动延迟检查，之后每3分钟
-  setTimeout(checkEditCompleteProjects, 15000);
-  setInterval(checkEditCompleteProjects, 3*60*1000);
+  // 已改由右下角通知 + 浮窗任务列表承担完成提醒；
+  // 原来的 3 分钟定时检测会在跳转/操作时突然弹窗打断，已停用。
+  return;
 }
 async function checkEditCompleteProjects(){
   // 刚跳转过项目时，15 秒内不跑自动完成检测（避免打断跳转）
@@ -646,16 +646,22 @@ function jumpToProject(name){
     }
     // 滚动到卡片
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    // 跳转后模拟一次“一键刷新进度”，把所有进行中项目都刷一遍
-    // （只刷当前项目会让其他卡片停在“扫描中”）
+    // 跳转后批量强制刷新所有项目集数（只刷当前项目会让其他卡片停在“扫描中”）
     setTimeout(function(){
       try{
-        if(typeof runRefreshAllProgress === 'function'){
-          runRefreshAllProgress(null, false);
-        } else if(typeof refreshProjectStatus === 'function'){
-          refreshProjectStatus(name, null, true);
-        }
-      }catch(e){ console.warn('[jump] 刷新进度失败', e); }
+        var _names = [];
+        (allSections || []).forEach(function(sec){
+          (sec.projects || []).forEach(function(p){ if(p && p.name) _names.push(p.name); });
+        });
+        if(!_names.length) return;
+        api('POST', '/api/projects/episodes_status_batch', { names: _names, force: true })
+          .then(function(d){
+            var rs = (d && d.results) || {};
+            Object.keys(rs).forEach(function(k){
+              try{ updateCardEpisodeSummary(k, rs[k]); }catch(_){}
+            });
+          }).catch(function(){ });
+      }catch(e){ console.warn('[jump] 刷新失败', e); }
     }, 800);
     // 高亮动画
     target.classList.add('search-highlight');

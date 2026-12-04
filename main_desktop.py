@@ -1925,6 +1925,7 @@ def _show_detail_tip(root, project, item):
 
 def _expand_from_mini(root, pin=False):
     """从最小化恢复完整卡片；pin=True 表示双击固定展开。"""
+    _hide_detail_tip()          # 先清掉可能残留的浮层
     if pin:
         _task_win["mini_pinned"] = True
     _task_win["mini"] = False
@@ -2023,10 +2024,8 @@ def _mini_hover(root, entering):
     """最小化时鼠标悬停弹出列表（图标保留）；双击才永久展开。"""
     if _task_win.get("mini_pinned"):
         return
-    if entering:
-        _show_mini_flyout(root)
-    else:
-        _hide_detail_tip()
+    # 最小化时悬停不弹任何浮层（双击才展开），避免黑窗与闪烁
+    return
 
 
 def _render_mini(root):
@@ -2412,18 +2411,7 @@ def _update_task_widget(root, tasks):
     except Exception as _se:
         print(f"[tasks] 显示失败: {_se}")
 
-    # 重绘后若鼠标仍悬停在某行，重新挂上详情浮层（避免被重绘刷掉）
-    try:
-        _hp = _task_win.get("hover_proj")
-        if _hp:
-            _px = cv.winfo_pointerx() - cv.winfo_rootx()
-            _py = cv.winfo_pointery() - cv.winfo_rooty()
-            if 0 <= _px <= W and 0 <= _py <= H:
-                _it = next((x for x in tasks if x.get("project") == _hp), None)
-                if _it is not None:
-                    _show_detail_tip(root, _hp, _it)
-    except Exception:
-        pass
+    # 卡内展开方案：重绘时 hover_proj 会照旧生效，无需再挂独立浮层
 
 
 def _http_json_local(path, timeout=6):
