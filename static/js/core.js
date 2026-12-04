@@ -595,6 +595,8 @@ function jumpToProjectItem(el){
   jumpToProject(name);
 }
 function jumpToProject(name){
+  // 标记已完成提醒，避免跳转瞬间又弹“已剪辑完成”通知
+  try{ _editAlertedProjects[name] = true; }catch(_){}
   // 切到 dashboard tab
   try{ switchTab('dashboard'); }catch(_){}
   // 清除所有筛选，确保卡片可见

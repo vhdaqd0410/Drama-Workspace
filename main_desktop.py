@@ -1824,11 +1824,15 @@ def _show_detail_tip(root, project, item):
         cv.create_text(PAD, y, text="输出中  %d 个文件" % pend, fill="#5f8f85", anchor="w",
                        font=("Microsoft YaHei UI", 8))
 
-    # 定位：卡片左侧
+    # 定位：按卡片在屏幕的左右位置自动选方向
     try:
         wx, wy = win.winfo_x(), win.winfo_y()
         ww = win.winfo_width()
-        tx = max(8, wx - W - 10)
+        sw = tip.winfo_screenwidth()
+        if (wx + ww / 2.0) > (sw / 2.0):
+            tx = max(8, wx - W - 10)          # 在右半屏 → 左侧展开
+        else:
+            tx = min(sw - W - 8, wx + ww + 10)  # 在左半屏 → 右侧展开
         ty = wy
         tip.geometry("%dx%d+%d+%d" % (W, H, tx, ty))
         tip.deiconify()
@@ -1848,18 +1852,99 @@ def _expand_from_mini(root, pin=False):
         pass
 
 
+def _mini_flyout_side():
+    """根据图标在屏幕的左右位置，决定浮层展开方向。"""
+    try:
+        win = _task_win.get("win")
+        sw = win.winfo_screenwidth()
+        wx = win.winfo_x()
+        ww = win.winfo_width()
+        if (wx + ww / 2.0) > (sw / 2.0):
+            return "left"
+        return "right"
+    except Exception:
+        return "left"
+
+
+def _show_mini_flyout(root):
+    """最小化悬停：在图标旁弹出任务列表（图标保留，不替换）。"""
+    import tkinter as tk
+    items = _task_win.get("tasks") or []
+    if not items:
+        return
+    tip = _task_win.get("hover_tip")
+    win = _task_win.get("win")
+    if win is None:
+        return
+    if tip is None:
+        tip = tk.Toplevel(root)
+        tip.overrideredirect(True)
+        tip.attributes("-topmost", True)
+        tip.configure(bg="#0b0d0e")
+        try:
+            tip.attributes("-alpha", 0.97)
+        except Exception:
+            pass
+        tip._cv = tk.Canvas(tip, bg="#0b0d0e", highlightthickness=0)
+        tip._cv.pack()
+        _task_win["hover_tip"] = tip
+
+    cv = tip._cv
+    W, ROW, PAD = 330, 38, 10
+    H = PAD * 2 + len(items) * ROW + 26
+    cv.configure(width=W, height=H)
+    cv.delete("all")
+    cv.create_rectangle(0, 0, W, H, fill="#17181d", outline="#33363f")
+    cv.create_text(PAD, PAD + 8, text="进行中 %d 项" % len(items),
+                   fill="#eef0f4", anchor="w", font=("Microsoft YaHei UI", 9, "bold"))
+
+    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff", "watch": "#8b8ff5", "edit": "#8b8ff5"}
+    for i, it in enumerate(items):
+        y0 = PAD + 26 + i * ROW
+        col = COLOR.get(it.get("type") or "", "#30d158")
+        cv.create_oval(PAD + 2, y0 + 8, PAD + 10, y0 + 16, fill=col, outline="")
+        cv.create_text(PAD + 18, y0 + 12, text=str(it.get("kind") or ""),
+                       fill=col, anchor="w", font=("Microsoft YaHei UI", 8, "bold"))
+        nm = str(it.get("project") or "")
+        cv.create_text(PAD + 58, y0 + 12, text=(nm if len(nm) <= 24 else nm[:24] + "…"),
+                       fill="#c9ccd4", anchor="w", font=("Microsoft YaHei UI", 8))
+        if it.get("type") in ("watch", "edit"):
+            right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
+        else:
+            right = "%d%%" % int(it.get("pct") or 0)
+        cv.create_text(W - PAD, y0 + 12, text=right, fill="#8b90a0", anchor="e",
+                       font=("Microsoft YaHei UI", 8))
+        cv.create_rectangle(PAD + 2, y0 + 22, W - PAD - 2, y0 + 25,
+                            fill="#2a2c34", outline="")
+        pctv = int(it.get("pct") or 0)
+        if pctv > 0:
+            cv.create_rectangle(PAD + 2, y0 + 22,
+                                PAD + 2 + int((W - PAD * 2 - 4) * pctv / 100.0), y0 + 25,
+                                fill=col, outline="")
+
+    try:
+        wx, wy, ww = win.winfo_x(), win.winfo_y(), win.winfo_width()
+        sw = tip.winfo_screenwidth()
+        if _mini_flyout_side() == "left":
+            tx = max(8, wx - W - 10)
+        else:
+            tx = min(sw - W - 8, wx + ww + 10)
+        ty = max(8, wy - H // 3)
+        tip.geometry("%dx%d+%d+%d" % (W, H, tx, ty))
+        tip.deiconify()
+        tip.lift()
+    except Exception as e:
+        print(f"[tasks] 悬停浮层定位失败: {e}")
+
+
 def _mini_hover(root, entering):
-    """最小化时鼠标悬停临时展开，离开收回（双击固定后不再自动收起）。"""
+    """最小化时鼠标悬停弹出列表（图标保留）；双击才永久展开。"""
     if _task_win.get("mini_pinned"):
         return
     if entering:
-        _expand_from_mini(root)
+        _show_mini_flyout(root)
     else:
-        _task_win["mini"] = True
-        try:
-            _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
-        except Exception:
-            pass
+        _hide_detail_tip()
 
 
 def _render_mini(root):
@@ -1875,9 +1960,13 @@ def _render_mini(root):
         win.geometry("%dx%d+%d+%d" % (W, W, win.winfo_x(), win.winfo_y()))
     except Exception:
         pass
-    cv.configure(width=W, height=W)
+    TR = "#0b0d0e"
+    try:
+        win.configure(bg=TR)
+    except Exception:
+        pass
+    cv.configure(width=W, height=W, bg=TR)
     cv.delete("all")
-    cv.create_rectangle(0, 0, W, W, fill="#17181d", outline="#3a3d47")
     # 用图标包里的应用图标
     photo = None
     try:
@@ -1894,11 +1983,17 @@ def _render_mini(root):
         cv.create_text(W / 2, W / 2 - 4, text="🎬", font=("Segoe UI Emoji", 20))
     # 任务数角标
     if n > 0:
-        cv.create_oval(W - 20, W - 20, W - 4, W - 4, fill="#8b8ff5", outline="#17181d")
+        cv.create_oval(W - 20, W - 20, W - 4, W - 4, fill="#8b8ff5", outline="")
         cv.create_text(W - 12, W - 12, text=str(n), fill="#ffffff",
                        font=("Microsoft YaHei UI", 8, "bold"))
 
-    # 悬停临时展开 / 双击固定展开
+    try:
+        win.deiconify()
+        win.lift()
+    except Exception:
+        pass
+
+    # 悬停弹出列表（图标保留）/ 双击永久展开
     try:
         cv.bind("<Enter>", lambda e: _mini_hover(root, True))
         cv.bind("<Leave>", lambda e: _mini_hover(root, False))
@@ -2172,6 +2267,19 @@ def _update_task_widget(root, tasks):
         print("[tasks] 任务卡已显示 %d 项 (位置 %s)" % (len(tasks), win.geometry()))
     except Exception as _se:
         print(f"[tasks] 显示失败: {_se}")
+
+    # 重绘后若鼠标仍悬停在某行，重新挂上详情浮层（避免被重绘刷掉）
+    try:
+        _hp = _task_win.get("hover_proj")
+        if _hp:
+            _px = cv.winfo_pointerx() - cv.winfo_rootx()
+            _py = cv.winfo_pointery() - cv.winfo_rooty()
+            if 0 <= _px <= W and 0 <= _py <= H:
+                _it = next((x for x in tasks if x.get("project") == _hp), None)
+                if _it is not None:
+                    _show_detail_tip(root, _hp, _it)
+    except Exception:
+        pass
 
 
 def _http_json_local(path, timeout=6):
