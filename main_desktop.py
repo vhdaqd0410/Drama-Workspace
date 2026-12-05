@@ -318,18 +318,15 @@ except Exception:
 
 def _fm_notify_upload_done(summary):
     """上传完成提醒：优先托盘气泡，退到日志。"""
+    # 本机系统通知被组策略禁用、托盘气泡弹不出来，改走自绘浮窗
     try:
-        tray = _tray_ref[0]
-    except Exception:
-        tray = None
-    if tray is not None:
-        try:
-            with _tray_lock:
-                tray.notify("分秒帧上传完成", summary)
-            print(f"[fm] 已推送上传完成提醒: {summary}")
-            return True
-        except Exception as e:
-            print(f"[fm] 托盘提醒失败: {e}")
+        _bubble_popup("📤 分秒帧上传完成",
+                      summary or "视频已上传完毕",
+                      project="")
+        print(f"[fm] 已弹出上传完成提示: {summary}")
+        return True
+    except Exception as e:
+        print(f"[fm] 上传完成提示失败: {e}")
     print(f"[fm] 上传完成: {summary}")
     return False
 
@@ -343,18 +340,15 @@ except Exception:
 
 def _fm_notify_upload_done(summary):
     """上传完成提醒：优先托盘气泡，退到日志。"""
+    # 本机系统通知被组策略禁用、托盘气泡弹不出来，改走自绘浮窗
     try:
-        tray = _tray_ref[0]
-    except Exception:
-        tray = None
-    if tray is not None:
-        try:
-            with _tray_lock:
-                tray.notify("分秒帧上传完成", summary)
-            print(f"[fm] 已推送上传完成提醒: {summary}")
-            return True
-        except Exception as e:
-            print(f"[fm] 托盘提醒失败: {e}")
+        _bubble_popup("📤 分秒帧上传完成",
+                      summary or "视频已上传完毕",
+                      project="")
+        print(f"[fm] 已弹出上传完成提示: {summary}")
+        return True
+    except Exception as e:
+        print(f"[fm] 上传完成提示失败: {e}")
     print(f"[fm] 上传完成: {summary}")
     return False
 
