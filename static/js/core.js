@@ -308,9 +308,9 @@ var _editAlertedProjects = {};  // 记录已提醒过的项目，避免重复提
 function initEditCompleteWatcher(){
   if(_editWatcherStarted) return;
   _editWatcherStarted = true;
-  // 已改由右下角通知 + 浮窗任务列表承担完成提醒；
-  // 原来的 3 分钟定时检测会在跳转/操作时突然弹窗打断，已停用。
-  return;
+  // 启动 20 秒后先检查一次（打开软件就能发现已完成的剪辑项目），之后每 10 分钟
+  setTimeout(checkEditCompleteProjects, 20000);
+  setInterval(checkEditCompleteProjects, 10*60*1000);
 }
 async function checkEditCompleteProjects(){
   // 刚跳转过项目时，15 秒内不跑自动完成检测（避免打断跳转）
@@ -340,7 +340,8 @@ async function checkEditCompleteProjects(){
             if(window._suppressEditAlertUntil && Date.now() < window._suppressEditAlertUntil) continue;
           }catch(_){}
           _editAlertedProjects[p.name] = true;
-          // 只发通知（右下角浮窗 + 提示音），不再弹居中窗口打断操作
+          // 恢复居中提示窗（用户反馈需要）+ 右下角气泡
+          try{ showEditCompleteDialog(p.name, total, st.current_count || 0); }catch(_){}
           try{
             fetch('/api/_self/notify_event', {
               method: 'POST',
@@ -605,7 +606,7 @@ function jumpToProjectItem(el){
 function jumpToProject(name){
   // 标记已完成提醒（多个入口都要覆盖），避免跳转瞬间又弹“已剪辑完成”通知
   try{ _editAlertedProjects[name] = true; }catch(_){}
-  try{ window._suppressEditAlertUntil = Date.now() + 15000; }catch(_){}
+  try{ window._suppressEditAlertUntil = Date.now() + 5000; }catch(_){}
   // 切到 dashboard tab
   try{ switchTab('dashboard'); }catch(_){}
   // 清除所有筛选，确保卡片可见
