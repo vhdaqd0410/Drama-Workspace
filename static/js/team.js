@@ -923,6 +923,10 @@ async function loadSoundConfig(){
     var cfg = d.config || {};
     var map = cfg.map || {};
     _pickedBubbleStyle = cfg.style || 'light';
+    // 历史配置里可能存着已下线的样式名（如 dark），那样一个都不会高亮
+    if(_bubbleStyles.length && !_bubbleStyles.some(function(s){ return s.id === _pickedBubbleStyle; })){
+      _pickedBubbleStyle = _bubbleStyles[0].id;
+    }
     var en = document.getElementById('sndEnabled');
     if(en) en.checked = cfg.enabled !== false;
     var vol = document.getElementById('sndVolume');
@@ -975,6 +979,15 @@ function renderBubbleStyles(){
 function pickBubbleStyle(id){
   _pickedBubbleStyle = id;
   renderBubbleStyles();
+  // 点选即持久化。以前只改内存变量，切到别的页面再回来时
+  // loadConfig() 会重新拉后端配置把选中态覆盖回旧值。
+  try{
+    fetch('/api/_self/notify_sound', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ style: id })
+    }).catch(function(){});
+  }catch(e){}
 }
 
 function previewBubbleStyle(id){
@@ -1006,7 +1019,7 @@ async function saveSoundConfig(){
       enabled: en ? !!en.checked : true,
       volume: vol ? ((parseInt(vol.value, 10) || 70) / 100) : 0.7,
       map: map,
-      style: _pickedBubbleStyle || 'dark'
+      style: _pickedBubbleStyle || (_bubbleStyles[0] && _bubbleStyles[0].id) || 'light'
     });
     if(d && d.ok && typeof toast === 'function') toast('✅ 提示音设置已保存', 'success');
     else if(typeof toast === 'function') toast('保存失败', 'error');
