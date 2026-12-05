@@ -2823,6 +2823,11 @@ def _tasks_poller():
                 _task_win["mini"] = False
                 _task_win["mini_pinned"] = True
                 print("[tasks] 有实时任务，自动展开浮窗")
+                # 任务出现的一瞬间给一声提示（用最轻的“短促双击”音型）
+                try:
+                    _play_notify_sound("sync")
+                except Exception as _se:
+                    print(f"[tasks] 任务出现提示音失败: {_se}")
                 try:
                     _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, "", None))
                 except Exception:
