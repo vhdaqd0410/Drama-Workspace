@@ -349,6 +349,21 @@ async function checkEditCompleteProjects(){
 }
 
 
+function gotoDeliverFromDialog(name){
+  try{
+    var ov = document.querySelector('.modal-overlay');
+    while(ov){ ov.remove(); ov = document.querySelector('.modal-overlay'); }
+  }catch(_){}
+  try{
+    if(typeof jumpToProject === 'function') jumpToProject(name);
+    setTimeout(function(){
+      try{
+        if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'delivery');
+      }catch(_){}
+    }, 700);
+  }catch(_){}
+}
+
 function showEditCompleteDialog(name, total, current){
   // 不管前台后台都走后端通知通道：右下角浮窗 + 提示音（前台也不会漏）
   try{
@@ -374,6 +389,7 @@ function showEditCompleteDialog(name, total, current){
     </div>
     <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
       <button class="btn btn-sm" onclick="closeEditCompleteDialog(this)">稍后</button>
+      <button class="btn btn-sm" style="background:#2E7D32;color:#fff" onclick="gotoDeliverFromDialog(\'' + jsq(name) + '\')">⚡ 去回传</button>
       ${(function(){
         var p = (projects || []).find(function(x){ return x.name === name; });
         var dept = p ? String(p.department || '') : '';

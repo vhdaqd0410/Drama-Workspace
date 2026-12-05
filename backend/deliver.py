@@ -422,6 +422,12 @@ class DeliverMixin:
         total = len(expected_files)
         last_count = -1
         done_ts = None
+        # 基线：轮询开始时目标目录已有的文件。
+        # 这些是上次回传留下的，不能当成“本次已完成”，否则一启动就秒判完成。
+        try:
+            _base_present = set(os.listdir(dst_dir)) if os.path.isdir(dst_dir) else set()
+        except Exception:
+            _base_present = set()
         # 最多等 5 分钟
         deadline = _t.time() + 300
         while _t.time() < deadline:
@@ -439,10 +445,17 @@ class DeliverMixin:
                     t["current"] = cur
                     t["last_beat"] = _t.time()
             if cur >= total:
-                # 全部到位：等 1 秒稳定后标记完成
+                # 全部到位：等 1 秒稳定后标记完成。
+                # 但如果这些文件全是开跑前就存在的（本次没有新增），
+                # 说明是重复回传 + 文件已存在，要等更久（至少 20 秒无变化）才认定完成，
+                # 避免“刚点下去就提示回传完成”。
+                _new_added = len(present - _base_present)
+                _need = 1 if (_new_added > 0 or total <= len(_base_present & set(expected_files)) and _new_added > 0) else 20
+                if _new_added <= 0 and len(_base_present & set(expected_files)) >= total:
+                    _need = 20
                 if done_ts is None:
                     done_ts = _t.time()
-                elif _t.time() - done_ts >= 1:
+                elif _t.time() - done_ts >= _need:
                     self.db.update_project_status(
                         project_name, delivery_status="delivered",
                         sync_progress="批量回传完成（%d 个文件）" % total,
