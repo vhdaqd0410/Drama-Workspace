@@ -313,66 +313,41 @@ function initEditCompleteWatcher(){
   setInterval(checkEditCompleteProjects, 10*60*1000);
 }
 async function checkEditCompleteProjects(){
-  // 刚跳转过项目时，15 秒内不跑自动完成检测（避免打断跳转）
+  // 刚跳转过项目时，5 秒内不跑自动完成检测（避免打断跳转）
   try{
     if(window._suppressEditAlertUntil && Date.now() < window._suppressEditAlertUntil) return;
   }catch(_){}
   try{
-    var flat = [];
-    try{
-      var d = await api('GET', '/api/projects');
-      flat = (d.group_all || []).filter(function(p){ return p.project_type === 'group'; });
-    }catch(_){ return; }
-
-    for(var i=0; i<flat.length; i++){
-      var p = flat[i];
-      if(String(p.custom_status||'').trim() !== '剪辑中') continue;
-      var total = Number(p.total_episodes) || 0;
-      if(total <= 0) continue;
-      // 已提醒过则跳过
-      if(_editAlertedProjects[p.name]) continue;
-      // 获取实时集数
+    // 用轻量任务接口（含剪辑中项目的实时集数），避免拉几千个项目卡死
+    var d = await api('GET', '/api/tasks/active');
+    var list = (d && d.tasks) || [];
+    for(var i=0; i<list.length; i++){
+      var p = list[i];
+      if(p.type !== 'edit') continue;
+      var total = Number(p.total) || 0;
+      var cur = Number(p.current) || 0;
+      var nm = p.project || '';
+      if(!nm || total <= 0 || cur < total) continue;
+      if(_editAlertedProjects[nm]) continue;
+      _editAlertedProjects[nm] = true;
+      try{ showEditCompleteDialog(nm, total, cur); }catch(_){}
       try{
-        var st = await api('GET', '/api/project/' + encodeURIComponent(p.name) + '/episodes_status?force=1');
-        if(st && st.ok && (st.current_count || 0) >= total){
-          // 二次检查：跳转/刚操作过的 15 秒内不弹提醒
-          try{
-            if(window._suppressEditAlertUntil && Date.now() < window._suppressEditAlertUntil) continue;
-          }catch(_){}
-          _editAlertedProjects[p.name] = true;
-          // 恢复居中提示窗（用户反馈需要）+ 右下角气泡
-          try{ showEditCompleteDialog(p.name, total, st.current_count || 0); }catch(_){}
-          try{
-            fetch('/api/_self/notify_event', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                type: 'done',
-                project: p.name,
-                title: '✂️ 项目已剪辑完成',
-                detail: '已产出 ' + (st.current_count || 0) + '/' + total + ' 集'
-              })
-            }).catch(function(){});
-          }catch(_){}
-          break;  // 一次提醒一个，避免轰炸
-        }
+        fetch('/api/_self/notify_event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'done',
+            project: nm,
+            title: '✂️ 项目已剪辑完成',
+            detail: '已产出 ' + cur + '/' + total + ' 集'
+          })
+        }).catch(function(){});
       }catch(_){}
+      break;   // 一次只提醒一个，避免刷屏
     }
-  }catch(_){}
+  }catch(e){ console.warn('[edit-watch] 检测失败', e); }
 }
-// 成片剪辑完成后：打开分秒帧 + 资源管理器定位成片目录 + 复制路径
-async function fmUploadFromComplete(name){
-  try{
-    var r = await api('POST', '/api/_self/fm_open?project=' + encodeURIComponent(name));
-    if(r && r.ok){
-      toast('✅ 已打开分秒帧窗口，成片路径已复制并在资源管理器中定位', 'success');
-    } else {
-      toast((r && r.message) || '打开分秒帧失败', 'error');
-    }
-  }catch(e){
-    toast('打开分秒帧失败: ' + (e.message || e), 'error');
-  }
-}
+
 
 function showEditCompleteDialog(name, total, current){
   // 不管前台后台都走后端通知通道：右下角浮窗 + 提示音（前台也不会漏）

@@ -29,8 +29,7 @@ class FmUploadTests(unittest.TestCase):
         i = js.find("async function delivUploadToFenmiaozhen")
         seg = js[i:i + 2600]
         self.assertIn("abs_path", seg, "没有取文件夹绝对路径")
-        self.assertIn("/api/_self/fenmiaozhen", seg, "没有调打开窗口接口")
-        self.assertIn("folder_abs", seg, "没有把 folder_abs 传给后端")
+        self.assertIn("/api/_self/fm_open", seg, "没有调打开窗口接口")
 
     def test_requires_selection(self):
         js = read("static/js/deliverables.js")

@@ -3306,6 +3306,25 @@ def _open_deliver(project):
         print(f"[bubble] 打开交付预览失败: {e}")
 
 
+def _fm_project_label(project):
+    """分秒帧项目名：部门前缀-项目名，如 一部海外-H0426-13210《重生股神》。"""
+    import re as _re
+    dept = ""
+    try:
+        from backend.app import sync_engine as _se
+        _p = _se.db.get_project(project) or {}
+        dept = str(_p.get("department") or "")
+    except Exception:
+        pass
+    m = _re.search(r"([一二三四五六七八九十]+部)", dept)
+    prefix = m.group(1) if m else ""
+    if ("海外" in dept) or ("海外" in str(project)):
+        prefix += "海外"
+    elif "国内" in dept:
+        prefix += "国内"
+    return (prefix + "-" + project) if prefix else project
+
+
 def _open_fm_upload(project):
     """成片完成后：打开分秒帧窗口 + 资源管理器定位成片目录 + 复制路径。"""
     """成片完成后：打开分秒帧窗口 + 资源管理器定位成片目录 + 复制路径。"""
@@ -4227,11 +4246,12 @@ def _register_quit_api(flask_app):
 
             # 3) 开窗 + 复制路径 + 开资源管理器
             copied = False
-            if out_dir and os.path.isdir(out_dir):
-                try:
-                    copied = _set_clipboard(out_dir)
-                except Exception:
-                    copied = False
+            # 复制「部门前缀-项目名」，方便在分秒帧新建项目时直接粘贴
+            _label = _fm_project_label(project)
+            try:
+                copied = _set_clipboard(_label)
+            except Exception:
+                copied = False
             msg = "已打开分秒帧"
             try:
                 ok, m = _open_fm_window(fm_url, "分秒帧 - " + project, project)
@@ -4245,7 +4265,8 @@ def _register_quit_api(flask_app):
                 except Exception:
                     pass
             return jsonify({"ok": bool(ok), "message": msg,
-                            "path": out_dir, "path_copied": copied})
+                            "path": out_dir, "path_copied": copied,
+                            "clipboard": _label})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 

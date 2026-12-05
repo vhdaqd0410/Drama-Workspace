@@ -478,13 +478,8 @@ async function delivUploadToFenmiaozhen(){
       url = saved.url || entered;
     }
 
-    // 2) 打开窗口 + 复制文件夹路径（后端会校验路径在本项目内）
-    var r = await api('POST', '/api/_self/fenmiaozhen', {
-      url: url,
-      title: '分秒帧 - ' + name,
-      project: name,
-      folder_abs: abs
-    });
+    // 2) 打开窗口 + 打开资源管理器 + 复制「部门前缀-项目名」到剪贴板
+    var r = await api('POST', '/api/_self/fm_open?project=' + encodeURIComponent(name));
     if(r && r.ok){
       // 同时弹出资源管理器并定位到该文件夹，方便直接拖进去上传
       try{
