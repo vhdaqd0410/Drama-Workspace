@@ -1009,7 +1009,7 @@ def _reset_task_widget(icon=None, item=None):
         _task_win["mini"] = False
         _task_win["mini_pinned"] = False
         _task_win["click_through"] = False
-        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, "", None))
         print("[tasks] 任务卡已重置为可交互状态")
     except Exception as e:
         print(f"[tasks] 重置任务卡失败: {e}")
@@ -1908,7 +1908,7 @@ def _show_detail_tip(root, project, item):
                     if d and d.get("ok"):
                         _task_win["detail"][project] = d
                         _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
-                                           0, "", None, ""))
+                                           0, "", None, "", None))
                 except Exception as e:
                     print(f"[tasks] 悬停刷新失败: {e}")
             threading.Thread(target=_fetch, daemon=True).start()
@@ -1998,7 +1998,7 @@ def _expand_from_mini(root, pin=False):
         _task_win["mini_pinned"] = True
     _task_win["mini"] = False
     try:
-        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, "", None))
     except Exception:
         pass
 
@@ -2504,7 +2504,7 @@ def _update_task_widget(root, tasks):
                     if _task_win.get("hint") != _nh:
                         _task_win["hint"] = _nh
                         _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
-                                           0, "", None, ""))
+                                           0, "", None, "", None))
                     return
                 if _task_win.get("hint"):
                     _task_win["hint"] = ""
@@ -2601,7 +2601,7 @@ def _update_task_widget(root, tasks):
             _task_win["mini"] = not _task_win.get("mini")
             _task_win["mini_pinned"] = False
             try:
-                _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, ""))
+                _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [], 0, "", None, "", None))
             except Exception:
                 pass
 
@@ -2824,7 +2824,7 @@ def _tasks_poller():
                 _task_win["mini_pinned"] = True
                 print("[tasks] 有实时任务，自动展开浮窗")
                 try:
-                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
+                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, "", None))
                 except Exception:
                     pass
             elif (not _live_now) and _task_win.get("auto_expanded"):
@@ -2833,13 +2833,13 @@ def _tasks_poller():
                 _task_win["mini"] = True
                 print("[tasks] 实时任务结束，缩回图标")
                 try:
-                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
+                    _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, "", None))
                 except Exception:
                     pass
 
             if sig != _last_sig[0]:
                 _last_sig[0] = sig
-                _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, ""))
+                _bubble_queue.put(("__tasks__", _show_tasks, 0, "", None, "", None))
                 _update_tray_tooltip(tasks)
         except Exception:
             pass
@@ -2869,10 +2869,11 @@ def _bubble_worker():
                     except Exception as _te:
                         print(f"[tasks] 任务卡刷新失败: {_te}")
                     continue
-                title, message, dur, project, style, path = item
+                title, message, dur, project, style, path, actions = item
                 try:
                     _spawn_bubble(root, title, message, dur, active,
-                                  project=project, style=style, path=path)
+                                  project=project, style=style, path=path,
+                                  actions=actions)
                 except Exception as e:
                     print(f"[bubble] 生成失败: {e}")
         except _queue.Empty:
@@ -3547,7 +3548,8 @@ def _ring_flat(pts, progress):
     return out
 
 
-def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None, path=""):
+def _spawn_bubble(root, title, message, duration_ms, active, project="", style=None,
+                  path="", actions=None):
     """浮窗卡片：Pillow 渲染 + 点击跳转项目。"""
     import tkinter as tk
     import time as _t
@@ -3585,7 +3587,8 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     photo = None
     bar_h = 0
     btn_rects = []
-    actions = _actions_for(title, chain_path, project)
+    # 事件自带 actions 优先；没带才回退到按标题推断（兼容旧调用）
+    actions = actions if actions else _actions_for(title, chain_path, project)
     try:
         from PIL import ImageTk
         img, btn_rects = _render_bubble_image(st, accent, title, message,
@@ -3783,11 +3786,12 @@ def _query_live_projects():
     return out
 
 
-def _bubble_popup(title, message, duration_ms=6000, project="", style=None, path=""):
-    """把一条通知丢进浮窗队列。返回 True 表示已入队。"""
+def _bubble_popup(title, message, duration_ms=6000, project="", style=None,
+                  path="", actions=None):
+    """把一条通知丢进浮窗队列。actions 由后端事件给出，浮窗只渲染。"""
     try:
         _ensure_bubble_worker()
-        _bubble_queue.put((title, message, duration_ms, project, style, path))
+        _bubble_queue.put((title, message, duration_ms, project, style, path, actions))
         return True
     except Exception as e:
         print(f"[bubble] 入队失败: {e}")
@@ -3965,6 +3969,28 @@ def _register_quit_api(flask_app):
             tasks = []
             running_names = set()
 
+            # ---- 0. 统一任务表（新架构，优先）----
+            try:
+                import task_registry as _tr0
+                for _rt in _tr0.active():
+                    running_names.add(_rt.get("project") or "")
+                    tasks.append({
+                        "type": ("deliver" if _rt.get("kind") in ("deliver", "delivery")
+                                 else (_rt.get("kind") or "deliver")),
+                        "kind": {"sync": "同步", "deliver": "回传",
+                                 "delivery": "交付", "qa": "质检"}.get(
+                                     _rt.get("kind"), "任务"),
+                        "project": _rt.get("project") or "",
+                        "detail": _rt.get("message") or "",
+                        "current": int(_rt.get("current") or 0),
+                        "total": int(_rt.get("total") or 0),
+                        "pct": int(_rt.get("pct") or 0),
+                        "tab": "dashboard", "live": True,
+                        "path": _rt.get("path") or "",
+                    })
+            except Exception as _e0:
+                print(f"[tasks] registry 读取失败: {_e0}")
+
             # ---- 1. 质检（运行中）----
             try:
                 from backend.app import qa_engine as _qe
@@ -4094,7 +4120,7 @@ def _register_quit_api(flask_app):
                 _cached = list(_task_win.get("tasks") or [])
                 _now = [] if _task_hidden[0] else _cached
                 print(f"[tasks] toggle hidden={_task_hidden[0]} 缓存={len(_cached)} 投递={len(_now)}")
-                _bubble_queue.put(("__tasks__", _now, 0, "", None, ""))
+                _bubble_queue.put(("__tasks__", _now, 0, "", None, "", None))
             except Exception as _pe:
                 print(f"[tasks] 投递失败: {_pe}")
             print(f"[tasks] 浮窗{'隐藏' if _task_hidden[0] else '显示'}")

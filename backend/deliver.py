@@ -1640,6 +1640,13 @@ class DeliverMixin:
                 pass
 
     def _run_deliver_to_production(self, project_name, src, dst):
+        _tid = ""
+        try:
+            import task_registry as _tr
+            _tid = _tr.start("delivery", project_name,
+                             total=0, message="正在复制…", path=dst)
+        except Exception:
+            _tid = ""
         with self._lock:
             task = self._deliver_tasks.get(project_name, {})
             task["status"] = "running"
@@ -1657,6 +1664,12 @@ class DeliverMixin:
                 with self._lock:
                     task["current"] = task["total"]
                     task["pct"] = 100
+                    try:
+                        if _tid:
+                            import task_registry as _tr2
+                            _tr2.finish(_tid, "done", message="交付完成", path=dst)
+                    except Exception:
+                        pass
                     self._sse_publish({"type":"deliver","project":project_name,"status":"done","mode":"delivery",
                                        "path": dst})
                     task["status"] = "done"

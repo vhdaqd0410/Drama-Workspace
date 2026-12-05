@@ -75,7 +75,7 @@ class TrayBubbleTests(unittest.TestCase):
     def test_hook(self):
         py = read("backend/sync.py")
         i = py.find("def _record_notify_event")
-        seg = py[i:i + 3000]
+        seg = py[i:i + 7000]
         self.assertIn("notify_hook", seg, "完成事件没有调托盘气泡 hook")
 
     def test_hook_mounted(self):

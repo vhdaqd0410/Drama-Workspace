@@ -1118,6 +1118,25 @@ class SyncMixin:
             item["title"] = str(event["title"])
         if event.get("detail"):
             item["detail"] = str(event["detail"])
+
+        # 统一在这里决定这条通知能做什么，浮窗只负责渲染，
+        # 不再由前端按标题字符串猜按钮（改文案就掉按钮的问题根治）。
+        _acts = []
+        _title_s = str(item.get("title") or "")
+        _has_path = bool(str(item.get("path") or "").strip())
+        if t in ("deliver", "delivery") or ("回传" in _title_s) or ("交付" in _title_s):
+            if _has_path:
+                _acts.append({"label": "复制路径", "kind": "copy"})
+                _acts.append({"label": "打开路径", "kind": "open"})
+        if t == "qa_done" or ("质检" in _title_s):
+            _acts.append({"label": "去质检页", "kind": "goto_qa"})
+        if "同步" in _title_s:
+            _acts.append({"label": "去分集", "kind": "goto_fenji"})
+        if ("剪辑完成" in _title_s) or ("已剪辑" in _title_s):
+            _acts.append({"label": "去回传", "kind": "open_deliver"})
+            if project:
+                _acts.append({"label": "上传到分秒帧", "kind": "fm"})
+        item["actions"] = _acts
         lst = getattr(self, "_notify_events", None)
         if lst is None:
             lst = self._load_notify_events()
@@ -1139,13 +1158,17 @@ class SyncMixin:
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
                 _proj = item.get("project") or ""
                 _pth = item.get("path") or ""
+                _act = item.get("actions") or []
                 try:
-                    hook(_title, _msg, _proj, _pth)
+                    hook(_title, _msg, _proj, _pth, _act)
                 except TypeError:
                     try:
-                        hook(_title, _msg, _proj)
+                        hook(_title, _msg, _proj, _pth)
                     except TypeError:
-                        hook(_title, _msg)
+                        try:
+                            hook(_title, _msg, _proj)
+                        except TypeError:
+                            hook(_title, _msg)
             else:
                 logger.warning("notify_hook 未挂载，无法弹出气泡")
         except Exception as _he:

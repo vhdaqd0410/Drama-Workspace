@@ -30,7 +30,7 @@ class BubbleJumpTests(unittest.TestCase):
     def test_hook_passes_project(self):
         py = read("backend/sync.py")
         i = py.find("def _record_notify_event")
-        seg = py[i:i + 3200]
+        seg = py[i:i + 7000]
         self.assertIn("_proj", seg, "hook 没把项目名传下去")
 
 
@@ -39,7 +39,7 @@ class BubbleStyleTests(unittest.TestCase):
         py = read("main_desktop.py")
         self.assertIn("_BUBBLE_STYLES", py, "没有样式表")
         i = py.find("_BUBBLE_STYLES = {")
-        seg = py[i:i + 3200]
+        seg = py[i:i + 7000]
         for st in ('"light"', '"luminous"', '"porcelain"', '"onyx"', '"slate"'):
             self.assertIn(st, seg, "缺少样式 %s" % st)
 
