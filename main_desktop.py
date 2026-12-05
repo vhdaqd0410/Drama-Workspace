@@ -4304,7 +4304,9 @@ def _register_quit_api(flask_app):
             _map = {"copy": ("复制路径", "copy"), "open": ("打开路径", "open"),
                     "goto_qa": ("去质检页", "goto_qa"),
                     "goto_fenji": ("去分集", "goto_fenji"),
-                    "fm": ("上传到分秒帧", "fm")}
+                    "fm": ("上传到分秒帧", "fm"),
+                    "open_deliver": ("去回传", "open_deliver"),
+                }
             for _n in _raw.split(","):
                 _k = _n.strip()
                 if _k in _map:
