@@ -568,6 +568,39 @@ def _inject_fm_toolbar(win):
 
 
 
+def _cleanup_orphan_webview2():
+    """清理父进程已退出的 msedgewebview2 残留。
+
+    WebView2 初始化失败（CreateCoreWebView2ControllerAsync 抛 HRESULT 异常）
+    最常见的原因是残留的渲染进程还占着 user data 目录。主窗口自己的进程
+    父进程存在，不会被误杀；只清孤立的。
+    """
+    try:
+        import subprocess as _sp
+        ps = (
+            "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+            "ForEach-Object { $p=$_.ParentProcessId; "
+            "if(-not (Get-Process -Id $p -ErrorAction SilentlyContinue))"
+            "{ $_.ProcessId } }"
+        )
+        r = _sp.run(["powershell", "-NoProfile", "-Command", ps],
+                    capture_output=True, text=True, timeout=20,
+                    creationflags=0x08000000)
+        ids = [x.strip() for x in (r.stdout or "").splitlines() if x.strip().isdigit()]
+        for pid in ids:
+            try:
+                _sp.run(["taskkill", "/PID", pid, "/F"],
+                        capture_output=True, timeout=5, creationflags=0x08000000)
+            except Exception:
+                pass
+        if ids:
+            print(f"[fm] 已清理 {len(ids)} 个孤立 WebView2 进程")
+        return len(ids)
+    except Exception as e:
+        print(f"[fm] 清理 WebView2 残留失败: {e}")
+        return 0
+
+
 def _open_fm_window(url, title="分秒帧", project=""):
     """在软件内打开/切换分秒帧窗口。
 
@@ -606,6 +639,8 @@ def _open_fm_window(url, title="分秒帧", project=""):
 
     try:
         import webview as _wv
+        # 残留渲染进程会占住 user data 目录，导致 WebView2 初始化失败（白窗口）
+        _cleanup_orphan_webview2()
         new_win = _wv.create_window(
             title=title, url=url,
             width=1280, height=860, min_size=(900, 600),

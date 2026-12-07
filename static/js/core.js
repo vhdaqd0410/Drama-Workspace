@@ -839,9 +839,22 @@ function renderActions(p){
   }
   if(syncStatus === 'syncing')btns.push(['⏳ 同步中...','void(0)','']);
     // 分秒帧按钮：仅一部海外 / 九部海外 的项目显示
-  const _fmDepts = (window._fmConfig&&window._fmConfig.enabled_departments)||['AI漫剧一部海外','AI漫剧九部海外'];
+  // 显示条件按业务口径来：除二部以外的项目都要传分秒帧。
+  // 以前只判白名单 enabled_departments（配置里只有 3 个部门），
+  // 一部/七部/国内这些项目就一个按钮都没有。
+  const _fmCfg = window._fmConfig || {};
+  const _fmDepts = _fmCfg.enabled_departments || [];
+  const _fmExcl = _fmCfg.exclude_dept_keywords || [];
   const _dept = p.department||'';
-  if(_fmDepts.some(d => _dept.includes(d))){
+  // 黑名单（exclude_dept_keywords）优先：排除二部后其余全部显示；
+  // 没配黑名单时退回白名单匹配。
+  const _fmDeptOk = _dept
+    ? (_fmExcl.length
+        ? !_fmExcl.some(k => k && _dept.includes(k))
+        : (_fmDepts.length ? _fmDepts.some(d => d && _dept.includes(d))
+                           : !_dept.includes('二部')))
+    : false;
+  if(_fmDeptOk){
     const _fmAttr = 'data-fm-proj="' + pnameAttr + '"';
     btns.push(['🔗 分秒帧',`openFenmiaozhen('${pname}')`,'fm-main',_fmAttr]);
     btns.push(['✏️',`editFenmiaozhenLink('${pname}')`,'','title="修改分秒帧链接"']);
