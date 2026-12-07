@@ -3797,6 +3797,159 @@ def _parse_pct(text):
     return 0
 
 
+# ===== 剪辑完成检测（后端主动扫描，不依赖页面是否打开）=====
+_EDIT_WATCH_INTERVAL = 120          # 每 2 分钟扫一次
+_EDIT_WATCH_START_DELAY = 30        # 启动 30 秒后首检
+_edit_notified_lock = None
+_edit_notified = None
+
+
+def _edit_notified_path():
+    return os.path.join(BASE_DIR, "data", "edit_notified.json")
+
+
+def _load_edit_notified():
+    """已通知项目集合（持久化，重启不重复弹）。"""
+    global _edit_notified
+    if _edit_notified is not None:
+        return _edit_notified
+    try:
+        import json as _json
+        p = _edit_notified_path()
+        if os.path.isfile(p):
+            with open(p, "r", encoding="utf-8") as f:
+                d = _json.load(f)
+            _edit_notified = set(d) if isinstance(d, list) else set()
+        else:
+            _edit_notified = set()
+    except Exception as e:
+        print(f"[edit-watch] 读取已通知列表失败: {e}")
+        _edit_notified = set()
+    return _edit_notified
+
+
+def _save_edit_notified():
+    try:
+        import json as _json
+        p = _edit_notified_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            _json.dump(sorted(_load_edit_notified()), f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"[edit-watch] 保存已通知列表失败: {e}")
+
+
+def _edit_watch_tick():
+    """扫一遍「剪辑中」项目，集数够了就弹窗 + 发通知。"""
+    global _edit_notified
+    try:
+        from backend.app import sync_engine as _se
+        if _se is None:
+            return
+    except Exception as e:
+        print(f"[edit-watch] 引擎不可用: {e}")
+        return
+
+    try:
+        dbp = os.path.join(BASE_DIR, "data", "workbench.db")
+        import sqlite3 as _sq
+        con = _sq.connect(dbp, timeout=10)
+        try:
+            rows = con.execute(
+                "SELECT name FROM projects WHERE custom_status = ?", ("剪辑中",)
+            ).fetchall()
+        finally:
+            con.close()
+    except Exception as e:
+        print(f"[edit-watch] 查询剪辑中项目失败: {e}")
+        return
+
+    notified = _load_edit_notified()
+    changed = False
+    for (nm,) in rows:
+        nm = str(nm or "")
+        if not nm or nm in notified:
+            continue
+        try:
+            st = _se.get_episode_status(nm)
+        except Exception:
+            continue
+        if not st or not st.get("ok"):
+            continue
+        total = int(st.get("total") or 0)
+        cur = int(st.get("current_count") or 0)
+        if total <= 0 or cur < total:
+            continue
+        # 集数齐了 → 通知
+        notified.add(nm)
+        changed = True
+        print(f"[edit-watch] 剪辑完成: {nm} {cur}/{total}")
+        try:
+            _record_and_notify_edit_complete(nm, total, cur)
+        except Exception as e:
+            print(f"[edit-watch] 通知失败: {e}")
+        break          # 一次只处理一个，避免刷屏
+    if changed:
+        _save_edit_notified()
+
+
+def _record_and_notify_edit_complete(name, total, cur):
+    """发完成事件 + 弹浮窗（按钮由事件自带）。"""
+    # _record_notify_event 是 SyncEngine 的实例方法，不是全局函数
+    try:
+        from backend.app import sync_engine as _se_rec
+        if _se_rec is not None:
+            _se_rec._record_notify_event({
+                "type": "done",
+                "project": name,
+                "title": "✂️ 项目已剪辑完成",
+                "detail": "已产出 %d/%d 集" % (cur, total),
+            })
+    except Exception as e:
+        print(f"[edit-watch] 记录事件失败: {e}")
+    try:
+        _bubble_popup(
+            "✂️ 项目已剪辑完成",
+            "%s\n已产出 %d/%d 集" % (name, cur, total),
+            duration_ms=12000,
+            project=name,
+            actions=[
+                {"label": "去回传", "kind": "open_deliver"},
+                {"label": "上传到分秒帧", "kind": "fm"},
+            ],
+        )
+    except Exception as e:
+        print(f"[edit-watch] 弹窗失败: {e}")
+    try:
+        _play_notify_sound("done")
+    except Exception:
+        pass
+
+
+def _start_edit_watch():
+    """启动后台检测线程（只启动一次）。"""
+    if getattr(_start_edit_watch, "_started", False):
+        return
+    _start_edit_watch._started = True
+
+    def _loop():
+        import time as _tm
+        _tm.sleep(_EDIT_WATCH_START_DELAY)
+        while True:
+            try:
+                _edit_watch_tick()
+            except Exception as e:
+                print(f"[edit-watch] 轮询异常: {e}")
+            _tm.sleep(_EDIT_WATCH_INTERVAL)
+
+    try:
+        import threading as _th
+        _th.Thread(target=_loop, name="edit-watch", daemon=True).start()
+        print("[edit-watch] 剪辑完成检测已启动（每 %d 秒）" % _EDIT_WATCH_INTERVAL)
+    except Exception as e:
+        print(f"[edit-watch] 启动失败: {e}")
+
+
 def _query_live_projects():
     """从库里取 同步中 / 剪辑中 的项目，返回 {name: {...}}。轻量 SQL，适合秒级轮询。"""
     out = {}
@@ -4833,16 +4986,23 @@ def _main():
     except Exception as e:
         print(f"[tasks] 悬浮卡启动失败: {e}")
 
+    # 3.44 剪辑完成检测（后端主动扫描，页面关着也能收到）
+    try:
+        _start_edit_watch()
+    except Exception as e:
+        print(f"[edit-watch] 启动失败: {e}")
+
     # 3.45 完成事件托盘气泡：质检/回传/交付/剪辑同步完成时，即使窗口在后台
     # 也能从右下角弹出气泡（pystray 的 balloon 通知）
     try:
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
-            def _tray_bubble(title, message, project="", path=""):
+            def _tray_bubble(title, message, project="", path="", actions=None):
                 # 1) Windows 原生 toast（独立子进程，崩也崩不到主程序）
                 _win_toast(title, message)
                 # 2) 自绘浮窗（单线程队列，带按钮 + 点击跳转）
-                _bubble_popup(title, message, project=project, path=path)
+                _bubble_popup(title, message, project=project, path=path,
+                              actions=actions)
             _se_for_tray.notify_hook = _tray_bubble
             print("✅ 完成事件托盘气泡已挂载")
     except Exception as e:
