@@ -1072,11 +1072,23 @@ class SyncMixin:
         t0 = (event or {}).get("type") or "done"
         # notify 是 _notify_desktop 发的通用完成事件（如同步完成），也弹浮窗
         if t0 == "notify":
-            _tt = str(event.get("title") or "")
-            # 回传/交付/质检都有自己的专用事件（带路径、带按钮），
-            # 这里再弹一条会重复且没有按钮，直接跳过
-            if any(k in _tt for k in ("回传", "交付", "质检")):
+            # 以前按标题关键词跳过（假设回传/交付/质检都有自己的专用事件），
+            # 但批量回传只发 notify、没有专用事件，导致完成通知被整个吞掉。
+            # 改为真正的幂等去重：同项目 + 同标题 3 秒内只发一次。
+            _key = (str(event.get("project") or ""),
+                    str(event.get("title") or ""))
+            _now = time.time()
+            _seen = getattr(self, "_notify_dedupe", None)
+            if _seen is None:
+                _seen = {}
+                self._notify_dedupe = _seen
+            if _seen.get(_key, 0) > _now - 3:
                 return False
+            _seen[_key] = _now
+            # 顺手清理过期项，避免长期运行字典无限增长
+            if len(_seen) > 300:
+                for _k in [k for k, v in _seen.items() if v < _now - 60]:
+                    _seen.pop(_k, None)
             t = "done"
         elif t0 in ("qa_done", "deliver", "sync", "done", "delivery"):
             t = t0

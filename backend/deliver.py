@@ -1308,6 +1308,22 @@ class DeliverMixin:
         any_ok = False
         copied_files = 0
 
+        # 必须先登记任务。否则下面所有 _deliver_tasks.get(name, {}) 都拿到
+        # 一个临时字典，进度写完就丢，浮窗永远看不到这个任务。
+        with self._lock:
+            if project_name not in self._deliver_tasks:
+                self._deliver_tasks[project_name] = {
+                    "status": "running",
+                    "current": 0,
+                    "total": int(total_files or 0),
+                    "pct": 0,
+                    "message": "准备回传…",
+                    "started_at": time.time(),
+                }
+            else:
+                self._deliver_tasks[project_name].setdefault("status", "running")
+                self._deliver_tasks[project_name].setdefault("started_at", time.time())
+
         for idx, fn in enumerate(folder_names):
             src_folder = os.path.join(src_parent, fn)
             if not os.path.isdir(src_folder):

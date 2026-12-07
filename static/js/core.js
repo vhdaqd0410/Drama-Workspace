@@ -612,8 +612,10 @@ function jumpToProject(name){
   // 重新渲染确保卡片存在
   try{ renderDashboard(); }catch(_){}
 
-  setTimeout(function(){
-    // 定位项目卡片：通过卡片标题查找
+  // 项目多时 renderDashboard 要渲染几千张卡片，固定 300ms 经常还没渲染完，
+  // 于是报「未找到项目卡片」。改成轮询重试，最多等 3 秒。
+  var _findAttempt = 0;
+  function _locateTarget(){
     var cards = document.querySelectorAll('.card');
     var target = null;
     for(var i=0;i<cards.length;i++){
@@ -622,6 +624,11 @@ function jumpToProject(name){
         target = cards[i];
         break;
       }
+    }
+    if(!target && _findAttempt < 15){
+      _findAttempt++;
+      setTimeout(_locateTarget, 200);
+      return;
     }
     // 释放强制全量标志
     window._forceFullRender = false;
@@ -655,7 +662,8 @@ function jumpToProject(name){
     // 移除旧的高亮（清理）
     document.querySelectorAll('.card.search-highlight').forEach(function(c){ if(c!==target) c.classList.remove('search-highlight'); });
     setTimeout(function(){ target.classList.remove('search-highlight'); }, 3000);
-  }, 300);
+  }
+  setTimeout(_locateTarget, 300);
 }
 
 
