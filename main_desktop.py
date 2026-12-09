@@ -3380,7 +3380,19 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     S = 3
-    actions = actions or []
+    # actions 支持两种形态：事件自带的 dict 列表 / 旧调用的元组列表。
+    # 直接对 dict 解包会拿到 key 名，按钮就变成字面的 "label"、"kind"。
+    _norm_actions = []
+    for _a in (actions or []):
+        if isinstance(_a, dict):
+            _lbl = _a.get("label") or ""
+            _kd = _a.get("kind") or ""
+            if _lbl:
+                _norm_actions.append((_lbl, _kd))
+        elif isinstance(_a, (list, tuple)) and len(_a) >= 2:
+            if _a[0]:
+                _norm_actions.append((_a[0], _a[1]))
+    actions = _norm_actions
     W = st["w"]
     H = st["h"] + (50 if actions else 0)      # 有按钮时卡片加高
     w, h = W * S, H * S
@@ -4219,6 +4231,9 @@ def _register_quit_api(flask_app):
                 for _nm, _t in list((_dt or {}).items()):
                     _st = str((_t or {}).get("status") or "")
                     if _st not in ("running", "copying", "start"):
+                        continue
+                    if _nm in running_names:
+                        # 已由统一任务表列出，避免同一项目出现两条重复任务
                         continue
                     _tot = int((_t or {}).get("total") or 0)
                     _cur = int((_t or {}).get("current") or 0)

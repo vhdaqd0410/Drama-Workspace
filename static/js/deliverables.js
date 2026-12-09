@@ -271,6 +271,10 @@ function renderDeliverablesModal(){
       // Header
       + '<div class="deliv-header">'
         + '<div class="deliv-title">🎬 成片输出详情</div>'
+        + '<span style="flex:1"></span>'
+        + '<button class="btn btn-sm" onclick="delivUploadCurrentDir()" '
+        +   'style="margin-right:14px;padding:4px 12px;font-size:12px;background:#0071e3;color:#fff;border-radius:6px" '
+        +   'title="打开分秒帧窗口并复制成片目录路径">📛 上传到分秒帧</button>'
         + '<span class="deliv-close" onclick="closeDeliverablesModal()">×</span>'
       + '</div>'
 
@@ -347,7 +351,7 @@ function renderDeliverablesModal(){
       + (_deliverablesState.folders.length > 0 ? (function(){
           var _m = _deliverablesState.mode;
           var selFolders = _deliverablesState.selectedFolders || {};
-          var _sp = _deliverablesState.subpath || ''; var _spDeep = _sp.includes('\\') || _sp.includes('/'); var folderSelectable = ((_m === 'revising' && !_sp) || (_m === 'delivery' && !_spDeep));
+          var _sp = _deliverablesState.subpath || ''; var _spDeep = _sp.includes('\\') || _sp.includes('/'); var folderSelectable = ((_m === 'revising' && !_sp) || ((_m === 'delivery' || _m === 'editing') && !_spDeep));
           var allFoldersSel = folderSelectable && _deliverablesState.folders.length > 0 && _deliverablesState.folders.every(function(f){ return selFolders[f.name]; });
           var folderRows = _deliverablesState.folders.map(function(f){
             var checked = selFolders[f.name] ? 'checked' : '';
@@ -453,6 +457,40 @@ function renderDeliverablesModal(){
 //   1) 自动打开该项目对应的分秒帧窗口
 //   2) 把选中文件夹的绝对路径写入剪贴板
 //   3) 用户直接拖文件夹进窗口，或在分秒帧上传框里 Ctrl+V 定位
+async function delivUploadCurrentDir(){
+  var name = _deliverablesState.projectName || '';
+  if(!name){ toast('未选中项目', 'warning'); return; }
+  try{
+    var d = await api('GET', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
+    var url = (d && d.ok && d.has_link) ? d.url : '';
+    if(!url){
+      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的审核链接：', 'https://app.mediatrack.cn/');
+      if(!entered) return;
+      entered = entered.trim();
+      if(entered.indexOf('mediatrack.cn') < 0){ toast('只允许分秒帧（mediatrack.cn）网址', 'error'); return; }
+      var saved = await api('POST', '/api/fenmiaozhen/link/' + encodeURIComponent(name), { url: entered });
+      if(!(saved && saved.ok)){ toast((saved && saved.msg) || '分秒帧链接保存失败', 'error'); return; }
+      url = saved.url || entered;
+    }
+    // 后端按项目名自己解析成片目录并复制到剪贴板，前端不传任意路径
+    var r = await api('POST', '/api/_self/fenmiaozhen', {
+      url: url,
+      title: '分秒帧 - ' + name,
+      project: name
+    });
+    if(r && r.ok){
+      toast(r.path_copied
+        ? '✅ 已打开分秒帧窗口，成片目录路径已复制。上传处直接 Ctrl+V 定位'
+        : '✅ 已打开分秒帧窗口（未找到成片目录，路径未复制）', 'success', 5000);
+    } else {
+      window.open(url, '_blank');
+      toast((r && r.message) || '已在浏览器打开分秒帧', 'info');
+    }
+  }catch(e){
+    toast('上传到分秒帧失败: ' + (e.message || e), 'error');
+  }
+}
+
 async function delivUploadToFenmiaozhen(){
   var name = _deliverablesState.projectName || '';
   var sel = _deliverablesState.selectedFolders || {};

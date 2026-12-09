@@ -66,47 +66,130 @@ def _shell_copy_file(src_path, dst_dir):
         return True
 
 
-def _shell_copy_folder(src_folder, dst_parent_dir):
-    """用 Shell.Application 弹出系统原生复制对话框复制整个文件夹。"""
-    if not os.name == 'nt':
-        dst = os.path.join(dst_parent_dir, os.path.basename(src_folder))
+def _quick_file_count(root, cap=200000):
+    """轻量统计目录下文件数（scandir 递归、不 stat），NAS 上比 os.walk+getsize 便宜。"""
+    n = 0
+    stack = [root]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        else:
+                            n += 1
+                            if n >= cap:
+                                return n
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return n
+
+
+def _shell_copy_folder(src_folder, dst_parent_dir, progress_cb=None, timeout=7200):
+    """用 Shell.Application 复制整个文件夹 —— 并且**等到真正落地**才返回。
+
+    关键：CopyHere 只是把复制请求投递给 Shell，真正的复制在系统后台线程里跑。
+    原实现「发起后立刻 return True」，上层就把「已发起」当成「已完成」，
+    于是整个回传在 0.1 秒内结束：日志时间戳与发起时间同秒、浮窗根本来不及
+    显示、用户拿到的完成时间也是假的。
+
+    现在轮询目标目录文件数，追上源目录且连续 3 轮不变才认完成；
+    期间通过 progress_cb(已复制文件数, 源文件总数) 回报真实进度。
+    """
+    src_folder = os.path.normpath(src_folder) if src_folder else src_folder
+    dst_parent_dir = os.path.normpath(dst_parent_dir) if dst_parent_dir else dst_parent_dir
+    if not os.path.isdir(src_folder):
+        raise OSError("源文件夹不存在: " + str(src_folder))
+    name = os.path.basename(src_folder)
+    copy_target = os.path.join(dst_parent_dir, name)
+    src_total = _quick_file_count(src_folder)
+
+    if not os.name == "nt":
         os.makedirs(dst_parent_dir, exist_ok=True)
-        if os.path.isdir(dst):
-            shutil.copytree(src_folder, dst, dirs_exist_ok=True)
+        if os.path.isdir(copy_target):
+            shutil.copytree(src_folder, copy_target, dirs_exist_ok=True)
         else:
-            shutil.copytree(src_folder, dst)
+            shutil.copytree(src_folder, copy_target)
+        if progress_cb:
+            try:
+                progress_cb(src_total, src_total)
+            except Exception:
+                pass
         return True
+
     try:
         import pythoncom
         from win32com.client import Dispatch
-        pythoncom.CoInitialize()
-        try:
-            shell = Dispatch('Shell.Application')
-            parent = os.path.dirname(src_folder.rstrip('\\/'))
-            folder_src = shell.Namespace(parent)
-            item_src = folder_src.ParseName(os.path.basename(src_folder.rstrip('\\/')))
-            if item_src is None:
-                raise OSError("Shell 找不到源文件夹: " + src_folder)
-            os.makedirs(dst_parent_dir, exist_ok=True)
-            folder_dst = shell.Namespace(dst_parent_dir)
-            folder_dst.CopyHere(item_src, 0x10)
-            logger.info('Shell.CopyFolder 已发起: %s → %s', src_folder, dst_parent_dir)
-            return True
-        finally:
-            pythoncom.CoUninitialize()
     except ImportError:
         logger.warning('pywin32 不可用, fallback 到 shutil.copytree')
-        dst = os.path.join(dst_parent_dir, os.path.basename(src_folder.rstrip('\\/')))
         os.makedirs(dst_parent_dir, exist_ok=True)
-        shutil.copytree(src_folder, dst, dirs_exist_ok=True)
+        shutil.copytree(src_folder, copy_target, dirs_exist_ok=True)
+        if progress_cb:
+            try:
+                progress_cb(src_total, src_total)
+            except Exception:
+                pass
         return True
-    except Exception as e:
-        logger.warning('Shell.CopyFolder 失败(%s), fallback 到 robocopy', e)
-        name = os.path.basename(src_folder.rstrip('\\/'))
-        dst = os.path.join(dst_parent_dir, name)
-        os.makedirs(dst_parent_dir, exist_ok=True)
-        shutil.copytree(src_folder, dst, dirs_exist_ok=True)
+
+    parent = os.path.dirname(src_folder)
+    os.makedirs(dst_parent_dir, exist_ok=True)
+    pythoncom.CoInitialize()
+    try:
+        shell = Dispatch('Shell.Application')
+        folder_src = shell.Namespace(parent)
+        if folder_src is None:
+            raise OSError("Shell 找不到源目录: " + src_folder)
+        item_src = folder_src.ParseName(name)
+        if item_src is None:
+            raise OSError("Shell 找不到源文件夹: " + src_folder)
+        folder_dst = shell.Namespace(dst_parent_dir)
+        if folder_dst is None:
+            raise OSError("Shell 找不到目标目录: " + dst_parent_dir)
+
+        folder_dst.CopyHere(item_src, 0x10)
+        logger.info('Shell.CopyFolder 已发起: %s -> %s (源 %d 文件)', src_folder, dst_parent_dir, src_total)
+
+        start = time.time()
+        stable = 0
+        last = -1
+        waited = 0.0
+        while True:
+            # 必须泵消息，否则 Shell 的复制线程收不到消息、会挂住不动
+            try:
+                pythoncom.PumpWaitingMessages()
+            except Exception:
+                pass
+            time.sleep(1.0)
+            waited = time.time() - start
+            if waited > timeout:
+                raise OSError("Shell 复制超时（%d 秒）" % timeout)
+            cur = _quick_file_count(copy_target)
+            if progress_cb:
+                try:
+                    progress_cb(min(cur, src_total) if src_total else cur, src_total)
+                except Exception:
+                    pass
+            if src_total <= 0:
+                if waited >= 2:
+                    break
+            elif cur >= src_total:
+                if cur == last:
+                    stable += 1
+                    if stable >= 3:
+                        break
+                else:
+                    stable = 0
+            last = cur
+        logger.info('Shell.CopyFolder 完成: %s (%s 文件, 用时 %.0f 秒)',
+                    copy_target, last if last >= 0 else src_total, waited)
         return True
+    finally:
+        pythoncom.CoUninitialize()
+
 
 
 def _shell_copy_files_batch(src_dir, file_names, dst_dir):
@@ -1182,6 +1265,16 @@ class DeliverMixin:
                     task["current"] = src_count
                     task["message"] = "交付完成: " + folder_name
                     task["finished_at"] = now
+                # 统一任务表同步收尾
+                try:
+                    _tid_done = locals().get("_tid")
+                    if _tid_done:
+                        import task_registry as _trf
+                        _trf.finish(_tid_done, "done",
+                                    message="交付完成: " + folder_name,
+                                    path=dst_parent)
+                except Exception:
+                    pass
                 self._sse_publish({"type": "deliver", "project": project_name, "status": "done",
                                    "path": dst_folder})
                 self._notify_desktop("✅ 交付文件夹回传完成", project_name + " / " + folder_name)
@@ -1274,17 +1367,6 @@ class DeliverMixin:
         if _active:
             return [{"name": n, "ok": False, "message": "已有回传任务在进行中",
                      "index": 1, "total": len(folder_names)}]
-            self._deliver_tasks[project_name] = {
-                "task_type": "delivery_folders_batch",
-                "status": "running",
-                "total": total_files,
-                "current": 0,
-                "pct": 0,
-                "message": "批量回传 " + str(len(valid_folders)) + " 个文件夹...",
-                "src": src_parent,
-                "dst": dst_parent,
-                "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            }
 
         self.db.update_project_status(project_name, sync_progress="回传 0/" + str(total_files) + " 文件")
         self._sse_publish({"type": "deliver", "project": project_name, "status": "running"})
@@ -1307,6 +1389,7 @@ class DeliverMixin:
         results = []
         any_ok = False
         copied_files = 0
+
 
         # 必须先登记任务。否则下面所有 _deliver_tasks.get(name, {}) 都拿到
         # 一个临时字典，进度写完就丢，浮窗永远看不到这个任务。
@@ -1361,6 +1444,16 @@ class DeliverMixin:
                     task = self._deliver_tasks.get(project_name, {})
                     task["current"] = copied_files
                     task["pct"] = min(round(copied_files / total_files * 100) if total_files > 0 else 0, 99)
+                # 统一任务表进度同步
+                try:
+                    _tid_u = locals().get("_tid_batch")
+                    if _tid_u:
+                        import task_registry as _tru
+                        _tru.update(_tid_u, current=copied_files,
+                                    total=total_files,
+                                    message="批量回传中…")
+                except Exception:
+                    pass
             else:
                 self.db.add_delivery_log(
                     project_name, fn + "/(整个交付文件夹)",
@@ -1378,6 +1471,16 @@ class DeliverMixin:
             task["current"] = total_files if any_ok else copied_files
             task["message"] = "批量回传完成: " + str(len(folder_names)) + " 个文件夹"
             task["finished_at"] = now
+
+        # 统一任务表同步收尾
+        try:
+            _tid_b = locals().get("_tid_batch")
+            if _tid_b:
+                import task_registry as _trb2
+                _trb2.finish(_tid_b, "done" if any_ok else "error",
+                             message="批量回传完成" if any_ok else "批量回传失败")
+        except Exception:
+            pass
 
         if any_ok:
             # 交付回传完成 → 已完成（新流程：质检通过→交付中→交付完成→已完成）
@@ -2433,7 +2536,12 @@ class DeliverMixin:
         return results
 
     def deliver_revision_folder(self, project_name, rev_folder_name):
-        """将整个修改文件夹（含全部文件）回传到制作部NAS的对应修改文件夹。"""
+        """把整个修改文件夹回传到制作部对应目录。
+
+        流程改成：登记任务 → 后台线程真复制（带逐文件进度）→ 落地后收尾。
+        原因：Shell 复制是异步投递，原实现在「发起」后立刻当成功收尾，
+        回传在 0.1 秒内结束，浮窗完全看不到，完成时间也是假的。
+        """
         proj = self.db.get_project(project_name)
         if not proj:
             return False, "项目不存在"
@@ -2457,14 +2565,18 @@ class DeliverMixin:
 
         dst_dir = os.path.join(dst_base, rev_folder_name)
 
-        # 登记任务：让悬浮窗能显示“回传中”
+        src_total = 0
+        for _r, _d, _fs in os.walk(rev_path):
+            src_total += len(_fs)
+
+        # 先登记任务，浮窗才有「回传中」可显示
         try:
             with self._lock:
                 self._deliver_tasks[project_name] = {
                     "task_type": "revision_folder",
                     "status": "running",
                     "dst": dst_dir,
-                    "total": 0, "current": 0, "pct": 0,
+                    "total": src_total, "current": 0, "pct": 0,
                     "message": "回传修改文件夹中…",
                     "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 }
@@ -2473,63 +2585,99 @@ class DeliverMixin:
         except Exception:
             pass
 
-        try:
+        def _set_progress(cur, total):
             try:
-                os.makedirs(dst_dir, exist_ok=True)
-            except (PermissionError, OSError):
-                dst_dir_unc = self._to_unc(dst_dir)
-                result = subprocess.run(
-                    ["cmd", "/c", "mkdir", dst_dir_unc],
-                    capture_output=True, timeout=30)
-                if result.returncode != 0 and not os.path.isdir(dst_dir):
-                    raise OSError("无法创建目标文件夹: " + dst_dir)
-
-            # Shell 原生文件夹复制（弹系统进度对话框）
-            try:
-                _shell_copy_folder(rev_path, os.path.dirname(dst_dir))
-            except Exception:
-                raise
-
-            file_count = 0
-            total_size = 0
-            for root, _, files in os.walk(rev_path):
-                for fn in files:
-                    file_count += 1
-                    try:
-                        total_size += os.path.getsize(os.path.join(root, fn))
-                    except OSError:
-                        pass
-
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            self.db.add_delivery_log(
-                project_name, rev_folder_name + "/(整个文件夹)",
-                rev_path, dst_dir, total_size,
-                "success", "文件夹修改回传成功 -> " + rev_folder_name + " (" + str(file_count) + " 个文件)")
-            self.db.update_project_status(
-                project_name, delivery_status="delivered",
-                last_delivered_at=now)
-            # 记录目标修改文件夹路径，供完成弹窗的“打开/复制路径”指向正确的修改文件夹
-            with self._lock:
-                t = self._deliver_tasks.get(project_name, {})
-                t["dst"] = dst_dir
-                t["status"] = "done"
-                t["pct"] = 100
-                t["message"] = "回传完成"
-                self._deliver_tasks[project_name] = t
-            try:
-                self._sse_publish({"type": "deliver", "project": project_name,
-                                   "status": "done", "path": dst_dir})
-                self._notify_desktop("✅ 修改文件夹回传完成",
-                                     project_name + " / " + rev_folder_name)
+                with self._lock:
+                    t = self._deliver_tasks.get(project_name, {})
+                    if not t:
+                        return
+                    t["current"] = int(cur)
+                    t["total"] = int(total or 0)
+                    if total:
+                        t["pct"] = min(int(cur * 100 / total), 99)
+                    t["message"] = "回传中 %d/%d 文件" % (int(cur), int(total or 0))
+                    self._deliver_tasks[project_name] = t
             except Exception:
                 pass
-            return True, "文件夹修改回传成功: " + dst_dir + " (" + str(file_count) + " 个文件)"
-        except Exception as e:
-            self.db.add_delivery_log(
-                project_name, rev_folder_name + "/(整个文件夹)",
-                rev_path, dst_dir, 0,
-                "error", str(e))
-            return False, str(e)
+
+        def _worker():
+            try:
+                try:
+                    os.makedirs(dst_dir, exist_ok=True)
+                except (PermissionError, OSError):
+                    dst_dir_unc = self._to_unc(dst_dir)
+                    result = subprocess.run(
+                        ["cmd", "/c", "mkdir", dst_dir_unc],
+                        capture_output=True, timeout=30)
+                    if result.returncode != 0 and not os.path.isdir(dst_dir):
+                        raise OSError("无法创建目标文件夹: " + dst_dir)
+
+                _shell_copy_folder(rev_path, os.path.dirname(dst_dir),
+                                   progress_cb=_set_progress)
+
+                file_count = 0
+                total_size = 0
+                for root, _, files in os.walk(rev_path):
+                    for fn in files:
+                        file_count += 1
+                        try:
+                            total_size += os.path.getsize(os.path.join(root, fn))
+                        except OSError:
+                            pass
+
+                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                self.db.add_delivery_log(
+                    project_name, rev_folder_name + "/(整个文件夹)",
+                    rev_path, dst_dir, total_size,
+                    "success", "文件夹修改回传成功 -> " + rev_folder_name
+                    + " (" + str(file_count) + " 个文件)")
+                self.db.update_project_status(
+                    project_name, delivery_status="delivered",
+                    last_delivered_at=now)
+                with self._lock:
+                    t = self._deliver_tasks.get(project_name, {})
+                    t["dst"] = dst_dir
+                    t["status"] = "done"
+                    t["pct"] = 100
+                    t["current"] = file_count or t.get("current", 0)
+                    t["message"] = "回传完成"
+                    self._deliver_tasks[project_name] = t
+                try:
+                    self._sse_publish({"type": "deliver", "project": project_name,
+                                       "status": "done", "path": dst_dir})
+                    self._notify_desktop("✅ 修改文件夹回传完成",
+                                         project_name + " / " + rev_folder_name)
+                except Exception:
+                    pass
+                logger.info("修改文件夹回传完成: %s -> %s (%d 文件)",
+                            rev_path, dst_dir, file_count)
+            except Exception as e:
+                logger.exception("修改文件夹回传失败: %s", e)
+                try:
+                    self.db.add_delivery_log(
+                        project_name, rev_folder_name + "/(整个文件夹)",
+                        rev_path, dst_dir, 0, "error", str(e))
+                except Exception:
+                    pass
+                try:
+                    with self._lock:
+                        t = self._deliver_tasks.get(project_name, {})
+                        t["status"] = "error"
+                        t["message"] = "回传失败: " + str(e)[:60]
+                        self._deliver_tasks[project_name] = t
+                    self._sse_publish({"type": "deliver", "project": project_name,
+                                       "status": "error"})
+                    self._notify_desktop("⚠️ 修改文件夹回传失败",
+                                         project_name + " / " + str(e)[:80], error=True)
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, name="revision-folder-copy",
+                         daemon=True).start()
+        logger.info("修改文件夹回传已排队: %s -> %s (%d 文件)",
+                    rev_path, dst_dir, src_total)
+        return True, "已开始回传修改文件夹: " + rev_folder_name
+
 
     def deliver_revision_folders_batch(self, project_name, folder_names):
         """批量回传多个修改文件夹 — Shell 弹一个统一的系统原生进度对话框"""
@@ -2568,6 +2716,42 @@ class DeliverMixin:
                 sync_progress="修改文件夹批量回传失败: 所有文件夹都找不到")
             return [{"name": n, "ok": False, "message": "未找到修改文件夹: " + n, "index": i + 1, "total": len(folder_names)} for i, n in enumerate(folder_names)]
 
+        # 登记任务 + 逐文件进度（浮窗按 /api/tasks/active 的 deliver 项显示）
+        try:
+            _bt = 0
+            for _s0, _n0 in valid_pairs:
+                try:
+                    _bt += _quick_file_count(_s0)
+                except Exception:
+                    pass
+            with self._lock:
+                self._deliver_tasks[project_name] = {
+                    "task_type": "revision_folders_batch",
+                    "status": "running",
+                    "dst": dst_base,
+                    "total": _bt, "current": 0, "pct": 0,
+                    "message": "批量回传修改文件夹中…",
+                    "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+        except Exception:
+            pass
+        _batch_cur = [0]
+
+        def _batch_progress(cur, total):
+            try:
+                with self._lock:
+                    t = self._deliver_tasks.get(project_name, {})
+                    if not t:
+                        return
+                    t["current"] = int(cur)
+                    if total:
+                        t["total"] = int(total)
+                        t["pct"] = min(int(cur * 100 / total), 99)
+                    t["message"] = "回传中 %d/%d 文件" % (int(cur), int(total or 0))
+                    self._deliver_tasks[project_name] = t
+            except Exception:
+                pass
+
         self.db.update_project_status(
             project_name, delivery_status="delivering",
             sync_progress="回传 0/%d 文件" % len(valid_pairs))
@@ -2581,7 +2765,9 @@ class DeliverMixin:
             except Exception:
                 pass
             try:
-                _shell_copy_folder(src, os.path.dirname(dst_dir.rstrip("\\/")))
+                _shell_copy_folder(
+                    src, os.path.dirname(os.path.normpath(dst_dir)),
+                    progress_cb=_batch_progress)
                 last_dst = dst_dir
             except Exception as e:
                 logger.error('Shell 修改文件夹批量复制失败 %s → %s: %s', src, dst_dir, e)
