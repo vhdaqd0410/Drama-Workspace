@@ -588,6 +588,38 @@ function searchItemRow(it){
     + '</div>';
 }
 
+// 复制项目名（卡片名字旁的小按钮）
+function copyProjectName(name){
+  name = String(name || '').trim();
+  if(!name) return;
+  var ok = false;
+  try{
+    if(typeof window.__copyText === 'function'){
+      window.__copyText(name);
+      ok = true;
+    }
+  }catch(_){}
+  if(!ok){
+    try{
+      var ta = document.createElement('textarea');
+      ta.value = name;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      ok = true;
+    }catch(_){}
+  }
+  try{
+    if(typeof toast === 'function'){
+      toast(ok ? '已复制：' + name : '复制失败，请手动选择', ok ? 'success' : 'error', 2000);
+    }
+  }catch(_){}
+}
+try{ window.copyProjectName = copyProjectName; }catch(_){}
+
 function jumpToProjectItem(el){
   var name = el.getAttribute('data-name') || '';
   var m = document.getElementById('searchModal');
@@ -1608,7 +1640,7 @@ function projectCardHTML(p){
   return`<div class="card">
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
-      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${p.name}</span>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
+      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${p.name}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
       <div class="card-meta-line">${dept}${month}${(() => {
   const cur = p.custom_status || '';
   const optsHtml = WF_STATUS_OPTIONS.map(o =>
