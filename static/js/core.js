@@ -225,13 +225,9 @@ function initDesktopSSE(){
           // 必须等定位成功再开弹窗，否则遮罩会盖在全站上导致所有按钮点不了
           try{
             var _dp = payload.project || '';
-            if(_dp && typeof jumpToProject === 'function'){
-              jumpToProject(_dp, function(ok){
-                if(!ok) return;   // 没定位到就不开弹窗
-                try{
-                  if(typeof openDeliverablesModal === 'function') openDeliverablesModal(_dp, 'delivery');
-                }catch(_){}
-              });
+            if(_dp && typeof openDeliverablesModal === 'function'){
+              // 同软件内弹窗：只开成片界面，不跳页面
+              openDeliverablesModal(_dp, 'delivery');
             }
           }catch(_){}
         } else if(payload.type==='search'){
@@ -355,14 +351,22 @@ function gotoDeliverFromDialog(name){
     var ov = document.querySelector('.modal-overlay');
     while(ov){ ov.remove(); ov = document.querySelector('.modal-overlay'); }
   }catch(_){}
+  // 直接打开成片界面，等价于点卡片上的「成片」按钮。
+  // 不依赖项目卡片是否在 DOM 里，也不做页面跳转
+  // （跳转失败会留下 detailModal 遮罩，导致全站按钮点不了）。
   try{
-    if(typeof jumpToProject === 'function') jumpToProject(name);
-    setTimeout(function(){
-      try{
-        if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'delivery');
-      }catch(_){}
-    }, 700);
-  }catch(_){}
+    if(typeof openDeliverablesModal === 'function'){
+      openDeliverablesModal(name, 'delivery');
+    } else {
+      toast('成片界面未加载，请刷新页面', 'error');
+    }
+  }catch(e){
+    console.warn('[gotoDeliver] 打开成片失败', e);
+    try{
+      var _dm = document.getElementById('detailModal');
+      if(_dm) _dm.classList.remove('active');
+    }catch(_){}
+  }
 }
 
 function showEditCompleteDialog(name, total, current){
