@@ -584,12 +584,49 @@ function filterSearchResults(){
   });
 }
 
+// 搜索结果里直接发起素材同步
+function syncFromSearch(name, el){
+  if(!name) return;
+  try{
+    if(el){ el.disabled = true; el.textContent = '同步中…'; el.style.opacity = '.6'; }
+  }catch(_){}
+  var _restore = function(){
+    try{ if(el){ el.disabled = false; el.textContent = '⬇ 同步素材'; el.style.opacity = '1'; } }catch(_){}
+  };
+  try{
+    if(typeof api !== 'function'){ _restore(); return; }
+    api('POST','/api/sync/' + encodeURIComponent(name)).then(function(r){
+      if(r && r.ok){
+        toast('已开始同步：' + name, 'success', 3000);
+      } else {
+        toast((r && r.message) || '同步启动失败', 'error');
+        _restore();
+      }
+    }).catch(function(e){
+      toast('同步启动失败: ' + (e.message || e), 'error');
+      _restore();
+    });
+  }catch(e){
+    toast('同步启动失败: ' + (e.message || e), 'error');
+    _restore();
+  }
+}
+try{ window.syncFromSearch = syncFromSearch; }catch(_){}
+
 function searchItemRow(it){
   var monthBadge = it.month ? '<span style="background:#e3f2fd;color:#1565c0;padding:1px 7px;border-radius:10px;font-size:11px;margin-left:6px">📅 '+it.month+'</span>' : '';
   var ddBadge = it.delivered_date ? '<span style="background:#e8f5e9;color:#137333;padding:1px 7px;border-radius:10px;font-size:11px;margin-left:6px">📦 '+it.delivered_date+'</span>' : '';
+  // 未同步的项目：行尾给一个「同步素材」按钮
+  var _ss = String(it.sync_status || '').toLowerCase();
+  var _synced = (_ss === 'syncing' || _ss === 'done' || _ss === 'synced' || _ss === 'success');
+  var syncBtn = (!_synced)
+    ? '<button class="btn btn-sm" onclick="event.stopPropagation();syncFromSearch(\'' + jsq(it.name) + '\',this)" '
+      + 'style="margin-left:8px;padding:2px 9px;font-size:11px;background:#e8f0fe;color:#0071e3;border:1px solid #c2d9f5;border-radius:6px;cursor:pointer" '
+      + 'title="同步该项目素材到制作部">⬇ 同步素材</button>'
+    : '';
   return '<div class="search-result-item" data-name="' + (it.name||'').replace(/"/g, "&quot;") + '" style="padding:10px 12px;cursor:pointer;border-radius:6px;display:flex;justify-content:space-between;align-items:center;font-size:13px;border-bottom:1px solid #f0f0f0" onclick="jumpToProjectItem(this)">'
     + '<span><span style="font-weight:500">'+escHtml(it.name)+'</span>'+monthBadge+ddBadge+'</span>'
-    + '<span style="color:#86868b;font-size:11px">'+escHtml(it.section)+ (it.status?' · '+escHtml(it.status):'')+'</span>'
+    + '<span style="display:flex;align-items:center;color:#86868b;font-size:11px">'+escHtml(it.section)+ (it.status?' · '+escHtml(it.status):'')+syncBtn+'</span>'
     + '</div>';
 }
 

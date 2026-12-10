@@ -1140,6 +1140,9 @@ def register_routes(app, db):
                 projects.append({
                     "name": name, "department": dept, "month": month, "status": status,
                     "delivered_date": dd,
+                    # 供前端判断是否需要在结果行显示「同步素材」按钮
+                    "sync_status": str(p.get("sync_status") or ""),
+                    "group_path": str(p.get("group_path") or ""),
                 })
             if dd and q in dd.lower():
                 delivered_dates.append({"name": name, "date": dd, "department": dept})
