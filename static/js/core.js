@@ -222,15 +222,16 @@ function initDesktopSSE(){
           }catch(_){}
         } else if(payload.type==='open_deliver'){
           // 浮窗按钮「去回传」：跳到项目并打开成片输出/交付预览
+          // 必须等定位成功再开弹窗，否则遮罩会盖在全站上导致所有按钮点不了
           try{
             var _dp = payload.project || '';
-            if(_dp){
-              if(typeof jumpToProject === 'function') jumpToProject(_dp);
-              setTimeout(function(){
+            if(_dp && typeof jumpToProject === 'function'){
+              jumpToProject(_dp, function(ok){
+                if(!ok) return;   // 没定位到就不开弹窗
                 try{
                   if(typeof openDeliverablesModal === 'function') openDeliverablesModal(_dp, 'delivery');
                 }catch(_){}
-              }, 700);
+              });
             }
           }catch(_){}
         } else if(payload.type==='search'){
@@ -626,7 +627,7 @@ function jumpToProjectItem(el){
   if(m) m.remove();
   jumpToProject(name);
 }
-function jumpToProject(name){
+function jumpToProject(name, cb){
   // 标记已完成提醒（多个入口都要覆盖），避免跳转瞬间又弹“已剪辑完成”通知
   try{ _editAlertedProjects[name] = true; }catch(_){}
   try{ window._suppressEditAlertUntil = Date.now() + 5000; }catch(_){}
@@ -646,6 +647,23 @@ function jumpToProject(name){
 
   // 项目多时 renderDashboard 要渲染几千张卡片，固定 300ms 经常还没渲染完，
   // 于是报「未找到项目卡片」。改成轮询重试，最多等 3 秒。
+  function _finishLocate(ok){
+    window._forceFullRender = false;
+    if(!ok){
+      // 关键兜底：定位失败时把成片弹窗的遮罩关掉，
+      // 否则 detailModal 的 active 会永久盖住全站，所有按钮都点不了
+      try{
+        if(typeof closeDeliverablesModal === 'function') closeDeliverablesModal();
+      }catch(_){}
+      try{
+        var dm = document.getElementById('detailModal');
+        if(dm) dm.classList.remove('active');
+      }catch(_){}
+    }
+    if(typeof cb === 'function'){
+      try{ cb(!!ok); }catch(_){}
+    }
+  }
   var _findAttempt = 0;
   function _locateTarget(){
     var cards = document.querySelectorAll('.card');
@@ -657,15 +675,14 @@ function jumpToProject(name){
         break;
       }
     }
-    if(!target && _findAttempt < 15){
+    if(!target && _findAttempt < 50){
       _findAttempt++;
       setTimeout(_locateTarget, 200);
       return;
     }
-    // 释放强制全量标志
-    window._forceFullRender = false;
     if(!target){
       toast('未找到项目卡片（可能已不在当前数据中）', 'info');
+      _finishLocate(false);
       return;
     }
     // 若目标所在分组处于折叠状态，先展开该分组，确保卡片可见可定位（已完成组默认折叠）
@@ -694,6 +711,7 @@ function jumpToProject(name){
     // 移除旧的高亮（清理）
     document.querySelectorAll('.card.search-highlight').forEach(function(c){ if(c!==target) c.classList.remove('search-highlight'); });
     setTimeout(function(){ target.classList.remove('search-highlight'); }, 3000);
+    _finishLocate(true);
   }
   setTimeout(_locateTarget, 300);
 }
