@@ -392,6 +392,28 @@ class DeliverMixin:
             project_name, delivery_status="delivering",
             sync_progress="回传 0/%d 文件" % len(file_map))
 
+        # 发起前就登记，用户点下回传那一刻浮窗就能看到任务
+        _fd_tid = ""
+        try:
+            import task_registry as _trd
+            _fd_tid = _trd.start("deliver", project_name, total=len(file_map),
+                                 message="成片回传中…", path=dst_dir)
+        except Exception as _e:
+            logger.warning("task_registry 成片回传登记失败: %s", _e)
+
+        with self._lock:
+            self._deliver_tasks[project_name] = {
+                "task_type": "batch_files",
+                "status": "running",
+                "dst": dst_dir,
+                "total": len(file_map),
+                "current": 0,
+                "pct": 0,
+                "message": "成片回传中…",
+                "last_beat": __import__("time").time(),
+                "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+
         # 每个源目录独立发起一次批量 Shell.CopyHere
         errors = []
         for src_dir, paths in by_src_dir.items():
@@ -410,16 +432,12 @@ class DeliverMixin:
         else:
             # Shell.CopyHere 是异步的，用后台线程轮询目标目录，实时更新真实进度
             expected_files = [os.path.basename(p) for p, _ in file_map]
-            # 记录目标目录，供前端回传完成后弹窗"打开目录/复制路径"
+            # 任务已在发起前登记，这里只补目标目录供前端弹窗用
             with self._lock:
-                self._deliver_tasks[project_name] = {
-                    "task_type": "batch_files",
-                    "status": "running",
-                    "dst": dst_dir,
-                    "total": len(expected_files),
-                    "message": "批量回传中...",
-                    "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                }
+                _tk = self._deliver_tasks.get(project_name)
+                if _tk is not None:
+                    _tk["dst"] = dst_dir
+                    _tk["total"] = len(expected_files)
 
             import threading as _th
             _th.Thread(
@@ -527,6 +545,15 @@ class DeliverMixin:
                     t = self._deliver_tasks.get(project_name, {})
                     t["current"] = cur
                     t["last_beat"] = _t.time()
+                # 同步到统一任务表（跨实例共享，浮窗靠它显示进度）
+                try:
+                    import task_registry as _tru
+                    _u = [x for x in _tru.active() if x.get("project") == project_name]
+                    if _u:
+                        _tru.update(_u[0]["id"], current=cur, total=total,
+                                    message="成片回传 %d/%d" % (cur, total))
+                except Exception:
+                    pass
             if cur >= total:
                 # 全部到位：等 1 秒稳定后标记完成。
                 # 但如果这些文件全是开跑前就存在的（本次没有新增），
@@ -551,6 +578,15 @@ class DeliverMixin:
                         project_name, "批量回传完成", "group->production",
                         file_path=dst_dir, status="success",
                         message="已回传 %d 个文件到 %s" % (total, dst_dir))
+                    try:
+                        import task_registry as _trf2
+                        _f = [x for x in _trf2.active() if x.get("project") == project_name]
+                        if _f:
+                            _trf2.finish(_f[0]["id"], "done",
+                                         message="成片回传完成（%d 个文件）" % total,
+                                         path=dst_dir)
+                    except Exception:
+                        pass
                     self._notify_desktop("✅ 批量回传完成", project_name + "（%d 个文件）" % total)
                     return
             elif done_ts is not None:
@@ -562,6 +598,11 @@ class DeliverMixin:
                 project_name, delivery_status="delivered",
                 sync_progress="批量回传完成（%d 个文件，请核对）" % total,
                 last_delivered_at=started_at)
+            import task_registry as _trt
+            _tf = [x for x in _trt.active() if x.get("project") == project_name]
+            if _tf:
+                _trt.finish(_tf[0]["id"], "done",
+                            message="成片回传完成（待核对）", path=dst_dir)
         except Exception:
             pass
 
