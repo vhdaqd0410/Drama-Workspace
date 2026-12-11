@@ -1303,7 +1303,74 @@ a{color:var(--blue);text-decoration:none}
   #mobile-app[data-theme="light"] .m-todo-item .m-td-text{ color:#1d1d1f; }
   #mobile-app[data-theme="light"] .m-todo-add input{ background:#fff; border-color:#e5e5ea; color:#1d1d1f; }
 }
-</style><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/></head>
+</style><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/><style>
+/* ===== 修改追踪面板 ===== */
+.rev-bar{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e5e5ea;
+  border-radius:12px;padding:12px 16px;margin-bottom:12px}
+.rev-stat{display:flex;flex-direction:column;align-items:center;min-width:76px;
+  padding:4px 10px;border-radius:9px;background:#f5f5f7}
+.rev-stat b{font-size:19px;font-weight:600;color:#1d1d1f;line-height:1.2}
+.rev-stat span{font-size:11px;color:#86868b;margin-top:1px}
+.rev-stat.warn b{color:#c62828}
+.rev-stat.ok b{color:#2e7d32}
+.rev-stat.orange b{color:#e65100}
+.rev-tabs{display:flex;gap:6px;margin-bottom:12px}
+.rev-tab{padding:7px 16px;border-radius:9px;background:#fff;border:1px solid #e5e5ea;
+  font-size:13px;cursor:pointer;color:#1d1d1f}
+.rev-tab.active{background:#0071e3;color:#fff;border-color:#0071e3}
+.rev-person{display:flex;align-items:center;gap:9px;padding:11px 14px;background:#fff;
+  border:1px solid #e5e5ea;border-radius:10px 10px 0 0;border-bottom:0}
+.rev-person b{font-size:14px}
+.rev-count{margin-left:auto;font-size:12px;color:#86868b;display:flex;gap:10px}
+.rev-count em{font-style:normal}
+.rev-count em.red{color:#c62828}
+.rev-count em.orange{color:#e65100}
+.rev-count em.done{color:#2e7d32}
+.rev-count em.green{color:#2e7d32}
+.rev-rows{background:#fff;border:1px solid #e5e5ea;border-radius:0 0 10px 10px;
+  margin-bottom:12px;overflow:hidden}
+.rev-row{display:flex;align-items:center;gap:10px;padding:9px 14px;
+  border-top:1px solid #f0f0f5;font-size:13px}
+.rev-row:hover{background:#fafafc}
+.rev-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.rev-dot.red{background:#ff3b30}
+.rev-dot.orange{background:#ff9500}
+.rev-dot.green{background:#34c759}
+.rev-ep{flex:0 0 auto;color:#0071e3;font-weight:500;min-width:64px}
+.rev-issue{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rev-tag{font-size:11px;padding:1px 8px;border-radius:9px;flex:0 0 auto}
+.rev-tag.open,.rev-tag.rework{background:#ffe5e5;color:#c62828}
+.rev-tag.submitted{background:#fff3e0;color:#e65100}
+.rev-tag.verified{background:#e8f5e9;color:#2e7d32}
+.rev-dl{font-size:11px;color:#86868b;flex:0 0 auto}
+.rev-dl.over{color:#c62828;font-weight:600}
+.rev-acts{display:flex;gap:5px;flex:0 0 auto}
+.rev-meta{font-size:12px;color:#86868b;flex:0 0 auto}
+.rev-btn{padding:3px 10px;font-size:12px;border:1px solid #d2d2d7;background:#fff;
+  border-radius:7px;cursor:pointer;color:#1d1d1f}
+.rev-btn.ok{background:#0071e3;color:#fff;border-color:#0071e3}
+.rev-btn.del{color:#c62828;border-color:#f0c8c8}
+.rev-proj{background:#fff;border:1px solid #e5e5ea;border-radius:10px;margin-bottom:12px;overflow:hidden}
+.rev-proj-hd{display:flex;align-items:center;padding:11px 14px;background:#f8f8fa}
+.rev-proj-hd b{font-size:14px}
+.rev-empty{background:#fff;border:1px solid #e5e5ea;border-radius:12px;
+  padding:50px 20px;text-align:center;color:#86868b;font-size:13px;line-height:1.8}
+.rev-modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:9999;
+  display:flex;align-items:center;justify-content:center}
+.rev-modal{background:#fff;border-radius:14px;width:min(440px,92vw);max-height:88vh;
+  overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.24)}
+.rev-modal-hd{display:flex;align-items:center;justify-content:space-between;
+  padding:15px 18px;border-bottom:1px solid #e5e5ea;font-weight:600;font-size:15px}
+.rev-x{border:0;background:none;font-size:20px;cursor:pointer;color:#86868b;line-height:1}
+.rev-form{padding:16px 18px;display:flex;flex-direction:column;gap:7px}
+.rev-form label{font-size:12px;color:#86868b;margin-top:5px}
+.rev-form input,.rev-form textarea{padding:8px 11px;border:1px solid #d2d2d7;border-radius:8px;
+  font-size:13px;font-family:inherit;outline:none}
+.rev-form input:focus,.rev-form textarea:focus{border-color:#0071e3}
+.rev-modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:13px 18px;
+  border-top:1px solid #e5e5ea}
+</style>
+</head>
 <body>
 <!-- ===== 手机端专属界面容器（响应式自动切换，桌面端不显示）===== -->
 <div id="mobile-app">
@@ -1347,6 +1414,7 @@ a{color:var(--blue);text-decoration:none}
 <div class="tabs">
   <div class="tab active" data-tab="dashboard" onclick="switchTab('dashboard')">📋 项目看板</div>
   <div class="tab" data-tab="fenji" onclick="switchTab('fenji')">📑 分集管理</div>
+  <div class="tab" data-tab="revision" onclick="switchTab('revision');if(window.revBoot)revBoot()">🔧 修改</div>
   <div class="tab" data-tab="qa" onclick="switchTab('qa')">🔍 质检中心</div>
   <div class="tab" data-tab="report" onclick="switchTab('report');loadReportTab()">📊 月度报告</div>
   <div class="tab" data-tab="editor" onclick="switchTab('editor');if(window.WB&&WB.editor)WB.editor.load()">✂️ 剪辑师</div>
@@ -1522,6 +1590,28 @@ a{color:var(--blue);text-decoration:none}
     </div>
   </div>
 </div>
+<div class="tab-panel" id="tab-revision">
+  <div class="rev-bar">
+    <div class="rev-stat"><b id="revStatOpen">0</b><span>待改</span></div>
+    <div class="rev-stat orange"><b id="revStatSub">0</b><span>待验收</span></div>
+    <div class="rev-stat warn"><b id="revStatOver">0</b><span>逾期</span></div>
+    <div class="rev-stat ok"><b id="revStatDone">0</b><span>今日已验收</span></div>
+    <div style="flex:1"></div>
+    <select id="revProject" onchange="revLoad()"
+            style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px;max-width:280px">
+      <option value="">全部项目</option>
+    </select>
+    <button class="btn btn-sm" onclick="revOpenCreate()">＋ 登记修改</button>
+    <button class="btn btn-sm" onclick="revLoad()">↻ 刷新</button>
+  </div>
+  <div class="rev-tabs">
+    <div class="rev-tab active" data-v="person" onclick="revSwitch('person')">👥 按人</div>
+    <div class="rev-tab" data-v="project" onclick="revSwitch('project')">📁 按项目</div>
+    <div class="rev-tab" data-v="verify" onclick="revSwitch('verify')">📬 待验收</div>
+  </div>
+  <div id="revBody"><div class="rev-empty">加载中…</div></div>
+</div>
+
 <div class="tab-panel" id="tab-qa">
   <!-- 质检概览统计条 -->
   <div id="qaSummaryBar" style="margin:0 0 12px"></div>
@@ -2223,6 +2313,7 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/fenji-assign.js?v=20260927team"></script>
 <script src="/static/js/qa.js?v=20260815d"></script>
 <script src="/static/js/team.js?v=20261013b"></script>
+<script src="/static/js/revision.js?v=20261208rev"></script>
 <script src="/static/js/deliverables.js?v=20261207b"></script>
 <script src="/static/js/deliver-events.js?v=20260905fix"></script>
 <script src="/static/js/deliver-batch.js?v=20260905adj"></script>

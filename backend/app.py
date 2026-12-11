@@ -104,8 +104,8 @@ if not _API_SECRET:
 
 # 免鉴权白名单：页面 + 静态资源 + 内部轮询 + 文件流式端点
 # video/img 原生请求不走 fetch，无法自动带 key；服务已绑 127.0.0.1，外部无法直连
-_PUBLIC_ROUTES = {"/", "/health", "/api/health", "/api/status", "/favicon.ico"}
-_PUBLIC_PREFIXES = ("/static/", "/api/_self/", "/api/preview/", "/api/thumbnail/", "/api/thumbnail", "/api/frame/", "/api/file_stream/", "/api/sse")
+_PUBLIC_ROUTES = {"/", "/health", "/api/health", "/api/status", "/favicon.ico", "/me"}
+_PUBLIC_PREFIXES = ("/static/", "/api/_self/", "/api/preview/", "/api/thumbnail/", "/api/thumbnail", "/api/frame/", "/api/file_stream/", "/api/sse", "/api/revisions/my/", "/api/revisions/editors")
 
 @app.before_request
 def _auth_gate():
@@ -1958,6 +1958,15 @@ try:
     print("[OK] schedule_api(排期/剪辑师/离线) 已注册")
 except ImportError as e:
     print("[WARN] schedule_api(排期/剪辑师/离线) 未加载:", e)
+
+try:
+    from revision_routes import register_routes as _register_revisions
+    _register_revisions(app, db)
+    print("[OK] revisions(修改追踪) 已注册")
+except ImportError as e:
+    print("[WARN] revisions(修改追踪) 未加载:", e)
+except Exception as e:
+    print("[WARN] revisions(修改追踪) 注册失败:", e)
 
 # 启动数据库每日自动备份
 try:
