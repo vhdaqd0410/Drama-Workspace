@@ -1,10 +1,11 @@
-// 修改追踪面板
+// 修改面板：项目卡片列表 -> 展开分集 -> 勾选要改的集 -> 批量登记
 (function(){
-  var S = { view: 'person', board: null, summary: null, items: [] };
+  var S = { data: [], expanded: {}, picked: {}, summary: null };
 
   function el(id){ return document.getElementById(id); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, function(c){
     return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
   function api2(method, url, body){
     var opt = { method: method, headers: { 'Content-Type': 'application/json' } };
     if(body) opt.body = JSON.stringify(body);
@@ -13,232 +14,184 @@
     return fetch(url, opt).then(function(r){ return r.json(); });
   }
 
-  // ---------- 统计 ----------
+  function statusCls(st){
+    if(!st) return 'gray';
+    if(st.indexOf('剪辑') >= 0) return 'blue';
+    if(st.indexOf('审核') >= 0 || st.indexOf('修改') >= 0) return 'orange';
+    if(st.indexOf('质检') >= 0) return 'purple';
+    if(st.indexOf('交付') >= 0) return 'green';
+    return 'gray';
+  }
+
   function renderSummary(){
-    var s = (S.summary || {});
+    var s = S.summary || {};
     if(el('revStatOpen')) el('revStatOpen').textContent = s.open || 0;
     if(el('revStatSub')) el('revStatSub').textContent = s.submitted || 0;
     if(el('revStatOver')) el('revStatOver').textContent = s.overdue || 0;
     if(el('revStatDone')) el('revStatDone').textContent = s.verified_today || 0;
   }
 
-  // ---------- 按人 ----------
-  function renderPerson(){
-    var b = S.board || {};
-    var eds = (b.editors || []).slice();
-    eds.sort(function(a, c){
-      var w = { red: 0, orange: 1, green: 2 };
-      return (w[a.dot] - w[c.dot]) || ((c.red + c.orange) - (a.red + a.orange));
-    });
-    if(!eds.length){
-      return '<div class="rev-empty">当前还没有任何分配或修改记录。<br>'
-        + '先在「分集管理」里给项目分配剪辑师，或在右上角登记一条修改。</div>';
-    }
-    return eds.map(function(e){
-      var cls = e.dot === 'red' ? 'red' : (e.dot === 'orange' ? 'orange' : 'green');
-      var head = '<div class="rev-person">'
-        + '<span class="rev-dot ' + cls + '"></span>'
-        + '<b>' + esc(e.name) + '</b>'
-        + '<span class="rev-count">'
-        +   (e.red ? '<em class="red">待改 ' + e.red + '</em>' : '')
-        +   (e.orange ? '<em class="orange">待验收 ' + e.orange + '</em>' : '')
-        +   (e.verified ? '<em class="done">已验收 ' + e.verified + '</em>' : '')
-        +   (!e.red && !e.orange && !e.verified ? '<em class="green">无待办</em>' : '')
-        + '</span></div>';
-      var rows = (e.items || []).filter(function(t){ return t.status !== 'verified'; })
-        .map(function(t){ return ticketRow(t); }).join('');
-      return head + (rows ? '<div class="rev-rows">' + rows + '</div>' : '');
-    }).join('');
-  }
+  function cardHTML(p){
+    var name = p.name;
+    var open = S.expanded[name];
+    var badge = '';
+    if(p.rev_open) badge += '<span class="rev-badge red">待改 ' + p.rev_open + '</span>';
+    if(p.rev_submitted) badge += '<span class="rev-badge orange">待验收 ' + p.rev_submitted + '</span>';
+    if(p.rev_verified) badge += '<span class="rev-badge done">已验收 ' + p.rev_verified + '</span>';
 
-  function ticketRow(t){
-    var cls = (t.status === 'submitted') ? 'orange' : 'red';
-    return '<div class="rev-row">'
-      + '<span class="rev-dot ' + cls + '"></span>'
-      + '<span class="rev-ep">' + (t.episode ? ('第 ' + esc(t.episode) + ' 集') : '—') + '</span>'
-      + '<span class="rev-issue">' + esc(t.issue || '（无描述）') + '</span>'
-      + '<span class="rev-tag ' + t.status + '">' + esc(t.status_label) + '</span>'
-      + (t.deadline ? '<span class="rev-dl' + (t.status !== 'submitted' ? ' over' : '') + '">' + esc(t.deadline) + '</span>' : '')
-      + '<span class="rev-acts">' + actionsFor(t) + '</span>'
+    var html = '<div class="rev-card" data-proj="' + esc(name) + '">'
+      + '<div class="rev-card-hd">'
+      +   '<div class="rev-card-title">' + esc(name) + '</div>'
+      +   badge
+      +   '<button class="rev-fenji-btn' + (open ? ' on' : '') + '" '
+      +     'onclick="revToggleFenji(this)" data-name="' + esc(name) + '">\U0001F4CB \u5206\u96c6' + (open ? ' \u25b4' : ' \u25be') + '</button>'
+      + '</div>'
+      + '<div class="rev-card-meta">'
+      +   (p.department ? '<span class="rev-dept">' + esc(p.department) + '</span>' : '')
+      +   (p.month ? '<span class="rev-month">\U0001F4C5 ' + esc(p.month) + '</span>' : '')
+      +   '<span class="rev-st rev-st-' + statusCls(p.status) + '">' + esc(p.status) + '</span>'
+      +   (p.plan_count ? '<span class="rev-plancount">' + p.plan_count + ' \u96c6\u5df2\u5206\u914d</span>'
+                        : '<span class="rev-plancount warn">\u672a\u5206\u914d\u526a\u8f91\u5e08</span>')
       + '</div>';
+
+    if(open){ html += '<div class="rev-eps">' + epsHTML(p) + '</div>'; }
+    html += '</div>';
+    return html;
   }
 
-  function actionsFor(t){
-    var a = [];
-    if(t.status === 'submitted'){
-      a.push('<button class="rev-btn ok" onclick="revAct(' + t.id + ',\'verify\')">验收</button>');
-      a.push('<button class="rev-btn" onclick="revAct(' + t.id + ',\'rework\')">打回</button>');
-    } else {
-      a.push('<button class="rev-btn" onclick="revAct(' + t.id + ',\'submit\')">标记已改</button>');
+  function epsHTML(p){
+    var plan = p.plan || {};
+    var keys = Object.keys(plan).filter(function(k){ return /^\d+$/.test(k); })
+      .map(Number).sort(function(a, b){ return a - b; });
+    if(!keys.length){
+      return '<div class="rev-eps-empty">\u8be5\u9879\u76ee\u8fd8\u6ca1\u6709\u5206\u96c6\u5206\u914d\uff0c\u5148\u53bb\u300c\u5206\u96c6\u7ba1\u7406\u300d\u5206\u914d\u526a\u8f91\u5e08\u3002</div>';
     }
-    a.push('<button class="rev-btn del" onclick="revDel(' + t.id + ')">删</button>');
-    return a.join('');
-  }
-
-  // ---------- 按项目 ----------
-  function renderProject(){
-    var items = (S.board && S.board.tickets) || [];
-    var byP = {};
-    items.forEach(function(t){
-      var k = t.project || '未命名';
-      (byP[k] = byP[k] || []).push(t);
-    });
-    var keys = Object.keys(byP).sort();
-    if(!keys.length){ return '<div class="rev-empty">还没有修改记录。</div>'; }
-    return keys.map(function(p){
-      var ts = byP[p];
-      var open = ts.filter(function(x){ return x.status === 'open' || x.status === 'rework'; }).length;
-      var sub = ts.filter(function(x){ return x.status === 'submitted'; }).length;
-      return '<div class="rev-proj">'
-        + '<div class="rev-proj-hd"><b>' + esc(p) + '</b>'
-        +   '<span class="rev-count">' + ts.length + ' 条'
-        +   (open ? ' · <em class="red">待改 ' + open + '</em>' : '')
-        +   (sub ? ' · <em class="orange">待验收 ' + sub + '</em>' : '') + '</span></div>'
-        + ts.filter(function(x){ return x.status !== 'verified'; })
-            .map(function(t){ return ticketRow(t); }).join('')
-        + '</div>';
+    var picked = S.picked[p.name] || {};
+    var rows = keys.map(function(ep){
+      var ed = plan[String(ep)] || '';
+      var on = !!picked[ep];
+      return '<label class="rev-ep-item' + (on ? ' on' : '') + '">'
+        + '<input type="checkbox" ' + (on ? 'checked ' : '')
+        +   'onchange="revPickEp(this, ' + ep + ')" data-proj="' + esc(p.name) + '">'
+        + '<span class="rev-ep-no">\u7b2c ' + ep + ' \u96c6</span>'
+        + '<span class="rev-ep-ed">' + esc(ed || '\u672a\u5206\u914d') + '</span>'
+        + '</label>';
     }).join('');
-  }
 
-  // ---------- 待验收 ----------
-  function renderVerify(){
-    var items = (S.board && S.board.tickets) || [];
-    var subs = items.filter(function(t){ return t.status === 'submitted'; });
-    if(!subs.length){ return '<div class="rev-empty">🎉 没有待验收的修改。</div>'; }
-    return subs.map(function(t){
-      return '<div class="rev-row">'
-        + '<span class="rev-dot orange"></span>'
-        + '<span class="rev-ep">' + esc(t.project) + (t.episode ? (' · 第 ' + esc(t.episode) + ' 集') : '') + '</span>'
-        + '<span class="rev-issue">' + esc(t.issue || '（无描述）') + '</span>'
-        + '<span class="rev-meta">' + esc(t.editor || '') + '</span>'
-        + '<span class="rev-acts">' + actionsFor(t) + '</span>'
-        + '</div>';
-    }).join('');
+    var n = Object.keys(picked).length;
+    return '<div class="rev-eps-tools">'
+      + '<button class="rev-mini" onclick="revPickAll(this,1)">\u5168\u9009</button>'
+      + '<button class="rev-mini" onclick="revPickAll(this,0)">\u6e05\u7a7a</button>'
+      + '<span class="rev-picked">\u5df2\u9009 <b>' + n + '</b> \u96c6</span>'
+      + '<button class="rev-btn ok" ' + (n ? '' : 'disabled ')
+      +   'onclick="revSubmitPicked(this)">\u767b\u8bb0\u4e3a\u5f85\u6539</button>'
+      + '</div>'
+      + '<div class="rev-eps-grid">' + rows + '</div>';
   }
 
   function render(){
     renderSummary();
     var body = el('revBody');
     if(!body) return;
-    if(S.view === 'person') body.innerHTML = renderPerson();
-    else if(S.view === 'project') body.innerHTML = renderProject();
-    else body.innerHTML = renderVerify();
+    var list = S.data || [];
+    if(!list.length){
+      body.innerHTML = '<div class="rev-empty">\u6ca1\u6709\u8fdb\u884c\u4e2d\u7684\u9879\u76ee\u3002</div>';
+      return;
+    }
+    body.innerHTML = list.map(cardHTML).join('');
   }
 
-  // ---------- 加载 ----------
   function load(){
-    var p = (el('revProject') && el('revProject').value) || '';
-    var q = p ? ('?project=' + encodeURIComponent(p)) : '';
     return Promise.all([
       api2('GET', '/api/revisions/summary'),
-      api2('GET', '/api/revisions/board' + q)
+      api2('GET', '/api/revisions/inprogress')
     ]).then(function(res){
       S.summary = res[0].summary || {};
-      S.board = res[1].board || {};
+      S.data = res[1].projects || [];
       render();
     }).catch(function(e){
       var body = el('revBody');
-      if(body) body.innerHTML = '<div class="rev-empty">加载失败：' + esc(e.message || e) + '</div>';
+      if(body) body.innerHTML = '<div class="rev-empty">\u52a0\u8f7d\u5931\u8d25\uff1a' + esc(e.message || e) + '</div>';
     });
   }
 
-  function switchView(v){
-    S.view = v;
-    document.querySelectorAll('.rev-tab').forEach(function(t){
-      t.classList.toggle('active', t.getAttribute('data-v') === v);
-    });
+  function toggleFenji(btn){
+    var name = btn.getAttribute('data-name');
+    S.expanded[name] = !S.expanded[name];
+    if(!S.expanded[name]) delete S.picked[name];
     render();
   }
 
-  // ---------- 操作 ----------
-  function act(id, action){
-    api2('POST', '/api/revisions/' + id + '/' + action, {}).then(function(d){
-      if(d && d.ok){ load(); if(window.toast) toast('已更新', 'success', 1200); }
-      else if(window.toast){ toast((d && d.message) || '操作失败', 'error'); }
+  function pickEp(cb, ep){
+    var name = cb.getAttribute('data-proj');
+    S.picked[name] = S.picked[name] || {};
+    if(cb.checked) S.picked[name][ep] = true;
+    else delete S.picked[name][ep];
+    var wrap = cb.closest('.rev-card');
+    if(wrap){
+      var n = Object.keys(S.picked[name] || {}).length;
+      var cnt = wrap.querySelector('.rev-picked b');
+      if(cnt) cnt.textContent = n;
+      var b = wrap.querySelector('.rev-eps-tools .rev-btn.ok');
+      if(b) b.disabled = !n;
+      var lab = cb.closest('.rev-ep-item');
+      if(lab) lab.classList.toggle('on', cb.checked);
+    }
+  }
+
+  function pickAll(btn, on){
+    var wrap = btn.closest('.rev-card');
+    var name = wrap.getAttribute('data-proj');
+    S.picked[name] = {};
+    wrap.querySelectorAll('input[type=checkbox]').forEach(function(cb){
+      cb.checked = !!on;
+      var ep = parseInt(cb.parentNode.querySelector('.rev-ep-no').textContent.replace(/\D/g, ''), 10);
+      if(on && ep) S.picked[name][ep] = true;
+      cb.parentNode.classList.toggle('on', !!on);
     });
+    var n = Object.keys(S.picked[name]).length;
+    var cnt = wrap.querySelector('.rev-picked b');
+    if(cnt) cnt.textContent = n;
+    var b = wrap.querySelector('.rev-eps-tools .rev-btn.ok');
+    if(b) b.disabled = !n;
   }
 
-  function del(id){
-    if(!confirm('删除这条修改记录？')) return;
-    api2('DELETE', '/api/revisions/' + id).then(function(){ load(); });
-  }
+  function submitPicked(btn){
+    var wrap = btn.closest('.rev-card');
+    var name = wrap.getAttribute('data-proj');
+    var picked = S.picked[name] || {};
+    var eps = Object.keys(picked).map(Number);
+    if(!eps.length){ if(window.toast) toast('\u5148\u52fe\u9009\u8981\u4fee\u6539\u7684\u96c6', 'warning'); return; }
+    var proj = (S.data || []).find(function(x){ return x.name === name; }) || {};
+    var plan = proj.plan || {};
+    var editors = {};
+    eps.forEach(function(ep){ editors[String(ep)] = plan[String(ep)] || ''; });
 
-  // ---------- 登记 ----------
-  function openCreate(){
-    var proj = (el('revProject') && el('revProject').value) || '';
-    var html = '<div class="rev-modal-mask" onclick="if(event.target===this)revCloseCreate()">'
-      + '<div class="rev-modal">'
-      + '<div class="rev-modal-hd">登记修改<button class="rev-x" onclick="revCloseCreate()">×</button></div>'
-      + '<div class="rev-form">'
-      + '<label>项目</label><input id="revFProj" value="' + esc(proj) + '" placeholder="项目名">'
-      + '<label>集数</label><input id="revFEp" type="number" placeholder="第几集（可留空）">'
-      + '<label>剪辑师</label><input id="revFEd" placeholder="负责人姓名">'
-      + '<label>问题描述</label><textarea id="revFIssue" rows="3" placeholder="审片时发现的问题"></textarea>'
-      + '<label>参考链接</label><input id="revFLink" placeholder="可留空">'
-      + '<label>截止日期</label><input id="revFDeadline" type="date">'
-      + '</div>'
-      + '<div class="rev-modal-ft">'
-      + '<button class="rev-btn" onclick="revCloseCreate()">取消</button>'
-      + '<button class="rev-btn ok" onclick="revDoCreate()">登记</button>'
-      + '</div></div></div>';
-    var d = document.createElement('div');
-    d.id = 'revModalHost';
-    d.innerHTML = html;
-    document.body.appendChild(d);
-  }
-
-  function closeCreate(){
-    var h = el('revModalHost');
-    if(h) h.remove();
-  }
-
-  function doCreate(){
-    var body = {
-      project: (el('revFProj').value || '').trim(),
-      episode: (el('revFEp').value || '').trim(),
-      editor: (el('revFEd').value || '').trim(),
-      issue: (el('revFIssue').value || '').trim(),
-      link: (el('revFLink').value || '').trim(),
-      deadline: (el('revFDeadline').value || '').trim()
-    };
-    if(!body.project){ if(window.toast) toast('请填项目名', 'warning'); return; }
-    api2('POST', '/api/revisions', body).then(function(d){
-      if(d && d.ok){ closeCreate(); load(); if(window.toast) toast('已登记', 'success', 1500); }
-      else if(window.toast){ toast((d && d.message) || '登记失败', 'error'); }
+    var issue = prompt('\u8fd9\u4e9b\u96c6\u7684\u4fee\u6539\u95ee\u9898\u662f\u4ec0\u4e48\uff1f\uff08\u53ef\u7559\u7a7a\uff0c\u4e4b\u540e\u9010\u6761\u8865\uff09', '');
+    if(issue === null) return;
+    btn.disabled = true; btn.textContent = '\u767b\u8bb0\u4e2d\u2026';
+    api2('POST', '/api/revisions/batch', {
+      project: name, episodes: eps, editors: editors, issue: (issue || '').trim()
+    }).then(function(d){
+      if(d && d.ok){
+        S.picked[name] = {};
+        if(window.toast) toast('\u5df2\u767b\u8bb0 ' + (d.created || 0) + ' \u96c6' +
+          (d.skipped ? ('\uff0c\u8df3\u8fc7\u91cd\u590d ' + d.skipped + ' \u96c6') : ''), 'success', 2600);
+        load();
+      } else {
+        btn.disabled = false; btn.textContent = '\u767b\u8bb0\u4e3a\u5f85\u6539';
+        if(window.toast) toast((d && d.message) || '\u767b\u8bb0\u5931\u8d25', 'error');
+      }
+    }).catch(function(e){
+      btn.disabled = false; btn.textContent = '\u767b\u8bb0\u4e3a\u5f85\u6539';
+      if(window.toast) toast('\u767b\u8bb0\u5931\u8d25\uff1a' + (e.message || e), 'error');
     });
-  }
-
-  // 加载项目列表（默认落到第一个有分集分配的项目，这样整面红绿墙能显示出来）
-  function initProjects(){
-    var sel = el('revProject');
-    if(!sel) return Promise.resolve();
-    if(sel.getAttribute('data-loaded')) return Promise.resolve();
-    return api2('GET', '/api/revisions/projects').then(function(d){
-      var list = (d && d.projects) || [];
-      list.forEach(function(p){
-        var o = document.createElement('option');
-        o.value = p.name;
-        o.textContent = p.name + (p.episodes ? ('（' + p.episodes + ' 集）') : '');
-        sel.appendChild(o);
-      });
-      sel.setAttribute('data-loaded', '1');
-      // 默认落到第一个有分集分配的项目，这样整面红绿墙能显示
-      var first = list.find(function(p){ return p.episodes > 0; }) || list[0];
-      if(first && !sel.value){ sel.value = first.name; }
-    }).catch(function(){});
-  }
-
-  function boot(){
-    return initProjects().then(load);
   }
 
   window.revLoad = load;
-  window.revBoot = boot;
-  window.revSwitch = switchView;
-  window.revAct = act;
-  window.revDel = del;
-  window.revOpenCreate = openCreate;
-  window.revCloseCreate = closeCreate;
-  window.revDoCreate = doCreate;
+  window.revToggleFenji = toggleFenji;
+  window.revPickEp = pickEp;
+  window.revPickAll = pickAll;
+  window.revSubmitPicked = submitPicked;
   window.__rev = { load: load, state: S };
 })();

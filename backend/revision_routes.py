@@ -137,6 +137,109 @@ def register_routes(app, db):
             pass
         return _ok(projects=out)
 
+    # ---------- 进行中项目（卡片列表用） ----------
+    IN_PROGRESS = ("分集中", "分集", "待分集",
+                   "剪辑中", "审核中", "审中",
+                   "修改中", "待质检", "质检中",
+                   "待交付", "交付中")
+
+    @app.route("/api/revisions/inprogress")
+    def rev_inprogress():
+        """只返回进行中的项目，带分集分配和已有修改单统计。"""
+        import sqlite3 as _sq
+        out = []
+        try:
+            con = _sq.connect(db_path, timeout=10)
+            con.row_factory = _sq.Row
+            try:
+                rows = con.execute(
+                    "SELECT name, department, project_month, custom_status, "
+                    "total_episodes, episode_plan FROM projects").fetchall()
+            finally:
+                con.close()
+        except Exception as e:
+            return _err("查询项目失败: %s" % e, 500)
+
+        # 每个项目的修改单统计
+        stat = {}
+        for it in R.list_items(db_path):
+            p = it.get("project")
+            if not p:
+                continue
+            d = stat.setdefault(p, {"open": 0, "submitted": 0, "verified": 0})
+            s = it.get("status")
+            if s in ("open", "rework"):
+                d["open"] += 1
+            elif s == "submitted":
+                d["submitted"] += 1
+            elif s == "verified":
+                d["verified"] += 1
+
+        for r in rows:
+            st = str(r["custom_status"] or "").strip()
+            if st not in IN_PROGRESS:
+                continue
+            plan = {}
+            raw = r["episode_plan"] or ""
+            if raw:
+                try:
+                    pj = json.loads(raw) if isinstance(raw, str) else raw
+                    if isinstance(pj, dict):
+                        plan = pj
+                except Exception:
+                    plan = {}
+            s = stat.get(r["name"], {"open": 0, "submitted": 0, "verified": 0})
+            out.append({
+                "name": r["name"],
+                "department": r["department"] or "",
+                "month": r["project_month"] or "",
+                "status": st,
+                "total": int(r["total_episodes"] or 0),
+                "plan": plan,
+                "plan_count": len(plan),
+                "rev_open": s["open"],
+                "rev_submitted": s["submitted"],
+                "rev_verified": s["verified"],
+            })
+        # 欠修改的排前面
+        out.sort(key=lambda x: (-(x["rev_open"] + x["rev_submitted"]), x["name"]))
+        return _ok(projects=out)
+
+    # ---------- 批量登记（勾选多集一次提交） ----------
+    @app.route("/api/revisions/batch", methods=["POST"])
+    def rev_batch_create():
+        d = request.get_json(silent=True) or {}
+        project = (d.get("project") or "").strip()
+        eps = d.get("episodes") or []
+        if not project:
+            return _err("缺少项目名")
+        if not isinstance(eps, list) or not eps:
+            return _err("没有勾选集数")
+        editor_map = d.get("editors") or {}
+        issue = (d.get("issue") or "").strip()
+        deadline = (d.get("deadline") or "").strip()
+        made = 0
+        skipped = 0
+        # 已在库里的（open/submitted）不重复登记
+        exist = set()
+        for it in R.list_items(db_path, project=project):
+            if it.get("status") in ("open", "rework", "submitted"):
+                exist.add(it.get("episode"))
+        for ep in eps:
+            try:
+                epn = int(ep)
+            except Exception:
+                continue
+            if epn in exist:
+                skipped += 1
+                continue
+            ed = editor_map.get(str(epn)) or editor_map.get(epn) or d.get("editor") or ""
+            R.create_item(db_path, project, episode=epn, editor=ed,
+                          issue=issue, link=(d.get("link") or "").strip(),
+                          deadline=deadline)
+            made += 1
+        return _ok(created=made, skipped=skipped)
+
     # ---------- 剪辑师侧（内网访问） ----------
     @app.route("/api/revisions/my/<path:editor>")
     def rev_my(editor):

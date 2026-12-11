@@ -853,6 +853,50 @@ a{color:var(--blue);text-decoration:none}
   .filter-bar{flex-direction:column;align-items:stretch}
   .filter-bar .filter-group{flex-wrap:wrap}
 }
+
+.rev-hint{font-size:11px;color:#a1a1a6;margin-right:8px}
+.rev-card{background:#fff;border:1px solid #e5e5ea;border-radius:12px;
+  margin-bottom:10px;overflow:hidden}
+.rev-card-hd{display:flex;align-items:center;gap:8px;padding:12px 14px 6px}
+.rev-card-title{font-size:14px;font-weight:600;color:#1d1d1f;flex:1;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rev-badge{font-size:11px;padding:1px 8px;border-radius:9px;flex:0 0 auto}
+.rev-badge.red{background:#ffe5e5;color:#c62828}
+.rev-badge.orange{background:#fff3e0;color:#e65100}
+.rev-badge.done{background:#e8f5e9;color:#2e7d32}
+.rev-fenji-btn{flex:0 0 auto;padding:4px 12px;font-size:12px;border-radius:8px;
+  border:1px solid #d2d2d7;background:#fff;cursor:pointer;color:#1d1d1f}
+.rev-fenji-btn:hover{background:#f5f5f7}
+.rev-fenji-btn.on{background:#0071e3;color:#fff;border-color:#0071e3}
+.rev-card-meta{display:flex;align-items:center;gap:8px;padding:0 14px 12px;
+  font-size:12px;color:#86868b;flex-wrap:wrap}
+.rev-dept{background:#f0f0f5;padding:1px 8px;border-radius:8px;color:#555}
+.rev-month{padding:1px 6px}
+.rev-st{padding:1px 9px;border-radius:9px}
+.rev-st-blue{background:#e3f2fd;color:#1565c0}
+.rev-st-orange{background:#fff3e0;color:#e65100}
+.rev-st-purple{background:#f3e5f5;color:#6a1b9a}
+.rev-st-green{background:#e8f5e9;color:#2e7d32}
+.rev-st-gray{background:#f0f0f5;color:#666}
+.rev-plancount{margin-left:auto;color:#a1a1a6}
+.rev-plancount.warn{color:#e65100}
+.rev-eps{border-top:1px solid #f0f0f5;padding:10px 14px 14px;background:#fbfbfd}
+.rev-eps-tools{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.rev-mini{padding:3px 10px;font-size:12px;border:1px solid #d2d2d7;background:#fff;
+  border-radius:7px;cursor:pointer;color:#1d1d1f}
+.rev-picked{font-size:12px;color:#86868b;margin-left:4px}
+.rev-picked b{color:#0071e3}
+.rev-eps-tools .rev-btn.ok{margin-left:auto}
+.rev-eps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:7px;
+  max-height:300px;overflow:auto}
+.rev-ep-item{display:flex;align-items:center;gap:7px;padding:6px 10px;background:#fff;
+  border:1px solid #e5e5ea;border-radius:8px;font-size:12px;cursor:pointer}
+.rev-ep-item:hover{border-color:#c2d9f5}
+.rev-ep-item.on{background:#eef5ff;border-color:#0071e3}
+.rev-ep-item input{cursor:pointer;margin:0}
+.rev-ep-no{color:#1d1d1f;font-weight:500;flex:0 0 auto}
+.rev-ep-ed{color:#86868b;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rev-eps-empty{padding:14px;color:#86868b;font-size:12px;text-align:center}
 </style>
 <style>
 .card-title-name{font-size:15px;font-weight:600;flex:1;min-width:0;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -1414,7 +1458,7 @@ a{color:var(--blue);text-decoration:none}
 <div class="tabs">
   <div class="tab active" data-tab="dashboard" onclick="switchTab('dashboard')">📋 项目看板</div>
   <div class="tab" data-tab="fenji" onclick="switchTab('fenji')">📑 分集管理</div>
-  <div class="tab" data-tab="revision" onclick="switchTab('revision');if(window.revBoot)revBoot()">🔧 修改</div>
+  <div class="tab" data-tab="revision" onclick="switchTab('revision');if(window.revLoad)revLoad()">🔧 修改</div>
   <div class="tab" data-tab="qa" onclick="switchTab('qa')">🔍 质检中心</div>
   <div class="tab" data-tab="report" onclick="switchTab('report');loadReportTab()">📊 月度报告</div>
   <div class="tab" data-tab="editor" onclick="switchTab('editor');if(window.WB&&WB.editor)WB.editor.load()">✂️ 剪辑师</div>
@@ -1597,17 +1641,8 @@ a{color:var(--blue);text-decoration:none}
     <div class="rev-stat warn"><b id="revStatOver">0</b><span>逾期</span></div>
     <div class="rev-stat ok"><b id="revStatDone">0</b><span>今日已验收</span></div>
     <div style="flex:1"></div>
-    <select id="revProject" onchange="revLoad()"
-            style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px;max-width:280px">
-      <option value="">全部项目</option>
-    </select>
-    <button class="btn btn-sm" onclick="revOpenCreate()">＋ 登记修改</button>
+    <span class="rev-hint">点「分集」展开集数，勾选需要修改的集</span>
     <button class="btn btn-sm" onclick="revLoad()">↻ 刷新</button>
-  </div>
-  <div class="rev-tabs">
-    <div class="rev-tab active" data-v="person" onclick="revSwitch('person')">👥 按人</div>
-    <div class="rev-tab" data-v="project" onclick="revSwitch('project')">📁 按项目</div>
-    <div class="rev-tab" data-v="verify" onclick="revSwitch('verify')">📬 待验收</div>
   </div>
   <div id="revBody"><div class="rev-empty">加载中…</div></div>
 </div>
