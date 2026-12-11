@@ -214,13 +214,13 @@ def _shell_copy_files_batch(src_dir, file_names, dst_dir):
             logger.warning('批量复制跳过不存在的文件: %s', src_path)
             continue
         dest_link = os.path.join(tmp_folder, os.path.basename(fname))
+        # 不能用硬链接：Shell 会把它当同卷零拷贝，对话框显示「0 字节」、
+        # 进度瞬间拉满。这里用真实复制，代价是多读一遍源文件。
         try:
-            os.link(src_path, dest_link)
-        except OSError:
-            try:
-                os.symlink(src_path, dest_link)
-            except (OSError, NotImplementedError):
-                _shu.copy2(src_path, dest_link)
+            _shu.copy2(src_path, dest_link)
+        except Exception as _e:
+            logger.warning('暂存复制失败 %s: %s', src_path, _e)
+            continue
 
     if not os.listdir(tmp_folder):
         raise OSError("所有文件都找不到, 没有可复制的内容")
@@ -414,13 +414,68 @@ class DeliverMixin:
                 "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }
 
-        # 每个源目录独立发起一次批量 Shell.CopyHere
+        # 每个源目录独立发起一次复制
         errors = []
         for src_dir, paths in by_src_dir.items():
             try:
-                _shell_copy_files_batch(src_dir, paths, dst_dir)
+                # 勾选的是该目录下全部文件 → 直接整目录复制，
+                # 与「交付文件夹回传」走完全相同的 _copy_dir：
+                # 真实数据 → 系统对话框有速度/剩余大小/剩余时间。
+                _all_files = []
+                try:
+                    _all_files = [f for f in os.listdir(src_dir)
+                                  if os.path.isfile(os.path.join(src_dir, f))]
+                except Exception:
+                    _all_files = []
+                _picked = set(os.path.basename(p) for p in paths)
+                if _all_files and set(_all_files) == _picked:
+                    logger.info('成片回传：全部文件选中，走整目录复制 %s', src_dir)
+                    # _copy_dir 内部阻塞等到复制完成，期间浮窗拿不到进度。
+                    # 这里起一个轻量轮询线程，只管更新 current。
+                    _expected_cd = list(_all_files)
+                    _stop_poll = [False]
+
+                    def _light_poll(_exp=_expected_cd, _dst=dst_dir, _pn=project_name,
+                                    _stop=_stop_poll):
+                        import time as _t
+                        _total_l = len(_exp) or 1
+                        while not _stop[0]:
+                            try:
+                                _present = set(os.listdir(_dst)) if os.path.isdir(_dst) else set()
+                                _cur_l = sum(1 for f in _exp if f in _present)
+                                with self._lock:
+                                    _tk_l = self._deliver_tasks.get(_pn)
+                                    if _tk_l is not None:
+                                        _tk_l["current"] = _cur_l
+                                        _tk_l["last_beat"] = _t.time()
+                                try:
+                                    import task_registry as _trl
+                                    _u_l = [x for x in _trl.active()
+                                            if x.get("project") == _pn]
+                                    if _u_l:
+                                        _trl.update(_u_l[0]["id"], current=_cur_l,
+                                                    total=_total_l,
+                                                    message="成片回传 %d/%d" % (_cur_l, _total_l))
+                                except Exception:
+                                    pass
+                            except Exception:
+                                pass
+                            _t.sleep(1.0)
+
+                    import threading as _thc
+                    _thc.Thread(target=_light_poll, daemon=True).start()
+                    try:
+                        _ok_cd, _msg_cd = self._copy_dir(
+                            src_dir, os.path.dirname(dst_dir.rstrip("\\/")),
+                            exclude_patterns=None)
+                    finally:
+                        _stop_poll[0] = True
+                    if not _ok_cd:
+                        errors.append(str(_msg_cd))
+                else:
+                    _shell_copy_files_batch(src_dir, paths, dst_dir)
             except Exception as e:
-                logger.error('Shell 批量复制失败 %s → %s: %s', src_dir, dst_dir, e)
+                logger.error('批量复制失败 %s → %s: %s', src_dir, dst_dir, e)
                 errors.append(str(e))
 
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
