@@ -41,7 +41,8 @@
 
     var html = '<div class="rev-card" data-proj="' + esc(name) + '">'
       + '<div class="rev-card-hd">'
-      +   '<div class="rev-card-title">' + esc(name) + '</div>'
+      +   '<div class="rev-card-title" onclick="revJump(this)" data-name="' + esc(name) + '" '
+      +     'title="点击跳到首页该项目卡片" style="cursor:pointer">' + esc(name) + '</div>'
       +   badge
       +   '<button class="rev-fenji-btn' + (open ? ' on' : '') + '" '
       +     'onclick="revToggleFenji(this)" data-name="' + esc(name) + '">\U0001F4CB \u5206\u96c6' + (open ? ' \u25b4' : ' \u25be') + '</button>'
@@ -98,7 +99,7 @@
       body.innerHTML = '<div class="rev-empty">\u6ca1\u6709\u8fdb\u884c\u4e2d\u7684\u9879\u76ee\u3002</div>';
       return;
     }
-    body.innerHTML = list.map(cardHTML).join('');
+    body.innerHTML = sortList(list).map(cardHTML).join('');
   }
 
   function load(){
@@ -188,7 +189,44 @@
     });
   }
 
+  // 排序
+  var STATUS_ORDER = { '分集中': 0, '分集': 0, '待分集': 0, '剪辑中': 1, '审核中': 2,
+    '修改中': 3, '待质检': 4, '质检中': 4, '待交付': 5, '交付中': 5 };
+
+  function sortList(list){
+    var sel = el('revSort');
+    var mode = sel ? sel.value : 'status';
+    var arr = list.slice();
+    if(mode === 'name'){
+      arr.sort(function(a, b){ return String(a.name).localeCompare(String(b.name), 'zh'); });
+    } else if(mode === 'time'){
+      arr.sort(function(a, b){
+        var c = String(b.month || '').localeCompare(String(a.month || ''));
+        return c || String(a.name).localeCompare(String(b.name), 'zh');
+      });
+    } else {
+      arr.sort(function(a, b){
+        var oa = (STATUS_ORDER[a.status] === undefined) ? 9 : STATUS_ORDER[a.status];
+        var ob = (STATUS_ORDER[b.status] === undefined) ? 9 : STATUS_ORDER[b.status];
+        return (oa - ob) || String(a.name).localeCompare(String(b.name), 'zh');
+      });
+    }
+    return arr;
+  }
+
+  // 跳回首页该项目卡片
+  function revJump(node){
+    var name = node.getAttribute('data-name');
+    if(!name) return;
+    if(typeof window.jumpToProject === 'function'){
+      window.jumpToProject(name);
+    } else if(window.toast){
+      toast('首页跳转不可用，请刷新页面', 'warning');
+    }
+  }
+
   window.revLoad = load;
+  window.revJump = revJump;
   window.revToggleFenji = toggleFenji;
   window.revPickEp = pickEp;
   window.revPickAll = pickAll;
