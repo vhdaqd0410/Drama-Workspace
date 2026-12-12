@@ -548,6 +548,7 @@
     m.innerHTML =
         '<div class="it" onclick="revLinkOpen()">↗ 打开链接</div>'
       + '<div class="it" onclick="revLinkEdit()">✏️ 修改链接</div>'
+      + '<div class="it" onclick="revLinkResolve()">🔍 解析短链</div>'
       + '<div class="it danger" onclick="revLinkClear()">🗑 清除链接</div>';
     document.body.appendChild(m);
     window.__revLinkCtx = { btn: btn, name: name, proj: proj, url: cur };
@@ -589,26 +590,69 @@
   }
 
   function editLink(btn, name, proj, cur){
-    var url = prompt('填写「' + name + '」的修改链接（分秒帧审核页等）', cur || 'https://app.mediatrack.cn/');
+    var url = prompt('填写「' + name + '」的修改链接\n（可以直接粘贴分享短链，会自动解析）',
+                     cur || 'https://app.mediatrack.cn/');
     if(url === null) return;
     url = (url || '').trim();
     if(!url) return;
-    api2('POST', '/api/revisions/link/' + encodeURIComponent(name), { url: url })
-      .then(function(d){
-        if(d && d.ok){
-          proj.rev_link = url;
-          if(btn){
-            btn.textContent = '🔗 修改链接';
-            btn.classList.add('has');
-            btn.title = '打开 / 修改链接';
-          }
-          if(window.toast) toast('链接已保存', 'success', 1500);
-        } else if(window.toast){
-          toast((d && d.message) || '保存失败', 'error');
-        }
+
+    // 先解析短链，拿到真实地址再保存
+    api2('POST', '/api/revisions/resolve_link', { url: url })
+      .then(function(rd){
+        var final = (rd && rd.ok && rd.url) ? rd.url : url;
+        var changed = rd && rd.ok && rd.changed;
+        return api2('POST', '/api/revisions/link/' + encodeURIComponent(name), { url: final })
+          .then(function(d){
+            if(d && d.ok){
+              proj.rev_link = final;
+              if(btn){
+                btn.textContent = '🔗 修改链接';
+                btn.classList.add('has');
+                btn.title = '打开 / 修改链接';
+              }
+              if(window.toast){
+                toast(changed
+                  ? '已解析短链并保存'
+                  : '链接已保存', 'success', 2000);
+              }
+            } else if(window.toast){
+              toast((d && d.message) || '保存失败', 'error');
+            }
+          });
+      })
+      .catch(function(){
+        // 解析服务挂了也要能存原地址
+        api2('POST', '/api/revisions/link/' + encodeURIComponent(name), { url: url })
+          .then(function(d){
+            if(d && d.ok){
+              proj.rev_link = url;
+              if(btn){ btn.textContent = '🔗 修改链接'; btn.classList.add('has'); }
+              if(window.toast) toast('链接已保存（未解析）', 'success', 1800);
+            }
+          });
       });
   }
 
+  function linkResolve(){
+    var c = linkCtx();
+    closeLinkMenu();
+    if(!c) return;
+    api2('POST', '/api/revisions/resolve_link', { url: c.url }).then(function(d){
+      if(d && d.ok && d.url && d.changed){
+        api2('POST', '/api/revisions/link/' + encodeURIComponent(c.name), { url: d.url })
+          .then(function(r){
+            if(r && r.ok){
+              c.proj.rev_link = d.url;
+              if(window.toast) toast('已解析并替换为新地址', 'success', 2200);
+            }
+          });
+      } else if(window.toast){
+        toast(d && d.message ? d.message : '这个地址不需要解析', 'info', 2000);
+      }
+    });
+  }
+
+  window.revLinkResolve = linkResolve;
   window.revLinkOpen = linkOpen;
   window.revLinkEdit = linkEdit;
   window.revLinkClear = linkClear;

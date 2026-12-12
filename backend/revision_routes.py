@@ -286,6 +286,76 @@ def register_routes(app, db):
         return _ok(project=project, plan=plan,
                    ep_status=ep_st, link=R.get_link(db_path, project))
 
+    # ---------- 短链解析 ----------
+    @app.route("/api/revisions/resolve_link", methods=["POST"])
+    def rev_resolve_link():
+        """把分享短链解析成可打开的真实地址。
+
+        mdl.ink 这类是标准 302 跳转，跟一下就拿到 mediatrack 的 review 地址。
+        只允许 http/https，且最终域名必须是我们认可的站点，避免被当跳板。
+        """
+        import urllib.request as _ur
+        import urllib.parse as _up
+
+        d = request.get_json(silent=True) or {}
+        raw = (d.get("url") or "").strip()
+        if not raw:
+            return _err("缺少链接")
+        if not raw.lower().startswith(("http://", "https://")):
+            raw = "https://" + raw
+
+        ALLOW_HOSTS = ("mediatrack.cn",)
+        MAX_HOPS = 6
+
+        class _NoRedirect(_ur.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        cur = raw
+        final = raw
+        try:
+            for _ in range(MAX_HOPS):
+                op = _ur.build_opener(_NoRedirect())
+                op.addheaders = [
+                    ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+                    ("Accept", "text/html,application/xhtml+xml"),
+                ]
+                try:
+                    r = op.open(cur, timeout=12)
+                    final = r.geturl() or cur
+                    r.read(64)
+                    break
+                except Exception as he:
+                    code = getattr(he, "code", None)
+                    loc = None
+                    try:
+                        loc = he.headers.get("Location")
+                    except Exception:
+                        loc = None
+                    if code in (301, 302, 303, 307, 308) and loc:
+                        cur = _up.urljoin(cur, loc)
+                        final = cur
+                        continue
+                    # 200 但没跳，就是这个地址
+                    final = cur
+                    break
+        except Exception as e:
+            print("[rev] 解析链接失败:", e)
+            return _err("解析失败: %s" % e, 500)
+
+        # 校验最终域名
+        try:
+            host = (_up.urlparse(final).hostname or "").lower()
+        except Exception:
+            host = ""
+        trusted = any(host == h or host.endswith("." + h) for h in ALLOW_HOSTS)
+        if not trusted:
+            return _ok(url=final, original=raw, trusted=False,
+                       message="解析到非分秒帧站点，已保留原样")
+
+        return _ok(url=final, original=raw, trusted=True,
+                   changed=(final != raw))
+
     # ---------- 项目修改链接 ----------
     @app.route("/api/revisions/link/<path:project>", methods=["GET", "POST"])
     def rev_link(project):
