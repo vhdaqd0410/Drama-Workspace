@@ -1639,6 +1639,17 @@ function paintRevBadges(map){
     if(d.submitted) html += '<span class="crb done" title="' + d.submitted + ' 集已修改">✅ ' + d.submitted + '</span>';
     nodes[i].innerHTML = html;
   }
+  // 分集格子也同步上色（格子是卡片渲染时就生成的，这里补状态）
+  var cells = document.querySelectorAll('.card-ep-cell[data-proj]');
+  for(var k = 0; k < cells.length; k++){
+    var pn = cells[k].getAttribute('data-proj') || '';
+    var ep = cells[k].getAttribute('data-ep') || '';
+    var pc = map[pn];
+    var st = (pc && pc.episodes) ? (pc.episodes[ep] || '') : '';
+    cells[k].classList.remove('rev-open', 'rev-done');
+    if(st === 'open' || st === 'rework') cells[k].classList.add('rev-open');
+    else if(st === 'submitted' || st === 'verified') cells[k].classList.add('rev-done');
+  }
 }
 
 // 供修改面板保存后立即刷新角标

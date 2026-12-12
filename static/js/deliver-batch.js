@@ -197,34 +197,93 @@ function renderEpisodesGrid(projectName, data){
   const present = data.present || [];
   const missing = data.missing || [];
   const editorPlan = data.editor_plan || {};
-  
+
+  // 修改单状态（来自 /api/revisions/by_project，可能还没加载完，paintRevBadges 会补）
+  let revSt = {};
+  try{
+    const m = (window._revSumCache && window._revSumCache.data) || null;
+    if(m && m[projectName]) revSt = m[projectName].episodes || {};
+  }catch(_){}
+
   const presentSet = new Set(present);
   const cells = [];
-  
+
   for (let i = 1; i <= total; i++) {
     const isPresent = presentSet.has(i);
     const creator = editorPlan[String(i)] || editorPlan[i] || '';
-    const cls = isPresent ? 'card-ep-cell present' : 'card-ep-cell missing';
-    const title = isPresent ? '已输出' : '未输出';
+    let cls = isPresent ? 'card-ep-cell present' : 'card-ep-cell missing';
+    const rs = revSt[String(i)] || '';
+    let revLabel = '';
+    if(rs === 'open' || rs === 'rework'){ cls += ' rev-open'; revLabel = ' · 待改'; }
+    else if(rs === 'submitted' || rs === 'verified'){ cls += ' rev-done'; revLabel = ' · 已修改'; }
+    const title = (isPresent ? '已输出' : '未输出')
+      + (creator ? ' · ' + creator : '') + revLabel
+      + ' ｜ 单击勾选要改的集，双击打开文件';
     const creatorHtml = creator ? `<div class="card-ep-creator" title="${htm(creator)}">${htm(creator)}</div>` : '';
     cells.push(`
-      <div class="${cls}" title="${i}集 ${title}${creator ? ' · ' + htm(creator) : ''}"
-           onclick="openEpisodeFile('${jsq(projectName)}', ${i}, '${isPresent ? 'present' : 'missing'}')">
+      <div class="${cls}" data-ep="${i}" data-proj="${htm(projectName)}" title="${htm(title)}"
+           onclick="toggleCardEp(this, '${jsq(projectName)}', ${i})"
+           ondblclick="openEpisodeFile('${jsq(projectName)}', ${i}, '${isPresent ? 'present' : 'missing'}')">
         ${i}${creatorHtml}
       </div>`);
   }
-  
+
   const missingCount = missing.length;
   const header = `<div style="font-size:11px;color:#86868b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
     <span>📺 ${total} 集 · 已输出 <b style="color:#34c759">${present.length}</b> · 缺 <b style="color:#ff3b30">${missingCount}</b></span>
     <span style="display:flex;gap:6px;align-items:center">
+      <span class="card-rev-picked" data-proj="${htm(projectName)}" style="display:none;color:#c62828;font-size:11px">已选 <b>0</b> 集</span>
+      <button class="btn btn-sm card-rev-submit" data-proj="${htm(projectName)}" disabled
+              style="padding:2px 8px;font-size:11px;background:#ffe5e5;border:1px solid #ffb3b3;color:#c62828;border-radius:4px;cursor:pointer"
+              onclick="submitCardRevisions('${jsq(projectName)}')">✅ 登记为待改</button>
       <button class="btn btn-sm" style="padding:2px 8px;font-size:11px;background:#fff7e6;border:1px solid #d97706;color:#b45309;border-radius:4px;cursor:pointer" onclick="adjustEpisodesFromCard('${jsq(projectName)}')" title="进入分集页编辑该项目分集，完成后可替换并同步到工作台">✏️ 调整分集</button>
       <button class="btn btn-sm" style="padding:2px 8px;font-size:11px;background:#f0f7ff;border:1px solid #007aff;color:#007aff;border-radius:4px;cursor:pointer" onclick="openPasteEpisodesModal('${jsq(projectName)}', ${total})">📋 粘贴分集</button>
       <span style="cursor:pointer;color:#007aff" onclick="refreshProjectStatus('${jsq(projectName)}', null)">🔄 刷新进度</span>
     </span>
   </div>`;
-  
+
   return header + '<div class="card-episodes-grid">' + cells.join('') + '</div>';
+}
+
+// ===== 卡片分集网格：勾选 / 登记 =====
+window.__cardPick = {};
+
+function toggleCardEp(node, projectName, ep){
+  const st = window.__cardPick[projectName] = window.__cardPick[projectName] || {};
+  if(st[ep]) delete st[ep];
+  else st[ep] = true;
+  node.classList.toggle('picked', !!st[ep]);
+  const n = Object.keys(st).length;
+  const grid = node.closest('.card-episodes-grid');
+  const card = node.closest('.card');
+  if(card){
+    const cnt = card.querySelector('.card-rev-picked');
+    if(cnt){ cnt.style.display = n ? '' : 'none'; const b = cnt.querySelector('b'); if(b) b.textContent = n; }
+    const btn = card.querySelector('.card-rev-submit');
+    if(btn) btn.disabled = !n;
+  }
+}
+
+async function submitCardRevisions(projectName){
+  const st = window.__cardPick[projectName] || {};
+  const eps = Object.keys(st).map(Number);
+  if(!eps.length){ toast('先点选要修改的集', 'warning'); return; }
+  const card = document.querySelector('.card-episodes-grid [data-proj="' + projectName.replace(/"/g, '\\"') + '"]');
+  try{
+    const r = await api('POST', '/api/revisions/batch', {
+      project: projectName, episodes: eps, editors: {}, issue: ''
+    });
+    if(r && r.ok){
+      toast('已登记 ' + (r.created || 0) + ' 集为待改' + (r.skipped ? ('，跳过重复 ' + r.skipped + ' 集') : ''), 'success', 2600);
+      window.__cardPick[projectName] = {};
+      if(window.loadRevBadges) await window.loadRevBadges(true);
+      if(typeof refreshProjectStatus === 'function') refreshProjectStatus(projectName, null);
+    } else {
+      toast((r && r.message) || '登记失败', 'error');
+    }
+  }catch(e){
+    toast('登记失败：' + (e.message || e), 'error');
+  }
 }
 
 // === 点击单集 → 打开文件或文件夹 ===
