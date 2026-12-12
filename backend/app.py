@@ -112,6 +112,13 @@ def _auth_gate():
     path = request.path
     if path in _PUBLIC_ROUTES or path.startswith(_PUBLIC_PREFIXES):
         return None
+    # 剪辑师在 /me 页要能自己标记已改完，这些人没有 API key
+    if path.startswith("/api/revisions/") and (
+            path.endswith("/submit") or path.endswith("/rework")
+            or path.endswith("/reopen")):
+        return None
+    if path == "/api/revisions/host":
+        return None
     # 页面本身放行（index.html 直接访问）
     if request.endpoint == "index":
         return None

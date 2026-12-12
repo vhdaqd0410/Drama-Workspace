@@ -946,6 +946,11 @@ a{color:var(--blue);text-decoration:none}
 .rev-ep-menu .it.ok:hover{background:#e8f5e9}
 .rev-ep-menu .it.danger{color:#c62828}
 .rev-ep-menu .it.danger:hover{background:#ffe5e5}
+
+.rev-host{font-size:11px;color:#0071e3;background:#eef5ff;border:1px solid #c2d9f5;
+  padding:4px 10px;border-radius:8px;cursor:pointer;max-width:280px;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.rev-host:hover{background:#e0edff}
 </style>
 <style>
 .card-title-name{font-size:15px;font-weight:600;flex:1;min-width:0;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -1690,6 +1695,8 @@ a{color:var(--blue);text-decoration:none}
     <div class="rev-stat warn"><b id="revStatOver">0</b><span>逾期</span></div>
     <div class="rev-stat ok"><b id="revStatDone">0</b><span>今日已修改</span></div>
     <div style="flex:1"></div>
+    <span id="revHost" class="rev-host" title="点一下复制，发给剪辑师"
+          onclick="revCopyHost()">剪辑师访问地址加载中…</span>
     <select id="revDept" onchange="revFilter()"
             style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px;max-width:190px">
       <option value="">全部制作部</option>

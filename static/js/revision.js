@@ -200,7 +200,8 @@
   function load(){
     return Promise.all([
       api2('GET', '/api/revisions/summary'),
-      api2('GET', '/api/revisions/inprogress')
+      api2('GET', '/api/revisions/inprogress'),
+      loadHost()
     ]).then(function(res){
       S.summary = res[0].summary || {};
       S.data = res[1].projects || [];
@@ -355,6 +356,38 @@
   function revJump(node){ jump(node.getAttribute('data-name')); }
 
   function revFilter(){ render(); }
+
+  // 剪辑师访问地址（点一下复制）
+  var HOST_URL = '';
+  function loadHost(){
+    return api2('GET', '/api/revisions/host').then(function(d){
+      HOST_URL = (d && d.url) || '';
+      var n = el('revHost');
+      if(n) n.textContent = HOST_URL ? ('🔗 ' + HOST_URL) : '未取到访问地址';
+    }).catch(function(){
+      var n = el('revHost');
+      if(n) n.textContent = '未取到访问地址';
+    });
+  }
+
+  function copyHost(){
+    if(!HOST_URL){ if(window.toast) toast('地址还没取到，请刷新', 'warning'); return; }
+    var ok = false;
+    try{
+      if(typeof window.__copyText === 'function'){ window.__copyText(HOST_URL); ok = true; }
+    }catch(_){}
+    if(!ok){
+      try{
+        var ta = document.createElement('textarea');
+        ta.value = HOST_URL; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy');
+        document.body.removeChild(ta); ok = true;
+      }catch(_){}
+    }
+    if(window.toast) toast(ok ? ('已复制：' + HOST_URL) : '复制失败，请手动选中', ok ? 'success' : 'error', 2600);
+  }
+
+  window.revCopyHost = copyHost;
 
   window.revLoad = load;
   window.revFilter = revFilter;

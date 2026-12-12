@@ -260,19 +260,69 @@ def register_routes(app, db):
     @app.route("/api/revisions/editors")
     def rev_editors():
         """剪辑师名单（供 /me 页选择名字）。"""
+        import sqlite3 as _sq
         names = set()
+        # 1) 团队表
         try:
-            for m in db.list_team_members() or []:
-                n = m.get("name") if isinstance(m, dict) else None
-                if n:
-                    names.add(n)
+            con = _sq.connect(db_path, timeout=10)
+            try:
+                for (nm,) in con.execute("SELECT name FROM team_members"):
+                    if nm:
+                        names.add(str(nm).strip())
+            finally:
+                con.close()
+        except Exception as e:
+            print("[rev] 读 team_members 失败:", e)
+        # 2) 分集分配里出现过的人（更权威，一定有活）
+        try:
+            con = _sq.connect(db_path, timeout=10)
+            try:
+                rows = con.execute(
+                    "SELECT episode_plan FROM projects "
+                    "WHERE episode_plan IS NOT NULL AND episode_plan != ''").fetchall()
+            finally:
+                con.close()
+            for (raw,) in rows:
+                try:
+                    pj = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(pj, dict):
+                    for v in pj.values():
+                        if v:
+                            names.add(str(v).strip())
+        except Exception as e:
+            print("[rev] 读 episode_plan 失败:", e)
+        # 3) 修改单里出现过的人
+        try:
+            for it in R.list_items(db_path):
+                if it.get("editor"):
+                    names.add(str(it["editor"]).strip())
         except Exception:
             pass
-        # 补上修改单里出现过的人
-        for it in R.list_items(db_path):
-            if it.get("editor"):
-                names.add(it["editor"])
+        names.discard("")
         return _ok(editors=sorted(names))
+
+    @app.route("/api/revisions/host")
+    def rev_host():
+        """当前对外访问地址（给剪辑师发的那个）。"""
+        import socket as _sk
+        ip = ""
+        try:
+            s = _sk.socket(_sk.AF_INET, _sk.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+        except Exception:
+            pass
+        port = "8089"
+        try:
+            host = request.host or ""
+            if ":" in host:
+                port = host.rsplit(":", 1)[1]
+        except Exception:
+            pass
+        return _ok(ip=ip, port=port, url=("http://%s:%s/me" % (ip, port)) if ip else "")
 
     # ---------- 剪辑师页面 ----------
     @app.route("/me")
