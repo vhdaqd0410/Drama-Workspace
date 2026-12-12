@@ -523,16 +523,73 @@
   window.revPickerOk = pickerOk;
 
 
-  // 修改链接：没填过就填，填过就打开
+  // 修改链接：没填过直接填；填过了弹菜单（打开 / 修改 / 清除）
   function openLink(btn){
     var name = btn.getAttribute('data-name');
     var proj = (S.data || []).find(function(x){ return x.name === name; }) || {};
     var cur = proj.rev_link || '';
-    if(cur){
-      window.open(cur, '_blank');
-      return;
-    }
-    var url = prompt('填写「' + name + '」的修改链接（分秒帧审核页等）', 'https://app.mediatrack.cn/');
+    if(!cur){ editLink(btn, name, proj, ''); return; }
+    showLinkMenu(btn, name, proj, cur);
+  }
+
+  function closeLinkMenu(){
+    var m = document.getElementById('revLinkMenu');
+    if(m) m.remove();
+  }
+
+  function showLinkMenu(btn, name, proj, cur){
+    closeLinkMenu();
+    var r = btn.getBoundingClientRect();
+    var m = document.createElement('div');
+    m.id = 'revLinkMenu';
+    m.className = 'rev-ep-menu';
+    m.style.left = Math.min(r.left, window.innerWidth - 170) + 'px';
+    m.style.top = (r.bottom + 4) + 'px';
+    m.innerHTML =
+        '<div class="it" onclick="revLinkOpen()">↗ 打开链接</div>'
+      + '<div class="it" onclick="revLinkEdit()">✏️ 修改链接</div>'
+      + '<div class="it danger" onclick="revLinkClear()">🗑 清除链接</div>';
+    document.body.appendChild(m);
+    window.__revLinkCtx = { btn: btn, name: name, proj: proj, url: cur };
+    setTimeout(function(){
+      document.addEventListener('click', closeLinkMenu, { once: true });
+    }, 0);
+  }
+
+  function linkCtx(){ return window.__revLinkCtx || null; }
+
+  function linkOpen(){
+    var c = linkCtx();
+    closeLinkMenu();
+    if(c && c.url) window.open(c.url, '_blank');
+  }
+
+  function linkEdit(){
+    var c = linkCtx();
+    closeLinkMenu();
+    if(c) editLink(c.btn, c.name, c.proj, c.url);
+  }
+
+  function linkClear(){
+    var c = linkCtx();
+    closeLinkMenu();
+    if(!c) return;
+    api2('POST', '/api/revisions/link/' + encodeURIComponent(c.name), { url: '' })
+      .then(function(d){
+        if(d && d.ok){
+          c.proj.rev_link = '';
+          c.btn.textContent = '🔗 填链接';
+          c.btn.classList.remove('has');
+          c.btn.title = '填写修改链接';
+          if(window.toast) toast('链接已清除', 'success', 1500);
+        } else if(window.toast){
+          toast('清除失败', 'error');
+        }
+      });
+  }
+
+  function editLink(btn, name, proj, cur){
+    var url = prompt('填写「' + name + '」的修改链接（分秒帧审核页等）', cur || 'https://app.mediatrack.cn/');
     if(url === null) return;
     url = (url || '').trim();
     if(!url) return;
@@ -540,15 +597,21 @@
       .then(function(d){
         if(d && d.ok){
           proj.rev_link = url;
-          btn.textContent = '🔗 修改链接';
-          btn.classList.add('has');
-          btn.title = '打开修改链接';
+          if(btn){
+            btn.textContent = '🔗 修改链接';
+            btn.classList.add('has');
+            btn.title = '打开 / 修改链接';
+          }
           if(window.toast) toast('链接已保存', 'success', 1500);
         } else if(window.toast){
           toast((d && d.message) || '保存失败', 'error');
         }
       });
   }
+
+  window.revLinkOpen = linkOpen;
+  window.revLinkEdit = linkEdit;
+  window.revLinkClear = linkClear;
 
   // 改口令
   function changePasscode(){
