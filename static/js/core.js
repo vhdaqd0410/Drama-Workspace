@@ -1779,7 +1779,7 @@ function projectCardHTML(p){
   ).join('');
   return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
     + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleEpisodesPanel('${jsq(p.name)}', this)" title="展开/收起分集面板">📺 分集</button>`
-    + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleCardDetail('${jsq(p.name)}', this)" title="展开/收起每一集的输出明细">📋 分集详情</button>`;
+    ;
 })()}</div>
     </div>
     ${workflowHTML(p.custom_status)}
