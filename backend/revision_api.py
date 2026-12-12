@@ -51,6 +51,13 @@ def init_table(db_path):
         con.execute("CREATE INDEX IF NOT EXISTS idx_rev_project ON revisions(project)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_rev_editor ON revisions(editor)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_rev_status ON revisions(status)")
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS revision_links (
+                project TEXT PRIMARY KEY,
+                url TEXT,
+                updated_at TEXT
+            )
+        """)
         con.commit()
     finally:
         con.close()
@@ -226,3 +233,41 @@ def board(db_path, episode_plan_getter, project=None):
             "items": [x for x in tickets if x.get("editor") == name],
         })
     return {"editors": editors, "tickets": tickets, "plan_size": len(plan)}
+
+def get_link(db_path, project):
+    con = _conn(db_path)
+    try:
+        r = con.execute("SELECT url FROM revision_links WHERE project = ?",
+                        (project,)).fetchone()
+        return (r["url"] if r else "") or ""
+    except Exception:
+        return ""
+    finally:
+        con.close()
+
+
+def set_link(db_path, project, url):
+    con = _conn(db_path)
+    try:
+        con.execute(
+            "INSERT INTO revision_links (project, url, updated_at) VALUES (?,?,?) "
+            "ON CONFLICT(project) DO UPDATE SET url = excluded.url, "
+            "updated_at = excluded.updated_at",
+            (project, url or "", _now()))
+        con.commit()
+        return True
+    except Exception:
+        return False
+    finally:
+        con.close()
+
+
+def all_links(db_path):
+    con = _conn(db_path)
+    try:
+        return {r["project"]: (r["url"] or "")
+                for r in con.execute("SELECT project, url FROM revision_links")}
+    except Exception:
+        return {}
+    finally:
+        con.close()

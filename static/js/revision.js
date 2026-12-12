@@ -88,6 +88,9 @@
       +   '<div class="rev-card-title" onclick="revJump(this)" data-name="' + esc(name) + '" '
       +     'title="点击跳到首页该项目卡片" style="cursor:pointer">' + esc(name) + '</div>'
       +   badge
+      +   '<button class="rev-link-btn' + (p.rev_link ? ' has' : '') + '" onclick="revOpenLink(this)" data-name="' + esc(name) + '" '
+      +     'title="' + (p.rev_link ? '打开修改链接' : '填写修改链接') + '">'
+      +     (p.rev_link ? '🔗 修改链接' : '🔗 填链接') + '</button>'
       +   '<button class="rev-fenji-btn' + (open ? ' on' : '') + '" '
       +     'onclick="revToggleFenji(this)" data-name="' + esc(name) + '">📋 分集'
       +     (open ? ' ▴' : ' ▾') + '</button>'
@@ -388,6 +391,186 @@
   }
 
   window.revCopyHost = copyHost;
+
+  // 项目改成「修改中」时弹出：选要改的集 + 填修改链接
+  function openRevisionPicker(pname){
+    return new Promise(function(resolve){
+      api2('GET', '/api/revisions/project_plan/' + encodeURIComponent(pname))
+        .then(function(d){
+          var plan = (d && d.plan) || {};
+          var epst = (d && d.ep_status) || {};
+          var curLink = (d && d.link) || '';
+          var keys = Object.keys(plan).filter(function(k){ return /^\d+$/.test(k); })
+            .map(Number).sort(function(a, b){ return a - b; });
+          var picked = {};
+
+          var host = document.createElement('div');
+          host.id = 'revPickerHost';
+          host.className = 'rev-modal-mask';
+          host.innerHTML = '<div class="rev-modal" style="width:min(680px,94vw)" '
+            + 'onclick="event.stopPropagation()">'
+            + '<div class="rev-modal-hd">标记修改 · ' + esc(pname)
+            +   '<button class="rev-x" onclick="revPickerClose(0)">×</button></div>'
+            + '<div class="rev-form">'
+            +   '<label>修改链接（分秒帧审核页等）</label>'
+            +   '<input id="revPickLink" value="' + esc(curLink) + '" placeholder="https://app.mediatrack.cn/...">'
+            +   '<label style="margin-top:12px">勾选需要修改的集</label>'
+            +   '<div class="rev-eps-tools" style="margin:8px 0">'
+            +     '<button class="rev-mini" onclick="revPickAllIn(1)">全选</button>'
+            +     '<button class="rev-mini" onclick="revPickAllIn(0)">清空</button>'
+            +     '<span class="rev-picked">已选 <b id="revPickCnt">0</b> 集</span>'
+            +   '</div>'
+            +   '<div class="rev-eps-grid" id="revPickGrid">'
+            +     keys.map(function(ep){
+                    var rec = epst[String(ep)];
+                    var cls = 'rev-ep' + (rec ? ((rec.status === 'submitted' || rec.status === 'verified') ? ' st-sub' : ' st-open') : '');
+                    return '<div class="' + cls + '" data-ep="' + ep + '" '
+                      + 'onclick="revPickOne(this,' + ep + ')">'
+                      + '<span class="rev-ep-n">' + ep + '</span>'
+                      + '<span class="rev-ep-e">' + esc(plan[String(ep)] || '—') + '</span>'
+                      + (rec ? ('<span class="rev-ep-flag">' + ((rec.status === 'submitted' || rec.status === 'verified') ? '已修改' : '待改') + '</span>') : '')
+                      + '</div>';
+                  }).join('')
+            +   '</div>'
+            + '</div>'
+            + '<div class="rev-modal-ft">'
+            +   '<button class="rev-btn" onclick="revPickerClose(0)">取消</button>'
+            +   '<button class="rev-btn ok" onclick="revPickerOk()">确定</button>'
+            + '</div></div>';
+          document.body.appendChild(host);
+          host.addEventListener('click', function(ev){
+            if(ev.target === host) revPickerClose(0);
+          });
+
+          window.__revPick = {
+            name: pname, plan: plan, picked: {},
+            done: function(ok){ resolve(ok); }
+          };
+        }).catch(function(){ resolve(false); });
+    });
+  }
+
+  function pickOne(node, ep){
+    var st = window.__revPick;
+    if(!st) return;
+    if(st.picked[ep]) delete st.picked[ep];
+    else st.picked[ep] = true;
+    node.classList.toggle('on', !!st.picked[ep]);
+    var c = document.getElementById('revPickCnt');
+    if(c) c.textContent = Object.keys(st.picked).length;
+  }
+
+  function pickAllIn(on){
+    var st = window.__revPick;
+    if(!st) return;
+    st.picked = {};
+    document.querySelectorAll('#revPickGrid .rev-ep').forEach(function(n){
+      var ep = parseInt(n.getAttribute('data-ep'), 10);
+      if(on && ep && !n.classList.contains('st-open') && !n.classList.contains('st-sub')){
+        st.picked[ep] = true;
+        n.classList.add('on');
+      } else if(!on){
+        n.classList.remove('on');
+      }
+    });
+    var c = document.getElementById('revPickCnt');
+    if(c) c.textContent = Object.keys(st.picked).length;
+  }
+
+  function pickerClose(ok){
+    var st = window.__revPick;
+    var host = document.getElementById('revPickerHost');
+    if(host) host.remove();
+    window.__revPick = null;
+    if(st) st.done(!!ok);
+  }
+
+  function pickerOk(){
+    var st = window.__revPick;
+    if(!st){ pickerClose(0); return; }
+    var linkEl = document.getElementById('revPickLink');
+    var link = linkEl ? (linkEl.value || '').trim() : '';
+    var eps = Object.keys(st.picked).map(Number);
+    var name = st.name, plan = st.plan;
+
+    var jobs = [];
+    if(link){
+      jobs.push(api2('POST', '/api/revisions/link/' + encodeURIComponent(name), { url: link }));
+    }
+    if(eps.length){
+      var editors = {};
+      eps.forEach(function(ep){ editors[String(ep)] = plan[String(ep)] || ''; });
+      jobs.push(api2('POST', '/api/revisions/batch', {
+        project: name, episodes: eps, editors: editors, issue: ''
+      }));
+    }
+    if(!jobs.length){ pickerClose(1); return; }
+
+    Promise.all(jobs).then(function(){
+      if(window.toast) toast('已保存' + (eps.length ? ('，' + eps.length + ' 集标记为待改') : '修改链接'), 'success', 2600);
+      pickerClose(1);
+      if(window.revLoad) window.revLoad();
+    }).catch(function(){
+      if(window.toast) toast('保存失败', 'error');
+      pickerClose(0);
+    });
+  }
+
+  window.revOpenRevisionPicker = openRevisionPicker;
+  window.revPickOne = pickOne;
+  window.revPickAllIn = pickAllIn;
+  window.revPickerClose = pickerClose;
+  window.revPickerOk = pickerOk;
+
+
+  // 修改链接：没填过就填，填过就打开
+  function openLink(btn){
+    var name = btn.getAttribute('data-name');
+    var proj = (S.data || []).find(function(x){ return x.name === name; }) || {};
+    var cur = proj.rev_link || '';
+    if(cur){
+      window.open(cur, '_blank');
+      return;
+    }
+    var url = prompt('填写「' + name + '」的修改链接（分秒帧审核页等）', 'https://app.mediatrack.cn/');
+    if(url === null) return;
+    url = (url || '').trim();
+    if(!url) return;
+    api2('POST', '/api/revisions/link/' + encodeURIComponent(name), { url: url })
+      .then(function(d){
+        if(d && d.ok){
+          proj.rev_link = url;
+          btn.textContent = '🔗 修改链接';
+          btn.classList.add('has');
+          btn.title = '打开修改链接';
+          if(window.toast) toast('链接已保存', 'success', 1500);
+        } else if(window.toast){
+          toast((d && d.message) || '保存失败', 'error');
+        }
+      });
+  }
+
+  // 改口令
+  function changePasscode(){
+    api2('GET', '/api/revisions/passcode').then(function(d){
+      var cur = (d && d.passcode) || '';
+      var np = prompt('当前团队口令：' + cur + '\n\n输入新口令（至少 2 位）', '');
+      if(np === null) return;
+      np = (np || '').trim();
+      if(np.length < 2){ if(window.toast) toast('口令至少 2 位', 'warning'); return; }
+      api2('POST', '/api/revisions/passcode', { passcode: np }).then(function(r){
+        if(r && r.ok){
+          if(window.toast) toast('口令已改为：' + np, 'success', 3000);
+        } else if(window.toast){
+          toast((r && r.message) || '修改失败', 'error');
+        }
+      });
+    });
+  }
+
+  window.revOpenLink = openLink;
+  window.revChangePasscode = changePasscode;
+
 
   window.revLoad = load;
   window.revFilter = revFilter;

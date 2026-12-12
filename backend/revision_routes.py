@@ -185,6 +185,10 @@ def register_routes(app, db):
                              "issue": it.get("issue") or "",
                              "editor": it.get("editor") or ""}
 
+        try:
+            _links_all = R.all_links(db_path)
+        except Exception:
+            _links_all = {}
         for r in rows:
             st = str(r["custom_status"] or "").strip()
             if st not in IN_PROGRESS:
@@ -211,6 +215,7 @@ def register_routes(app, db):
                 "rev_submitted": s["submitted"],
                 "rev_verified": s["verified"],
                 "ep_status": ep_stat.get(r["name"], {}),
+                "rev_link": _links_all.get(r["name"], ""),
             })
         # 欠修改的排前面
         out.sort(key=lambda x: (-(x["rev_open"] + x["rev_submitted"]), x["name"]))
@@ -251,6 +256,72 @@ def register_routes(app, db):
             made += 1
         return _ok(created=made, skipped=skipped)
 
+    # ---------- 单项目分集分配（状态改「修改中」时弹窗用） ----------
+    @app.route("/api/revisions/project_plan/<path:project>")
+    def rev_project_plan(project):
+        import sqlite3 as _sq
+        plan = {}
+        try:
+            con = _sq.connect(db_path, timeout=10)
+            con.row_factory = _sq.Row
+            try:
+                r = con.execute("SELECT episode_plan FROM projects WHERE name = ?",
+                                (project,)).fetchone()
+            finally:
+                con.close()
+            if r and r["episode_plan"]:
+                pj = json.loads(r["episode_plan"])
+                if isinstance(pj, dict):
+                    plan = pj
+        except Exception as e:
+            print("[rev] 读分集分配失败:", e)
+        # 已有的修改单状态
+        ep_st = {}
+        for it in R.list_items(db_path, project=project):
+            ep = it.get("episode")
+            if ep is not None:
+                s = it.get("status")
+                if ep not in ep_st or s in ("open", "rework"):
+                    ep_st[str(ep)] = {"id": it.get("id"), "status": s}
+        return _ok(project=project, plan=plan,
+                   ep_status=ep_st, link=R.get_link(db_path, project))
+
+    # ---------- 项目修改链接 ----------
+    @app.route("/api/revisions/link/<path:project>", methods=["GET", "POST"])
+    def rev_link(project):
+        if request.method == "GET":
+            return _ok(project=project, url=R.get_link(db_path, project))
+        d = request.get_json(silent=True) or {}
+        url = (d.get("url") or "").strip()
+        R.set_link(db_path, project, url)
+        return _ok(project=project, url=url)
+
+    @app.route("/api/revisions/links")
+    def rev_links():
+        return _ok(links=R.all_links(db_path))
+
+    # ---------- 修改口令 ----------
+    @app.route("/api/revisions/passcode", methods=["GET", "POST"])
+    def rev_passcode():
+        if request.method == "GET":
+            pc = _get_passcode()
+            return _ok(passcode=pc, is_default=(pc == "1234"))
+        d = request.get_json(silent=True) or {}
+        new = (d.get("passcode") or "").strip()
+        old = (d.get("old") or "").strip()
+        if old and old != _get_passcode():
+            return _err("\u539f\u53e3\u4ee4\u4e0d\u5bf9")
+        if len(new) < 2:
+            return _err("\u53e3\u4ee4\u81f3\u5c11 2 \u4f4d")
+        try:
+            p = _auth_file()
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"passcode": new}, f, ensure_ascii=False, indent=1)
+            return _ok(passcode=new)
+        except Exception as e:
+            return _err("\u4fdd\u5b58\u5931\u8d25: %s" % e, 500)
+
     # ---------- 剪辑师登录 ----------
     def _auth_file():
         return os.path.join(os.path.dirname(db_path), "revision_auth.json")
@@ -266,7 +337,7 @@ def register_routes(app, db):
                     return pc
         except Exception:
             pass
-        return "vh1234"
+        return "1234"
 
     @app.route("/api/revisions/login", methods=["POST"])
     def rev_login():
@@ -319,6 +390,9 @@ def register_routes(app, db):
     @app.route("/api/revisions/my/<path:editor>")
     def rev_my(editor):
         items = R.list_items(db_path, editor=editor)
+        links = R.all_links(db_path)
+        for it in items:
+            it["project_link"] = links.get(it.get("project"), "")
         return _ok(items=items, editor=editor)
 
     @app.route("/api/revisions/editors")
@@ -417,9 +491,9 @@ body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
 .login h2{font-size:17px;margin:0 0 4px;font-weight:600}
 .login p{font-size:12px;color:#86868b;margin:0 0 18px;line-height:1.6}
 .login label{font-size:12px;color:#86868b;display:block;margin:12px 0 5px}
-.login select,.login input{width:100%;padding:10px 12px;border:1px solid #d2d2d7;
+.login input{width:100%;padding:10px 12px;border:1px solid #d2d2d7;
   border-radius:9px;font-size:14px;font-family:inherit;outline:none}
-.login select:focus,.login input:focus{border-color:#0071e3}
+.login input:focus{border-color:#0071e3}
 .login .btn{width:100%;margin-top:20px;padding:11px;border:0;border-radius:9px;
   background:#0071e3;color:#fff;font-size:14px;cursor:pointer;font-family:inherit}
 .login .btn:disabled{opacity:.5}
@@ -453,7 +527,8 @@ body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
   <h2>登录</h2>
   <p>输入团队口令后，只能看到你自己的修改任务。</p>
   <label>你的名字</label>
-  <select id="who" onchange="checkReady()"><option value="">请选择</option></select>
+  <input id="who" placeholder="输入你的名字（和团队表一致）" oninput="checkReady()"
+         onkeydown="if(event.key==='Enter')doLogin()">
   <label>团队口令</label>
   <input id="pwd" type="password" placeholder="向管理员索取" oninput="checkReady()"
          onkeydown="if(event.key==='Enter')doLogin()">
@@ -475,15 +550,9 @@ function checkReady(){
   el('btnLogin').disabled = !(el('who').value && el('pwd').value);
 }
 function loadEditors(){
-  api2('GET','/api/revisions/editors').then(function(d){
-    var s=el('who');
-    (d.editors||[]).forEach(function(n){
-      var o=document.createElement('option'); o.value=n; o.textContent=n; s.appendChild(o);
-    });
-    var saved=localStorage.getItem('rev_me_name');
-    if(saved) s.value=saved;
-    checkReady();
-  });
+  var saved=localStorage.getItem('rev_me_name');
+  if(saved) el('who').value=saved;
+  checkReady();
 }
 function doLogin(){
   var name=el('who').value, pwd=el('pwd').value;
@@ -533,6 +602,7 @@ function load(){
         +   '<div><span class="ep">第 '+esc(it.episode)+' 集</span>'
         +     '<span class="tag '+it.status+'">'+(canSubmit?'待改':'已修改')+'</span></div>'
         +   (it.issue?('<div style="font-size:12px;color:#86868b;margin-top:4px">'+esc(it.issue)+'</div>'):'')
+        +   (it.project_link?('<div style="margin-top:6px"><a href="'+esc(it.project_link)+'" target="_blank" style="font-size:12px;color:#0071e3;text-decoration:none">🔗 打开修改链接</a></div>'):'')
         + '</div>'
         + (canSubmit? '<button class="btn2" onclick="submitOne('+it.id+',this)">改完了</button>' : '<span style="font-size:12px;color:#e65100">待确认</span>')
         + '</div>';

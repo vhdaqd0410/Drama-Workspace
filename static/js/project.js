@@ -135,6 +135,19 @@ async function onStatusChange(pname, sel){
   const pnameEsc = pname.replace(/'/g,"\\'");
   const _oldStatus = sel.getAttribute('data-prev') || '';
 
+  // 改成「修改中」：弹出集数选择 + 修改链接，取消则不改状态
+  if(newStatus === '修改中' && typeof window.revOpenRevisionPicker === 'function'){
+    sel.disabled = true;
+    var _okPick = false;
+    try{ _okPick = await window.revOpenRevisionPicker(pname); }catch(_e){ _okPick = false; }
+    sel.disabled = false;
+    if(!_okPick){
+      try{ sel.value = _oldStatus; }catch(_e2){}
+      toast('已取消，状态未修改', 'info');
+      return;
+    }
+  }
+
   // 改为「待交付」：先让用户选交付模板（不同部门/项目模板不一样），
   // 用户取消则不改状态（回退下拉选中值）。
   var _deliveryTpl = null;
