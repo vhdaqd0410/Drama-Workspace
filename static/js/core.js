@@ -1794,7 +1794,7 @@ function projectCardHTML(p){
     // 项目在制作部换了位置时，手动重定位入口（保底）
     openBtns += `<button class="btn btn-sm" onclick="relocateProduction('${pname}')" title="修改该项目在制作部的位置（路径失效时可手动指定）">📍 重新定位</button>`;
   }
-  openBtns += `<button class="btn btn-sm" onclick="refreshProjectStatus('${pname}', this)" title="扫描目录刷新进度">🔄 刷新</button>`;
+  // 底部不再放「刷新」：卡片上方已有「🔄 刷新进度」按钮，同一功能不重复
 
   if (status === '修改中') {
 
