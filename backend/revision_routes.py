@@ -286,6 +286,40 @@ def register_routes(app, db):
         return _ok(project=project, plan=plan,
                    ep_status=ep_st, link=R.get_link(db_path, project))
 
+    # ---------- 按项目汇总（首页卡片角标用） ----------
+    @app.route("/api/revisions/by_project")
+    def rev_by_project():
+        """返回 {项目: {open, submitted, total, episodes:[...]}}，供卡片角标与分集标记。"""
+        out = {}
+        try:
+            items = R.list_items(db_path)
+        except Exception as e:
+            return _err("读取修改单失败: %s" % e, 500)
+        for it in items:
+            p = it.get("project")
+            if not p:
+                continue
+            d = out.setdefault(p, {"open": 0, "submitted": 0, "total": 0,
+                                   "episodes": {}, "link": ""})
+            s = it.get("status")
+            d["total"] += 1
+            if s in ("open", "rework"):
+                d["open"] += 1
+            elif s in ("submitted", "verified"):
+                d["submitted"] += 1
+            ep = it.get("episode")
+            if ep is not None:
+                old = d["episodes"].get(str(ep))
+                if old is None or s in ("open", "rework"):
+                    d["episodes"][str(ep)] = s
+        try:
+            for k, v in R.all_links(db_path).items():
+                if k in out:
+                    out[k]["link"] = v
+        except Exception:
+            pass
+        return _ok(projects=out)
+
     # ---------- 短链解析 ----------
     @app.route("/api/revisions/resolve_link", methods=["POST"])
     def rev_resolve_link():

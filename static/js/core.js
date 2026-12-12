@@ -1605,6 +1605,46 @@ function getDeptStyle(dept){
   return 'background:#f0f0f5;color:#555;border:1px solid #e0e0e0';
 }
 
+// ===== 修改单角标：卡片上显示待改/已修改数量 =====
+var _revSumCache = { data: null, ts: 0 };
+
+function loadRevBadges(force){
+  var now = Date.now();
+  if(!force && _revSumCache.data && (now - _revSumCache.ts) < 20000){
+    paintRevBadges(_revSumCache.data);
+    return Promise.resolve();
+  }
+  var opt = { method: 'GET', headers: {} };
+  var tk = (window.WB && WB.apiKey) || '';
+  if(tk) opt.headers['X-API-KEY'] = tk;
+  return fetch('/api/revisions/by_project', opt)
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      var m = (d && d.projects) || {};
+      _revSumCache = { data: m, ts: Date.now() };
+      paintRevBadges(m);
+      return m;
+    })
+    .catch(function(){ return null; });
+}
+
+function paintRevBadges(map){
+  var nodes = document.querySelectorAll('.card-rev-badge');
+  for(var i = 0; i < nodes.length; i++){
+    var nm = nodes[i].getAttribute('data-rev-for') || '';
+    var d = map[nm];
+    if(!d || (!d.open && !d.submitted)){ nodes[i].innerHTML = ''; continue; }
+    var html = '';
+    if(d.open) html += '<span class="crb open" title="' + d.open + ' 集待改">🔧 ' + d.open + '</span>';
+    if(d.submitted) html += '<span class="crb done" title="' + d.submitted + ' 集已修改">✅ ' + d.submitted + '</span>';
+    nodes[i].innerHTML = html;
+  }
+}
+
+// 供修改面板保存后立即刷新角标
+window.loadRevBadges = loadRevBadges;
+window.paintRevBadges = paintRevBadges;
+
 function projectCardHTML(p){
   const badge=getBadge(p.custom_status);
   const _st=p.custom_status||'';
@@ -1699,7 +1739,7 @@ function projectCardHTML(p){
   return`<div class="card">
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
-      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${p.name}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
+      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${p.name}</span><span class="card-rev-badge" data-rev-for="${pnameAttr}"></span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
       <div class="card-meta-line">${dept}${month}${(() => {
   const cur = p.custom_status || '';
   const optsHtml = WF_STATUS_OPTIONS.map(o =>
@@ -2344,6 +2384,9 @@ function renderDashboard(){
     container.innerHTML=sectionHTML;
   }
 
+  // 卡片渲染完补齐修改单角标（异步，不阻塞渲染）
+  try{ loadRevBadges(); }catch(_){}
+
   // 状态变更后重排：若存在"刚修改状态的项目"，渲染完成后定位并高亮它（无需手动寻找）
   if(window._lastStatusChanged){
     var _name = window._lastStatusChanged;
@@ -2514,3 +2557,5 @@ function toggleSection(key){
   if(arrow)arrow.textContent=block.classList.contains('section-collapsed')?'▶':'▼';
 }
 
+// 页面就绪后先拉一次角标
+try{ setTimeout(function(){ loadRevBadges(); }, 1500); }catch(_){}
