@@ -206,6 +206,25 @@ function renderEpisodesGrid(projectName, data){
   }catch(_){}
 
   const presentSet = new Set(present);
+
+  // 每个剪辑师手上有哪些集要改（供格子里括号标注）
+  const editorRevMap = {};
+  try{
+    for(const k in revSt){
+      const s = revSt[k];
+      if(s !== 'open' && s !== 'rework' && s !== 'submitted' && s !== 'verified') continue;
+      var ed2 = editorPlan[String(k)] || editorPlan[k] || '';
+      if(!ed2) continue;
+      (editorRevMap[ed2] = editorRevMap[ed2] || { open: [], done: [] });
+      if(s === 'open' || s === 'rework') editorRevMap[ed2].open.push(Number(k));
+      else editorRevMap[ed2].done.push(Number(k));
+    }
+    for(const k in editorRevMap){
+      editorRevMap[k].open.sort((a,b)=>a-b);
+      editorRevMap[k].done.sort((a,b)=>a-b);
+    }
+  }catch(_){}
+
   const cells = [];
 
   for (let i = 1; i <= total; i++) {
@@ -219,7 +238,25 @@ function renderEpisodesGrid(projectName, data){
     const title = (isPresent ? '已输出' : '未输出')
       + (creator ? ' · ' + creator : '') + revLabel
       + ' ｜ 单击勾选要改的集，双击打开文件';
-    const creatorHtml = creator ? `<div class="card-ep-creator" title="${htm(creator)}">${htm(creator)}</div>` : '';
+    let revNote = '';
+    if(creator && editorRevMap[creator]){
+      const info = editorRevMap[creator];
+      const fmt = arr => {
+        const out = []; let st = arr[0], prev = arr[0];
+        for(let m = 1; m < arr.length; m++){
+          if(arr[m] === prev + 1){ prev = arr[m]; continue; }
+          out.push(st === prev ? String(st) : (st + '-' + prev));
+          st = prev = arr[m];
+        }
+        out.push(st === prev ? String(st) : (st + '-' + prev));
+        return out.join(',');
+      };
+      if(info.open.length) revNote = `<span class="ep-rev-note open">(${fmt(info.open)})</span>`;
+      else if(info.done.length) revNote = `<span class="ep-rev-note done">(${fmt(info.done)})</span>`;
+    }
+    const creatorHtml = creator
+      ? `<div class="card-ep-creator" title="${htm(creator)}">${htm(creator)}${revNote}</div>`
+      : '';
     cells.push(`
       <div class="${cls}" data-ep="${i}" data-proj="${htm(projectName)}" title="${htm(title)}"
            onclick="toggleCardEp(this, '${jsq(projectName)}', ${i})"

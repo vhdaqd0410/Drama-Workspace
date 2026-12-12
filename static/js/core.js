@@ -1756,7 +1756,6 @@ function projectCardHTML(p){
     // 项目在制作部换了位置时，手动重定位入口（保底）
     openBtns += `<button class="btn btn-sm" onclick="relocateProduction('${pname}')" title="修改该项目在制作部的位置（路径失效时可手动指定）">📍 重新定位</button>`;
   }
-  openBtns += `<button class="btn btn-sm" onclick="toggleEpisodesPanel('${pname}', this)">📺 分集</button>`;
   openBtns += `<button class="btn btn-sm" onclick="refreshProjectStatus('${pname}', this)" title="扫描目录刷新进度">🔄 刷新</button>`;
 
   if (status === '修改中') {
@@ -1779,7 +1778,8 @@ function projectCardHTML(p){
     `<option value="${o.v}" ${o.v===cur?'selected':''}>${o.label}</option>`
   ).join('');
   return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
-    + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleCardDetail('${jsq(p.name)}', this)" title="展开/收起每一集的详情">📋 分集详情</button>`;
+    + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleEpisodesPanel('${jsq(p.name)}', this)" title="展开/收起分集面板">📺 分集</button>`
+    + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleCardDetail('${jsq(p.name)}', this)" title="展开/收起每一集的输出明细">📋 分集详情</button>`;
 })()}</div>
     </div>
     ${workflowHTML(p.custom_status)}
