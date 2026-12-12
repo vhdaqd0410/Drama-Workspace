@@ -251,6 +251,70 @@ def register_routes(app, db):
             made += 1
         return _ok(created=made, skipped=skipped)
 
+    # ---------- 剪辑师登录 ----------
+    def _auth_file():
+        return os.path.join(os.path.dirname(db_path), "revision_auth.json")
+
+    def _get_passcode():
+        try:
+            p = _auth_file()
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                pc = str(d.get("passcode") or "").strip()
+                if pc:
+                    return pc
+        except Exception:
+            pass
+        return "vh1234"
+
+    @app.route("/api/revisions/login", methods=["POST"])
+    def rev_login():
+        d = request.get_json(silent=True) or {}
+        name = (d.get("name") or "").strip()
+        pwd = (d.get("passcode") or "").strip()
+        if not name:
+            return _err("请选择你的名字")
+        if not pwd:
+            return _err("请输入口令")
+        if pwd != _get_passcode():
+            return _err("口令不对")
+        # 名字必须在名单里
+        import sqlite3 as _sq
+        names = set()
+        try:
+            con = _sq.connect(db_path, timeout=10)
+            try:
+                for (nm,) in con.execute("SELECT name FROM team_members"):
+                    if nm:
+                        names.add(str(nm).strip())
+            finally:
+                con.close()
+        except Exception:
+            pass
+        try:
+            con = _sq.connect(db_path, timeout=10)
+            try:
+                rows = con.execute(
+                    "SELECT episode_plan FROM projects "
+                    "WHERE episode_plan IS NOT NULL AND episode_plan != ''").fetchall()
+            finally:
+                con.close()
+            for (raw,) in rows:
+                try:
+                    pj = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(pj, dict):
+                    for v in pj.values():
+                        if v:
+                            names.add(str(v).strip())
+        except Exception:
+            pass
+        if name not in names:
+            return _err("名单里没有这个人，请联系管理员")
+        return _ok(name=name)
+
     # ---------- 剪辑师侧（内网访问） ----------
     @app.route("/api/revisions/my/<path:editor>")
     def rev_my(editor):
@@ -343,69 +407,134 @@ body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
 .hd{position:sticky;top:0;background:#fff;border-bottom:1px solid #e5e5ea;
     padding:14px 18px;display:flex;align-items:center;gap:12px;z-index:10}
 .hd h1{font-size:16px;margin:0;font-weight:600;flex:1}
-select,button{font-family:inherit;font-size:13px}
-select{padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;background:#fff}
+.who{font-size:13px;color:#0071e3;font-weight:600}
+.out{border:1px solid #d2d2d7;background:#fff;border-radius:8px;padding:5px 12px;
+     font-size:12px;cursor:pointer;color:#1d1d1f;font-family:inherit}
 .wrap{max-width:720px;margin:0 auto;padding:16px}
-.tip{background:#fff;border-radius:12px;padding:16px;color:#86868b;font-size:13px;line-height:1.6}
+/* 登录 */
+.login{background:#fff;border-radius:14px;padding:26px 22px;max-width:380px;
+  margin:60px auto;box-shadow:0 4px 20px rgba(0,0,0,.07)}
+.login h2{font-size:17px;margin:0 0 4px;font-weight:600}
+.login p{font-size:12px;color:#86868b;margin:0 0 18px;line-height:1.6}
+.login label{font-size:12px;color:#86868b;display:block;margin:12px 0 5px}
+.login select,.login input{width:100%;padding:10px 12px;border:1px solid #d2d2d7;
+  border-radius:9px;font-size:14px;font-family:inherit;outline:none}
+.login select:focus,.login input:focus{border-color:#0071e3}
+.login .btn{width:100%;margin-top:20px;padding:11px;border:0;border-radius:9px;
+  background:#0071e3;color:#fff;font-size:14px;cursor:pointer;font-family:inherit}
+.login .btn:disabled{opacity:.5}
+.err{color:#c62828;font-size:12px;margin-top:12px;min-height:16px}
+/* 任务卡 */
 .card{background:#fff;border-radius:12px;padding:14px 16px;margin-bottom:10px;
       border:1px solid #e5e5ea;display:flex;gap:12px;align-items:flex-start}
-.dot{width:8px;height:8px;border-radius:50%;margin-top:7px;flex:0 0 auto}
-.dot.red{background:#ff3b30}.dot.orange{background:#ff9500}.dot.gray{background:#c7c7cc}
+.dot{width:8px;height:8px;border-radius:50%;margin-top:7px;flex:0 0 auto;background:#ff3b30}
+.dot.sub{background:#ff9500}
 .body{flex:1;min-width:0}
 .proj{font-size:13px;color:#86868b;margin-bottom:3px}
 .ep{font-size:15px;font-weight:600;margin-right:8px}
-.issue{font-size:14px;line-height:1.5;margin:4px 0 6px}
-.meta{font-size:12px;color:#86868b}
 .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;margin-left:6px}
 .tag.open{background:#ffe5e5;color:#c62828}
 .tag.rework{background:#ffe0e0;color:#c62828}
 .tag.submitted{background:#fff3e0;color:#e65100}
-.tag.verified{background:#e8f5e9;color:#2e7d32}
-.btn{border:0;background:#0071e3;color:#fff;padding:7px 16px;border-radius:8px;cursor:pointer}
-.btn:disabled{opacity:.5;cursor:default}
-.btn.ghost{background:#f5f5f7;color:#1d1d1f;border:1px solid #d2d2d7}
+.btn2{border:0;background:#0071e3;color:#fff;padding:8px 18px;border-radius:9px;
+  cursor:pointer;font-size:13px;font-family:inherit;flex:0 0 auto}
+.btn2:disabled{opacity:.5;cursor:default}
 .empty{text-align:center;color:#86868b;padding:60px 20px;font-size:14px}
+.hint{font-size:12px;color:#a1a1a6;text-align:center;margin-top:14px}
 </style></head><body>
 <div class="hd">
   <h1>我的修改任务</h1>
-  <select id="who" onchange="load()"><option value="">选择你的名字</option></select>
+  <span class="who" id="whoLabel"></span>
+  <button class="out" id="btnOut" style="display:none" onclick="logout()">退出</button>
 </div>
-<div class="wrap" id="list"><div class="tip">请先在右上角选择你的名字。</div></div>
+<div class="wrap" id="list"></div>
+
+<div class="login" id="loginBox">
+  <h2>登录</h2>
+  <p>输入团队口令后，只能看到你自己的修改任务。</p>
+  <label>你的名字</label>
+  <select id="who" onchange="checkReady()"><option value="">请选择</option></select>
+  <label>团队口令</label>
+  <input id="pwd" type="password" placeholder="向管理员索取" oninput="checkReady()"
+         onkeydown="if(event.key==='Enter')doLogin()">
+  <div class="err" id="err"></div>
+  <button class="btn" id="btnLogin" onclick="doLogin()" disabled>进入</button>
+</div>
+
 <script>
 var CUR = '';
 function el(id){return document.getElementById(id)}
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function api2(m,u,b){
+  var o={method:m,headers:{'Content-Type':'application/json'}};
+  if(b) o.body=JSON.stringify(b);
+  return fetch(u,o).then(function(r){return r.json()});
+}
+function checkReady(){
+  el('btnLogin').disabled = !(el('who').value && el('pwd').value);
+}
 function loadEditors(){
-  fetch('/api/revisions/editors').then(function(r){return r.json()}).then(function(d){
+  api2('GET','/api/revisions/editors').then(function(d){
     var s=el('who');
     (d.editors||[]).forEach(function(n){
       var o=document.createElement('option'); o.value=n; o.textContent=n; s.appendChild(o);
     });
-    var saved=localStorage.getItem('rev_editor');
-    if(saved){ s.value=saved; CUR=saved; load(); }
+    var saved=localStorage.getItem('rev_me_name');
+    if(saved) s.value=saved;
+    checkReady();
   });
 }
+function doLogin(){
+  var name=el('who').value, pwd=el('pwd').value;
+  if(!name||!pwd) return;
+  el('btnLogin').disabled=true; el('btnLogin').textContent='登录中…'; el('err').textContent='';
+  api2('POST','/api/revisions/login',{name:name,passcode:pwd}).then(function(d){
+    if(d && d.ok){
+      CUR=name;
+      localStorage.setItem('rev_me_name', name);
+      el('loginBox').style.display='none';
+      el('whoLabel').textContent=name;
+      el('btnOut').style.display='';
+      load();
+    } else {
+      el('err').textContent=(d && d.message)||'登录失败';
+      el('btnLogin').disabled=false; el('btnLogin').textContent='进入';
+    }
+  }).catch(function(e){
+    el('err').textContent='网络错误：'+e;
+    el('btnLogin').disabled=false; el('btnLogin').textContent='进入';
+  });
+}
+function logout(){
+  localStorage.removeItem('rev_me_name');
+  CUR='';
+  el('whoLabel').textContent='';
+  el('btnOut').style.display='none';
+  el('loginBox').style.display='';
+  el('pwd').value='';
+  el('list').innerHTML='';
+  checkReady();
+}
 function load(){
-  CUR = el('who').value;
-  if(!CUR){ el('list').innerHTML='<div class="tip">请先在右上角选择你的名字。</div>'; return; }
-  localStorage.setItem('rev_editor', CUR);
-  fetch('/api/revisions/my/'+encodeURIComponent(CUR)).then(function(r){return r.json()}).then(function(d){
+  if(!CUR) return;
+  api2('GET','/api/revisions/my/'+encodeURIComponent(CUR)).then(function(d){
     var items=(d.items||[]).filter(function(x){return x.status!=='verified'});
-    if(!items.length){ el('list').innerHTML='<div class="empty">🎉 你手上没有待处理的修改</div>'; return; }
+    if(!items.length){
+      el('list').innerHTML='<div class="empty">🎉 你手上没有待处理的修改</div>';
+      return;
+    }
     el('list').innerHTML = items.map(function(it){
-      var canSubmit = (it.status==='open'||it.status==='rework');
+      var canSubmit=(it.status==='open'||it.status==='rework');
       return '<div class="card">'
-        + '<span class="dot '+(canSubmit?'red':'orange')+'"></span>'
+        + '<span class="dot'+(canSubmit?'':' sub')+'"></span>'
         + '<div class="body">'
         +   '<div class="proj">'+esc(it.project)+'</div>'
         +   '<div><span class="ep">第 '+esc(it.episode)+' 集</span>'
-        +     '<span class="tag '+it.status+'">'+esc(it.status_label)+'</span></div>'
-        +   '<div class="issue">'+esc(it.issue||'（未填写问题描述）')+'</div>'
-        +   '<div class="meta">'+(it.deadline?('截止 '+esc(it.deadline)+'　'):'')
-        +     (it.rework_count?('已返工 '+it.rework_count+' 次'):'')+'</div>'
-        +   (it.link?('<div class="meta" style="margin-top:4px">参考：<a href="'+esc(it.link)+'" target="_blank">'+esc(it.link)+'</a></div>'):'')
+        +     '<span class="tag '+it.status+'">'+(canSubmit?'待改':'已修改')+'</span></div>'
+        +   (it.issue?('<div style="font-size:12px;color:#86868b;margin-top:4px">'+esc(it.issue)+'</div>'):'')
         + '</div>'
-        + (canSubmit? '<button class="btn" onclick="submitOne('+it.id+',this)">标记已改完</button>' : '<span class="meta">等待验收</span>')
+        + (canSubmit? '<button class="btn2" onclick="submitOne('+it.id+',this)">改完了</button>' : '<span style="font-size:12px;color:#e65100">待确认</span>')
         + '</div>';
     }).join('');
   });
@@ -414,8 +543,8 @@ function submitOne(id, btn){
   btn.disabled=true; btn.textContent='提交中…';
   fetch('/api/revisions/'+id+'/submit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
     .then(function(r){return r.json()}).then(function(d){
-      if(d.ok){ load(); } else { btn.disabled=false; btn.textContent='标记已改完'; alert(d.message||'提交失败'); }
-    }).catch(function(e){ btn.disabled=false; btn.textContent='标记已改完'; alert('提交失败: '+e); });
+      if(d.ok){ load(); } else { btn.disabled=false; btn.textContent='改完了'; alert(d.message||'提交失败'); }
+    }).catch(function(e){ btn.disabled=false; btn.textContent='改完了'; alert('提交失败: '+e); });
 }
 loadEditors();
 </script></body></html>"""

@@ -119,6 +119,8 @@ def _auth_gate():
         return None
     if path == "/api/revisions/host":
         return None
+    if path == "/api/revisions/login":
+        return None
     # 页面本身放行（index.html 直接访问）
     if request.endpoint == "index":
         return None
