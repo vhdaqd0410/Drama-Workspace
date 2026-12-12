@@ -540,12 +540,34 @@ function _epGroupByEditor(eps, plan) {
     return { groups: groups, unassigned: unassigned };
   }
 
-/* 渲染一组「人名 + 集号区间」行 */
-function _epPersonRowsHtml(byEditor, rowClass, unassignedClass) {
+/* 渲染一组「人名 + 集号区间」行
+   有修改任务的话，在区间后面用括号标出这个人要改的集号 */
+function _epPersonRowsHtml(byEditor, rowClass, unassignedClass, projectName) {
+    // 该项目每个剪辑师要改的集（来自修改单缓存）
+    var revByEditor = {};
+    try {
+      var cache = window._revSumCache && window._revSumCache.data;
+      var pk = (cache && projectName) ? cache[projectName] : null;
+      var epsMap = pk ? (pk.episodes || {}) : {};
+      for (var nm in byEditor.groups) {
+        if (!byEditor.groups.hasOwnProperty(nm)) continue;
+        var arr = byEditor.groups[nm];
+        var hit = [];
+        for (var i2 = 0; i2 < arr.length; i2++) {
+          var s2 = epsMap[String(arr[i2])];
+          if (s2 === 'open' || s2 === 'rework') hit.push(arr[i2]);
+        }
+        if (hit.length) revByEditor[nm] = hit;
+      }
+    } catch (_) {}
     var rows = [];
     for (var name in byEditor.groups) {
       if (!byEditor.groups.hasOwnProperty(name)) continue;
-      rows.push('<div class="ep-person-row ' + (rowClass || '') + '"><span class="ep-person-name">' + htm(name) + '</span><span class="ep-person-range">' + _compactRange(byEditor.groups[name]) + '</span></div>');
+      var note = '';
+      if (revByEditor[name] && revByEditor[name].length) {
+        note = '<span class="ep-rev-bracket open" title="需要修改 ' + revByEditor[name].length + ' 集">(' + _compactRange(revByEditor[name]) + ')</span>';
+      }
+      rows.push('<div class="ep-person-row ' + (rowClass || '') + '" data-ed="' + htm(name) + '" data-proj="' + htm(projectName || '') + '" data-eps="' + byEditor.groups[name].join(',') + '"><span class="ep-person-name">' + htm(name) + '</span><span class="ep-person-range">' + _compactRange(byEditor.groups[name]) + note + '</span></div>');
     }
     if (byEditor.unassigned.length > 0) {
       rows.push('<div class="ep-person-row ' + (unassignedClass || 'ep-person-unassigned') + '"><span class="ep-person-name">未分配</span><span class="ep-person-range">' + _compactRange(byEditor.unassigned) + '</span></div>');
@@ -554,18 +576,18 @@ function _epPersonRowsHtml(byEditor, rowClass, unassignedClass) {
   }
 
 /* 明细面板：先「已完成」（绿），后「缺集」（红） */
-function _epDetailBlocksHtml(present, missing, plan, unnamed) {
+function _epDetailBlocksHtml(present, missing, plan, unnamed, projectName) {
     var html = '';
     if (present && present.length) {
       html += '<div class="ep-block ep-block-done">'
         + '<div class="ep-block-head">已完成 ' + present.length + ' 集</div>'
-        + '<div class="ep-person-grid">' + _epPersonRowsHtml(_epGroupByEditor(present, plan), 'ep-done', 'ep-done') + '</div>'
+        + '<div class="ep-person-grid">' + _epPersonRowsHtml(_epGroupByEditor(present, plan), 'ep-done', 'ep-done', projectName) + '</div>'
         + '</div>';
     }
     if (missing && missing.length) {
       html += '<div class="ep-block ep-block-miss">'
         + '<div class="ep-block-head">缺 ' + missing.length + ' 集</div>'
-        + '<div class="ep-person-grid">' + _epPersonRowsHtml(_epGroupByEditor(missing, plan), '', 'ep-person-unassigned') + '</div>'
+        + '<div class="ep-person-grid">' + _epPersonRowsHtml(_epGroupByEditor(missing, plan), '', 'ep-person-unassigned', projectName) + '</div>'
         + '</div>';
     }
     if (unnamed && unnamed.length) {
@@ -625,7 +647,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
         className: 'ep-missing-summary ok',
         html: '✅ ' + curCount + '/' + total + ' 集 全部输出完成'
           + '<button class="ep-detail-btn ep-fold-btn" id="' + okDetailId + '-btn" onclick="toggleEpMissingDetail(\'' + okDetailId + '\', this, \'' + okFoldLabel + '\')">' + okFoldLabel + '</button>'
-          + '<div id="' + okDetailId + '" style="display:none">' + _epDetailBlocksHtml(present, [], plan, unnamed) + '</div>'
+          + '<div id="' + okDetailId + '" style="display:none">' + _epDetailBlocksHtml(present, [], plan, unnamed, projectName) + '</div>'
           + detailHint
       };
     }
@@ -661,7 +683,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     var detailBtn = '<div style="margin-top:8px"><button class="ep-detail-btn" data-action="ep-refresh" data-project="' + htm(projectName) + '" data-btn="null">🔄 刷新进度</button><button class="ep-detail-btn ep-deliv-btn" data-action="ep-deliverables" data-project="' + htm(projectName) + '" title="' + htm(tipDetail) + '" style="margin-left:6px;background:#0071e3;color:#fff">🎬 成片</button>' + (customStatus === '修改中' ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-revising" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#ff9500;color:#fff">📝 修改预览</button>' : '') + ((customStatus === '待交付' || customStatus === '交付中' || customStatus === '已交付' || customStatus === '已完成') ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-delivery" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#34c759;color:#fff">📦 交付预览</button>' : '') + '</div>';
 
     // 明细：先已完成（绿），后缺集（红）
-    var personDetailHtml = _epDetailBlocksHtml(present, missing, plan, unnamed);
+    var personDetailHtml = _epDetailBlocksHtml(present, missing, plan, unnamed, projectName);
     // 折叠：仅折叠明细，成片/刷新等按钮始终显示在折叠区域外，方便直接操作
     var detailId = 'ep-missing-detail-' + projectName.replace(/[^a-zA-Z0-9_]/g, '_');
     var foldBtnId = detailId + '-btn';

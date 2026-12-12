@@ -1638,6 +1638,44 @@ function paintRevBadges(map){
     if(d.submitted) html += '<span class="crb done" title="' + d.submitted + ' 集已修改">✅ ' + d.submitted + '</span>';
     nodes[i].innerHTML = html;
   }
+  // 人名行补「要改的集」括号（明细先渲染、缓存后到的情况）
+  var prow = document.querySelectorAll('.ep-person-row[data-ed]');
+  for(var r = 0; r < prow.length; r++){
+    var pjName = prow[r].getAttribute('data-proj') || '';
+    var edName = prow[r].getAttribute('data-ed') || '';
+    var epsAttr = prow[r].getAttribute('data-eps') || '';
+    var pk2 = map[pjName];
+    var em = (pk2 && pk2.episodes) ? pk2.episodes : {};
+    var hits = [];
+    if(epsAttr){
+      var parts = epsAttr.split(',');
+      for(var q = 0; q < parts.length; q++){
+        var epn = parts[q].trim();
+        var st2 = em[epn];
+        if(st2 === 'open' || st2 === 'rework') hits.push(parseInt(epn, 10));
+      }
+    }
+    var rngEl = prow[r].querySelector('.ep-person-range');
+    if(!rngEl) continue;
+    var oldNote = rngEl.querySelector('.ep-rev-bracket');
+    if(oldNote) oldNote.remove();
+    if(hits.length){
+      hits.sort(function(a, b){ return a - b; });
+      var out2 = [], s3 = hits[0], p3 = hits[0];
+      for(var w = 1; w < hits.length; w++){
+        if(hits[w] === p3 + 1){ p3 = hits[w]; continue; }
+        out2.push(s3 === p3 ? String(s3) : (s3 + '-' + p3));
+        s3 = p3 = hits[w];
+      }
+      out2.push(s3 === p3 ? String(s3) : (s3 + '-' + p3));
+      var nn = document.createElement('span');
+      nn.className = 'ep-rev-bracket open';
+      nn.title = '需要修改 ' + hits.length + ' 集';
+      nn.textContent = '(' + out2.join(',') + ')';
+      rngEl.appendChild(nn);
+    }
+  }
+
   // 分集格子也同步上色（格子是卡片渲染时就生成的，这里补状态）
   var cells = document.querySelectorAll('.card-ep-cell[data-proj]');
   for(var k = 0; k < cells.length; k++){
