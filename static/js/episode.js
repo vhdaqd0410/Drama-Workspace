@@ -624,7 +624,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
       return {
         className: 'ep-missing-summary ok',
         html: '✅ ' + curCount + '/' + total + ' 集 全部输出完成'
-          + '<button class="ep-detail-btn ep-fold-btn" id="' + okDetailId + '-btn" onclick="toggleEpMissingDetail(\'' + okDetailId + '\', this, \'' + okFoldLabel + '\')">' + okFoldLabel + '</button>'
+          + '<button class="ep-detail-btn ep-fold-btn" style="display:none" id="' + okDetailId + '-btn" onclick="toggleEpMissingDetail(\'' + okDetailId + '\', this, \'' + okFoldLabel + '\')">' + okFoldLabel + '</button>'
           + '<div id="' + okDetailId + '" style="display:none">' + _epDetailBlocksHtml(present, [], plan, unnamed) + '</div>'
           + detailHint
       };
@@ -669,7 +669,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     return {
       className: 'ep-missing-summary has-missing',
       html: tipHtml
-        + '<button class="ep-detail-btn ep-fold-btn" id="' + foldBtnId + '" onclick="toggleEpMissingDetail(\'' + detailId + '\', this, \'' + foldLabel + '\')">' + foldLabel + '</button>'
+        + '<button class="ep-detail-btn ep-fold-btn" style="display:none" id="' + foldBtnId + '" onclick="toggleEpMissingDetail(\'' + detailId + '\', this, \'' + foldLabel + '\')">' + foldLabel + '</button>'
         + '<div id="' + detailId + '" style="display:none">' + personDetailHtml + '</div>'
         + detailBtn
     };

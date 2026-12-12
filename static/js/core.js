@@ -1655,6 +1655,29 @@ function paintRevBadges(map){
 window.loadRevBadges = loadRevBadges;
 window.paintRevBadges = paintRevBadges;
 
+// 卡片上「📋 分集详情」：展开/收起下方明细（明细由 episode.js 渲染）
+function toggleCardDetail(name, btn){
+  var safe = String(name).replace(/[^a-zA-Z0-9_]/g, '_');
+  var box = document.getElementById('ep-missing-detail-' + safe);
+  if(!box){
+    if(typeof toast === 'function') toast('明细还在加载，稍等一下再点', 'info', 1800);
+    return;
+  }
+  var show = (box.style.display === 'none' || !box.style.display);
+  box.style.display = show ? '' : 'none';
+  // 同步原「▼ 展开明细」按钮的文字
+  var orig = document.getElementById('ep-missing-detail-' + safe + '-btn');
+  if(orig){
+    orig.textContent = show ? '▲ 收起明细' : '▼ 展开明细';
+    orig.style.display = 'none';      // 原来那个隐藏，统一由 meta 行这个控制
+  }
+  if(btn) btn.classList.toggle('on', show);
+  if(show){
+    try{ box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }catch(_){}
+  }
+}
+try{ window.toggleCardDetail = toggleCardDetail; }catch(_){}
+
 function projectCardHTML(p){
   const badge=getBadge(p.custom_status);
   const _st=p.custom_status||'';
@@ -1756,7 +1779,7 @@ function projectCardHTML(p){
     `<option value="${o.v}" ${o.v===cur?'selected':''}>${o.label}</option>`
   ).join('');
   return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
-    + `<button class="card-fenji-btn" onclick="event.stopPropagation();openFenjiFor('${jsq(p.name)}')" title="打开分集页，管理该项目分集">📋 分集</button>`;
+    + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleCardDetail('${jsq(p.name)}', this)" title="展开/收起每一集的详情">📋 分集详情</button>`;
 })()}</div>
     </div>
     ${workflowHTML(p.custom_status)}
