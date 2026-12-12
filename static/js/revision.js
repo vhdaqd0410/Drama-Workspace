@@ -112,14 +112,31 @@
     var picked = S.picked[p.name] || {};
     var n = Object.keys(picked).length;
 
+    var epst = p.ep_status || {};
     var blocks = keys.map(function(ep){
       var ed = plan[String(ep)] || '';
+      var rec = epst[String(ep)] || null;
       var on = !!picked[ep];
-      return '<div class="rev-ep' + (on ? ' on' : '') + '" '
-        + 'onclick="revToggleEp(this,' + ep + ')" data-proj="' + esc(p.name) + '" '
-        + 'title="第 ' + ep + ' 集 · ' + esc(ed || '未分配') + '">'
+      // 已有修改单的优先显示其实况：待改=红 / 待验收=橙 / 已验收=深绿
+      var cls = 'rev-ep';
+      var label = '';
+      if(rec){
+        var rs = rec.status;
+        if(rs === 'open' || rs === 'rework'){ cls += ' st-open'; label = '待改'; }
+        else if(rs === 'submitted'){ cls += ' st-sub'; label = '待验收'; }
+        else if(rs === 'verified'){ cls += ' st-done'; label = '已验收'; }
+      } else if(on){
+        cls += ' on'; label = '已勾选';
+      }
+      var tip = '第 ' + ep + ' 集 · ' + (ed || '未分配')
+        + (label ? (' · ' + label + (rec && rec.issue ? ('：' + rec.issue) : '')) : '');
+      return '<div class="' + cls + '" '
+        + 'onclick="revEpClick(this,' + ep + ')" data-proj="' + esc(p.name) + '" '
+        + 'data-rid="' + (rec ? rec.id : '') + '" '
+        + 'title="' + esc(tip).replace(/"/g, '&quot;') + '">'
         + '<span class="rev-ep-n">' + ep + '</span>'
         + '<span class="rev-ep-e">' + esc(ed || '—') + '</span>'
+        + (label ? '<span class="rev-ep-flag">' + label + '</span>' : '')
         + '</div>';
     }).join('');
 
@@ -203,6 +220,40 @@
     render();
   }
 
+  // 点方块：已有修改单 → 弹操作菜单；没有 → 勾选/取消
+  function epClick(node, ep){
+    var rid = node.getAttribute('data-rid');
+    if(rid){ epMenu(node, ep, rid); return; }
+    toggleEp(node, ep);
+  }
+
+  function epMenu(node, ep, rid){
+    var name = node.getAttribute('data-proj');
+    var txt = node.getAttribute('title') || '';
+    var act = prompt(txt + '\n\n输入：验收 / 打回 / 删除', '验收');
+    if(act === null) return;
+    act = act.trim();
+    if(act === '验收') act2(rid, 'verify');
+    else if(act === '打回') act2(rid, 'rework');
+    else if(act === '删除') del(rid);
+    else if(window.toast) toast('未识别：' + act, 'warning');
+  }
+
+  function act2(rid, action){
+    api2('POST', '/api/revisions/' + rid + '/' + action, {}).then(function(d){
+      if(d && d.ok){ if(window.toast) toast('已更新', 'success', 1400); load(); }
+      else if(window.toast) toast((d && d.message) || '操作失败', 'error');
+    });
+  }
+
+  function del(rid){
+    if(!confirm('删除这条修改记录？')) return;
+    api2('DELETE', '/api/revisions/' + rid).then(function(){
+      if(window.toast) toast('已删除', 'success', 1400);
+      load();
+    });
+  }
+
   function toggleEp(node, ep){
     var name = node.getAttribute('data-proj');
     S.picked[name] = S.picked[name] || {};
@@ -223,7 +274,7 @@
     var wrap = btn.closest('.rev-card');
     var name = wrap.getAttribute('data-proj');
     S.picked[name] = {};
-    wrap.querySelectorAll('.rev-ep').forEach(function(node){
+    wrap.querySelectorAll('.rev-ep:not(.st-open):not(.st-sub):not(.st-done)').forEach(function(node){
       var ep = parseInt(node.querySelector('.rev-ep-n').textContent, 10);
       if(on && ep) S.picked[name][ep] = true;
       node.classList.toggle('on', !!on);
@@ -281,6 +332,7 @@
   window.revFilter = revFilter;
   window.revToggleFenji = toggleFenji;
   window.revToggleEp = toggleEp;
+  window.revEpClick = epClick;
   window.revPickAll = pickAll;
   window.revSubmitPicked = submitPicked;
   window.revJump = revJump;

@@ -160,8 +160,9 @@ def register_routes(app, db):
         except Exception as e:
             return _err("查询项目失败: %s" % e, 500)
 
-        # 每个项目的修改单统计
+        # 每个项目的修改单统计 + 每集状态索引
         stat = {}
+        ep_stat = {}          # {project: {episode: {id, status}}}
         for it in R.list_items(db_path):
             p = it.get("project")
             if not p:
@@ -174,6 +175,15 @@ def register_routes(app, db):
                 d["submitted"] += 1
             elif s == "verified":
                 d["verified"] += 1
+            ep = it.get("episode")
+            if ep is not None:
+                m = ep_stat.setdefault(p, {})
+                # 同一集可能有多条，未完成优先显示
+                cur = m.get(ep)
+                if cur is None or (s in ("open", "rework") and cur.get("status") != "open"):
+                    m[ep] = {"id": it.get("id"), "status": s,
+                             "issue": it.get("issue") or "",
+                             "editor": it.get("editor") or ""}
 
         for r in rows:
             st = str(r["custom_status"] or "").strip()
@@ -200,6 +210,7 @@ def register_routes(app, db):
                 "rev_open": s["open"],
                 "rev_submitted": s["submitted"],
                 "rev_verified": s["verified"],
+                "ep_status": ep_stat.get(r["name"], {}),
             })
         # 欠修改的排前面
         out.sort(key=lambda x: (-(x["rev_open"] + x["rev_submitted"]), x["name"]))
