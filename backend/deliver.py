@@ -465,9 +465,11 @@ class DeliverMixin:
                     import threading as _thc
                     _thc.Thread(target=_light_poll, daemon=True).start()
                     try:
+                        # _copy_dir 的语义是「把 src 的内容铺到 dst」，
+                        # 所以这里必须传 dst_dir 本身。以前传了它的父目录，
+                        # 结果 70 个文件全散在 03_交片 根上，没有进子文件夹。
                         _ok_cd, _msg_cd = self._copy_dir(
-                            src_dir, os.path.dirname(dst_dir.rstrip("\\/")),
-                            exclude_patterns=None)
+                            src_dir, dst_dir, exclude_patterns=None)
                     finally:
                         _stop_poll[0] = True
                     if not _ok_cd:
