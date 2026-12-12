@@ -80,8 +80,8 @@
     var open = S.expanded[name];
     var badge = '';
     if(p.rev_open) badge += '<span class="rev-badge red">待改 ' + p.rev_open + '</span>';
-    if(p.rev_submitted) badge += '<span class="rev-badge orange">待验收 ' + p.rev_submitted + '</span>';
-    if(p.rev_verified) badge += '<span class="rev-badge done">已验收 ' + p.rev_verified + '</span>';
+    if(p.rev_submitted) badge += '<span class="rev-badge orange">已修改 ' + p.rev_submitted + '</span>';
+    if(p.rev_verified) badge += '<span class="rev-badge done">已修改 ' + (p.rev_submitted + p.rev_verified) + '</span>';
 
     return '<div class="rev-card" data-proj="' + esc(name) + '">'
       + '<div class="rev-card-hd">'
@@ -123,7 +123,7 @@
       if(rec){
         var rs = rec.status;
         if(rs === 'open' || rs === 'rework'){ cls += ' st-open'; label = '待改'; }
-        else if(rs === 'submitted'){ cls += ' st-sub'; label = '待验收'; }
+        else if(rs === 'submitted' || rs === 'verified'){ cls += ' st-sub'; label = '已修改'; }
         else if(rs === 'verified'){ cls += ' st-done'; label = '已验收'; }
       } else if(on){
         cls += ' on'; label = '已勾选';
@@ -227,16 +227,45 @@
     toggleEp(node, ep);
   }
 
+  function closeMenu(){
+    var m = document.getElementById('revEpMenu');
+    if(m) m.remove();
+  }
+
   function epMenu(node, ep, rid){
-    var name = node.getAttribute('data-proj');
-    var txt = node.getAttribute('title') || '';
-    var act = prompt(txt + '\n\n输入：验收 / 打回 / 删除', '验收');
-    if(act === null) return;
-    act = act.trim();
-    if(act === '验收') act2(rid, 'verify');
-    else if(act === '打回') act2(rid, 'rework');
-    else if(act === '删除') del(rid);
-    else if(window.toast) toast('未识别：' + act, 'warning');
+    closeMenu();
+    var done = node.classList.contains('st-sub') || node.classList.contains('st-done');
+    var r = node.getBoundingClientRect();
+    var m = document.createElement('div');
+    m.id = 'revEpMenu';
+    m.className = 'rev-ep-menu';
+    m.style.left = Math.min(r.left, window.innerWidth - 150) + 'px';
+    m.style.top = (r.bottom + 4) + 'px';
+    m.innerHTML = (done
+        ? '<div class="it" onclick="revEpAct(' + rid + ',\'reopen\')">↩ 改回待改</div>'
+        : '<div class="it ok" onclick="revEpAct(' + rid + ',\'submit\')">✓ 标记已修改</div>')
+      + '<div class="it danger" onclick="revEpDel(' + rid + ')">🗑 取消标记</div>';
+    document.body.appendChild(m);
+
+    setTimeout(function(){
+      document.addEventListener('click', closeMenu, { once: true });
+    }, 0);
+  }
+
+  function epAct(rid, action){
+    closeMenu();
+    api2('POST', '/api/revisions/' + rid + '/' + action, {}).then(function(d){
+      if(d && d.ok){ if(window.toast) toast('已更新', 'success', 1300); load(); }
+      else if(window.toast) toast((d && d.message) || '操作失败', 'error');
+    });
+  }
+
+  function epDel(rid){
+    closeMenu();
+    api2('DELETE', '/api/revisions/' + rid).then(function(){
+      if(window.toast) toast('已取消标记', 'success', 1300);
+      load();
+    });
   }
 
   function act2(rid, action){
@@ -297,11 +326,10 @@
     var editors = {};
     eps.forEach(function(ep){ editors[String(ep)] = plan[String(ep)] || ''; });
 
-    var issue = prompt('这些集的修改问题是什么？（可留空，之后逐条补）', '');
-    if(issue === null) return;
     btn.disabled = true; btn.textContent = '登记中…';
+    // 不收集意见：改什么内容在表格/分秒帧上，这里只标记哪几集要改
     api2('POST', '/api/revisions/batch', {
-      project: name, episodes: eps, editors: editors, issue: (issue || '').trim()
+      project: name, episodes: eps, editors: editors, issue: ''
     }).then(function(d){
       if(d && d.ok){
         S.picked[name] = {};
@@ -333,6 +361,8 @@
   window.revToggleFenji = toggleFenji;
   window.revToggleEp = toggleEp;
   window.revEpClick = epClick;
+  window.revEpAct = epAct;
+  window.revEpDel = epDel;
   window.revPickAll = pickAll;
   window.revSubmitPicked = submitPicked;
   window.revJump = revJump;

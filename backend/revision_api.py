@@ -17,9 +17,9 @@ from datetime import datetime
 OPEN_STATES = ("open", "rework")
 STATUS_LABEL = {
     "open": "待改",
-    "rework": "需返工",
-    "submitted": "待验收",
-    "verified": "已验收",
+    "rework": "待改",
+    "submitted": "已修改",
+    "verified": "已修改",
 }
 
 
