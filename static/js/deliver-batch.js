@@ -229,7 +229,37 @@ function renderEpisodesGrid(projectName, data){
   }
 
   const missingCount = missing.length;
-  const header = `<div style="font-size:11px;color:#86868b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+
+  // 需要修改的集汇总（连续集号压成区间）
+  let revBar = '';
+  try{
+    const openEps = [], doneEps = [];
+    for(const k in revSt){
+      const s = revSt[k];
+      if(s === 'open' || s === 'rework') openEps.push(Number(k));
+      else if(s === 'submitted' || s === 'verified') doneEps.push(Number(k));
+    }
+    openEps.sort((a,b)=>a-b); doneEps.sort((a,b)=>a-b);
+    const range = arr => {
+      if(!arr.length) return '';
+      const out = []; let st = arr[0], prev = arr[0];
+      for(let i=1;i<arr.length;i++){
+        if(arr[i] === prev + 1){ prev = arr[i]; continue; }
+        out.push(st === prev ? String(st) : (st + '-' + prev));
+        st = prev = arr[i];
+      }
+      out.push(st === prev ? String(st) : (st + '-' + prev));
+      return out.join(',');
+    };
+    if(openEps.length || doneEps.length){
+      revBar = '<div class="card-rev-summary" style="font-size:11px;margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">'
+        + (openEps.length ? ('<span style="color:#c62828">🔧 待改 ' + openEps.length + ' 集：<b>' + range(openEps) + '</b></span>') : '')
+        + (doneEps.length ? ('<span style="color:#e65100">✅ 已修改 ' + doneEps.length + ' 集：<b>' + range(doneEps) + '</b></span>') : '')
+        + '</div>';
+    }
+  }catch(_){}
+
+  const header = revBar + `<div style="font-size:11px;color:#86868b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
     <span>📺 ${total} 集 · 已输出 <b style="color:#34c759">${present.length}</b> · 缺 <b style="color:#ff3b30">${missingCount}</b></span>
     <span style="display:flex;gap:6px;align-items:center">
       <span class="card-rev-picked" data-proj="${htm(projectName)}" style="display:none;color:#c62828;font-size:11px">已选 <b>0</b> 集</span>

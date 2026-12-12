@@ -908,7 +908,6 @@ function renderActions(p){
     if(needSync){
       btns.push(['📦 同步素材',`syncMaterial('${pname}')`,'btn-primary']);
     } else {
-      btns.push(['📋 分集',`openFenjiFor('${pname}')`,'btn-primary']);
     }
   } else {
     // —— 分集中：继续分集 + 同步到工作台 ——
@@ -1756,7 +1755,8 @@ function projectCardHTML(p){
   const optsHtml = WF_STATUS_OPTIONS.map(o =>
     `<option value="${o.v}" ${o.v===cur?'selected':''}>${o.label}</option>`
   ).join('');
-  return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`;
+  return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
+    + `<button class="card-fenji-btn" onclick="event.stopPropagation();openFenjiFor('${jsq(p.name)}')" title="打开分集页，管理该项目分集">📋 分集</button>`;
 })()}</div>
     </div>
     ${workflowHTML(p.custom_status)}
