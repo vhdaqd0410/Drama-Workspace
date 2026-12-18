@@ -65,7 +65,7 @@ async function deliverFolders(){
 
   // 高危操作二次确认：整目录交付会把整个 000交付 复制到制作部
   if(isDeliveryRoot){
-    if(!confirm('⚠️ 确认执行【整目录交付】？\n\n将把项目「' + name + '」的 000交付 整个文件夹复制到制作部NAS对应项目。\n该操作会替换制作部目标目录内容，且完成后项目自动归档。\n\n确认继续？')) return;
+    if(!confirm('⚠️ 确认执行【整目录交付】？\n\n将把项目「' + name + '」的 000交付 整个文件夹复制到制作部NAS对应项目。\n仅补齐缺少的文件，同名冲突时保留原件。全部校验通过后项目自动归档。\n\n确认继续？')) return;
   }
 
   // 在模态框顶部插入进度条
@@ -128,6 +128,31 @@ async function deliverFolders(){
       }
       var _keepGoing = true;
       try{
+        if(mode === 'delivery'){
+          var task = (await api('GET', '/api/deliver_status/' + encodeURIComponent(name))).task;
+          if(_folderDone || !task) return;
+          var bar = document.getElementById(progBarId);
+          var end = ['done','error','interrupted','aborted'].includes(task.status);
+          if(bar){
+            bar.querySelector('.deliv-folder-fill').style.width = Math.min(100,task.pct || 0) + '%';
+            bar.querySelector('.deliv-folder-text').textContent = task.message || '校验中';
+            if(end) bar.style.background = task.status === 'done' ? '#e2efda' : '#fde2e2';
+          }
+          if(!end){ _folderPollOnce(); return; }
+          _clearDelivPoll('folder');
+          if(task.status === 'done'){
+            toast(task.message || '交付完成','success');
+            _showDeliverDoneModal(name, {mode:'delivery'});
+          }else{
+            toast(task.message || '回传失败','error',9000);
+            if(_deliverablesState.projectName === name && task.failed_folders){
+              // 重试原批次，已校验文件自动跳过，缺项仍会阻止归档。
+              sel.forEach(function(n){ _deliverablesState.selectedFolders[n] = true; });
+              renderDeliverablesModal();
+            }
+          }
+          return;
+        }
         var d = await api('GET', '/api/projects');
         if(_folderDone) return;
         var flat = (d.production || []).concat(d.group_all || []).concat(d.group_completed || []);

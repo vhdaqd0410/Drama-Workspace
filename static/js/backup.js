@@ -15,7 +15,7 @@ async function openBackupDialog(){
       <div style="padding:16px 20px;flex:1;overflow-y:auto">
         <div style="display:flex;gap:8px;margin-bottom:14px">
           <button class="btn btn-primary btn-sm" onclick="backupCreate()">🛡️ 立即备份</button>
-          <span style="font-size:12px;color:var(--text-sec);align-self:center">每日自动备份，保留最近 7 份。恢复前会自动备份当前数据。</span>
+          <span style="font-size:12px;color:var(--text-sec);align-self:center">每日自动备份保留 7 份，手动备份单独保留。恢复演练不会覆盖当前数据。</span>
         </div>
         <div id="backupListBox"><div style="color:var(--text-sec);font-size:13px">加载中...</div></div>
       </div>
@@ -43,10 +43,10 @@ async function loadBackupList(){
       <div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--border,#e5e5ea);border-radius:8px;margin-bottom:8px">
         <span style="font-size:16px">🗄</span>
         <div style="flex:1;min-width:0">
-          <div style="font-size:13px;font-weight:500">${escHtml(b.name)}</div>
+          <div style="font-size:13px;font-weight:500;overflow-wrap:anywhere">${escHtml(b.name)}</div>
           <div style="font-size:11px;color:var(--text-sec)">${fmtSize(b.size)} · ${b.mtime}</div>
         </div>
-        <button class="btn btn-sm danger" onclick="backupRestore('${escHtml(b.name)}')" style="flex-shrink:0">♻️ 恢复</button>
+        <button class="btn btn-sm danger" onclick="backupRestore('${escHtml(b.name)}')" style="flex-shrink:0">恢复演练</button>
       </div>`).join('');
   }catch(e){
     box.innerHTML = '<div style="color:var(--red);font-size:13px">加载备份失败: '+escHtml(e.message)+'</div>';
@@ -71,11 +71,12 @@ async function backupCreate(){
 }
 
 async function backupRestore(name){
-  if(!confirm('确定从备份「' + name + '」恢复数据库吗？\n当前数据会先自动备份（archive-pre-restore-*）。\n⚠️ 恢复后需重启软件生效。')) return;
+  if(!confirm('验证「' + name + '」并生成独立恢复副本？当前数据将先做保护备份，运行库不会被覆盖。')) return;
   try{
     const d = await api('POST','/api/backup/restore',{backupName:name});
-    if(d && d.ok){
-      toast('✅ ' + (d.message||'已恢复，请重启软件'),'success');
-    } else toast((d&&d.message)||'恢复失败','error');
-  }catch(e){ toast('恢复失败: '+e.message,'error'); }
+    if(!d || !d.candidate) throw new Error('未生成恢复副本');
+    alert('恢复演练完成，当前库未变。\n项目 ' + d.counts.projects + ' 个，修改记录 ' +
+      (d.counts.revisions || 0) + ' 条。\n副本位于 data/backups/recovery/' + d.candidate);
+    await loadBackupList();
+  }catch(e){ toast('演练失败 '+e.message,'error'); }
 }

@@ -13,6 +13,8 @@
 import os, sys, time, subprocess, socket
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if __name__ == "__main__" and os.path.isfile(os.path.join(BASE_DIR, ".drama-dev")):
+    raise SystemExit("独立开发目录禁止启动或重启正式桌面服务，请使用开发预览。")
 SERVER_PORT = 8089
 PROC_NAME = "main_desktop.py"
 

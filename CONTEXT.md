@@ -114,3 +114,11 @@
 
 - 真实业务数据（`data/workbench.db`、`data/backups/`、`data/thumbs/`、`data/exports/`、`data/fenji_targets/`、插件数据/输出）均已在 `.gitignore`，**不得提交**。
 - 提交前用 `git status` 确认没有把运行时产物打进仓库。
+
+## 8. 开发分支补充（尚未发布）
+
+- 带 `.drama-dev` 标记的独立副本使用测试配置和本地目录，阻止直接启动或重启桌面入口。后端导入时不启动备份、扫描和交付日期定时器。生产安装目录禁止建立该标记。
+- `GET /api/deliver_status/<项目名>` 返回内存任务，包含 status、pct、message。交付子目录批次包含 results，部分失败返回 error、partial 和 failed_folders。重复原批次将跳过内容一致的文件。初版/整目录回传按已验证文件计数，子目录批次按已验证文件夹计数。
+- `POST /api/backup/create` 始终新建手动快照，`GET /api/backup/list` 同时列出历史格式。自动快照按日保留最近 7 份，不自动清理手动、恢复前以及旧版文件。每个新版快照对应同名 .extra 目录，包含摘要及存在的配置文件，含敏感信息，请与数据库一起私密保存。
+- `POST /api/backup/restore` 在开发分支执行恢复演练。先校验来源，再创建当前库保护快照，最后在 data/backups/recovery 生成库副本。演练不会切换运行库，也不会覆盖配置。历史备份不具有新快照的源表计数证明。
+- 本次未变更数据库结构、分集与报表统计定义。修改交接的状态定义仅供独立原型试用。

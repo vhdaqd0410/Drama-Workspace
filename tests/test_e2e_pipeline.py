@@ -185,45 +185,48 @@ class NotifyActionsTests(unittest.TestCase):
 class BubbleRenderTests(unittest.TestCase):
     """浮窗渲染：通过运行中的服务验证 actions 真被画成按钮。"""
 
-    BASE = "http://127.0.0.1:8089"
-
     def _render(self, title, actions, style="light"):
-        import urllib.request
-        import urllib.parse
-        import json
-        u = ("%s/api/_self/bubble_render?style=%s&title=%s&actions=%s&progress=0.5"
-             % (self.BASE, style, urllib.parse.quote(title), actions))
-        with urllib.request.urlopen(u, timeout=20) as r:
-            return json.loads(r.read().decode("utf-8"))
+        # 仅加载桌面渲染函数和路由，不导入含有单实例及窗口初始化的入口。
+        import ast
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from flask import Flask
+        src = Path(__file__).resolve().parents[1] / "main_desktop.py"
+        tree = ast.parse(src.read_text(encoding="utf-8-sig"))
+        names = {"_strip_emoji", "_bubble_style", "_accent_for", "_lerp_rgb",
+                 "_fit_text", "_theme_for", "_diag_gradient", "_draw_badge",
+                 "_load_app_icon_pil", "_paste_icon", "_accent_hex_for",
+                 "_render_bubble_image", "_api_self_bubble_render"}
+        constants = {"_BUBBLE_STYLES", "_FONT_REG", "_FONT_BOLD", "_EMOJI_RE",
+                     "_LIGHT_THEMES", "_ICON_SIZES"}
+        nodes = [n for n in tree.body if isinstance(n, ast.Assign)
+                 and getattr(n.targets[0], "id", "") in constants]
+        nodes += [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name in names]
+        with TemporaryDirectory() as temp:
+            app = Flask(__name__)
+            scope = dict(os=os, BASE_DIR=temp, flask_app=app)
+            exec(compile(ast.Module(nodes, []), str(src), "exec"), scope)
+            return app.test_client().get("/api/_self/bubble_render", query_string={
+                "style": style, "title": title, "actions": actions, "progress": 0.5
+            }).get_json()
 
     def test_deliver_buttons(self):
-        try:
-            d = self._render("📦 回传完成", "copy,open")
-        except Exception as e:
-            self.skipTest("工作台未运行，跳过渲染测试: %s" % e)
+        d = self._render("📦 回传完成", "copy,open")
         self.assertTrue(d.get("ok"))
         self.assertEqual(d.get("buttons"), ["复制路径", "打开路径"],
                          "回传完成应渲染出两个路径按钮")
 
     def test_qa_button(self):
-        try:
-            d = self._render("🔍 质检完成", "goto_qa")
-        except Exception as e:
-            self.skipTest("工作台未运行，跳过渲染测试: %s" % e)
+        d = self._render("🔍 质检完成", "goto_qa")
         self.assertEqual(d.get("buttons"), ["去质检页"])
 
     def test_edit_complete_buttons(self):
-        try:
-            d = self._render("✂️ 项目已剪辑完成", "open_deliver,fm")
-        except Exception as e:
-            self.skipTest("工作台未运行，跳过渲染测试: %s" % e)
+        d = self._render("✂️ 项目已剪辑完成", "open_deliver,fm")
         self.assertEqual(d.get("buttons"), ["去回传", "上传到分秒帧"])
 
     def test_no_actions(self):
-        try:
-            d = self._render("📦 回传完成", "")
-        except Exception as e:
-            self.skipTest("工作台未运行，跳过渲染测试: %s" % e)
+        d = self._render("📦 回传完成", "")
         self.assertEqual(d.get("buttons"), [], "不传 actions 时不应有按钮")
 
 

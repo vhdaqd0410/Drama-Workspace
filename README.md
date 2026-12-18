@@ -727,3 +727,7 @@ Released under the [MIT License](LICENSE)
 [⬆️ Back to top](#-视频工作台)
 
 </div>
+
+### 隔离开发分支的验证入口
+
+带 .drama-dev 标记的本地副本使用独立 Python 环境、模拟配置与 .sandbox 目录，正式入口已禁用。运行 `.\.venv\Scripts\python.exe -X utf8 -m pytest tests -q` 可执行回归验证。新增 tests/test_safe_operations.py 覆盖在线快照、恢复演练、文件冲突、批量回传、归档边界。接口变更见 CONTEXT.md 第 8 节。

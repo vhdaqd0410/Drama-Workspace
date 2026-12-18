@@ -10,6 +10,10 @@ import logging
 import threading
 import time
 import fnmatch
+import hashlib
+import stat
+import tempfile
+from pathlib import Path
 from datetime import datetime
 from scan import find_dir_recursive
 from scan import find_dir_fuzzy
@@ -20,7 +24,6 @@ from output_dir_util import get_delivery_folder_name as _resolve_delivery_folder
 logger = logging.getLogger(__name__)
 
 ROBOCOPY_BASE = ["/E", "/R:1", "/W:1", "/NP", "/NFL", "/NDL"]
-ROBOCOPY_MIR = ["/MIR"] + ROBOCOPY_BASE
 ROBOCOPY_FAST = ["/MT:8"] + ROBOCOPY_BASE       # 多线程快速复制
 ROBOCOPY_XCOPY_CMD = ["cmd", "/c", "xcopy", "/E", "/I", "/Y"]
 CMD_MKDIR_CMD = ["cmd", "/c", "mkdir"]
@@ -213,38 +216,6 @@ class SyncMixin:
             logger.info("自动推断总集数: %s -> %d 集", project_name, detected)
             return True, "已自动推断总集数: %d 集" % detected, detected
         return False, "未能自动推断总集数（未找到素材文件夹或无法识别集号）", 0
-
-    def _robocopy(self, src, dst, exclude_patterns):
-        """执行 robocopy 增量镜像同步（带独立 cmd 窗口显示进度）"""
-        cmd = ["robocopy", src, dst] + ROBOCOPY_MIR
-
-        xf = [p for p in exclude_patterns
-              if "*" in p or "." in p]
-        xd = [p for p in exclude_patterns
-              if "*" not in p and "." not in p]
-        if xf:
-            cmd += ["/XF"] + xf
-        if xd:
-            cmd += ["/XD"] + xd
-
-        # 弹出独立 cmd 窗口运行 robocopy，让用户看到进度条
-        try:
-            proc = subprocess.Popen(
-                ["cmd.exe", "/c"] + cmd,
-                creationflags=0
-            )
-        except Exception:
-            proc = subprocess.Popen(cmd, creationflags=0)
-
-        try:
-            rc = proc.wait(timeout=TIMEOUT_ROBOCOPY_SYNC)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            return False, "robocopy 超时（超过 %d 秒）" % TIMEOUT_ROBOCOPY_SYNC
-
-        if rc < 8:
-            return True, "robocopy 同步成功"
-        return False, "robocopy 返回码 %d" % rc
 
     @staticmethod
     def _count_dir_stats(path):
@@ -526,100 +497,142 @@ class SyncMixin:
         except Exception:
             return False
 
-    def _dst_already_complete(self, src, dst):
-        """判断目标目录是否已经和源一致（顶层名字齐 + 文件大小不欠）。
-
-        用途：拷贝失败/超时后，先检查是不是其实已经拷完了。
-        以前不检查，COM 报失败就直接再走 VBS、再走 robocopy，
-        结果同一批文件被反复重拷（用户看到“同步完又执行一次复制”）。
-        """
-        try:
-            if not os.path.isdir(dst):
-                return False
-            src_names = set(os.listdir(src))
-            if not src_names:
-                return True
-            dst_names = set(os.listdir(dst))
-            if not src_names.issubset(dst_names):
-                return False
-            # 顶层文件大小逐个比对（只比顶层，不做递归）
-            for name in src_names:
-                sp = os.path.join(src, name)
-                dp = os.path.join(dst, name)
-                if os.path.isfile(sp):
-                    try:
-                        if os.path.getsize(sp) != os.path.getsize(dp):
-                            return False
-                    except OSError:
-                        return False
-            return True
-        except Exception:
-            return False
-
-    def _copy_dir(self, src, dst, exclude_patterns):
-        # 前置检查（桌面版）
-        ok, msg = self._precheck_copy(src, dst)
-        if not ok:
-            logger.warning("前置检查失败: %s", msg)
-            # 不是致命错误，继续尝试（用户可能有特殊情况）
-
-        # 已经是完整的 → 直接算成功，不做任何拷贝
-        if self._dst_already_complete(src, dst):
-            logger.info("目标已完整，跳过拷贝: %s", dst)
-            if exclude_patterns:
-                self._purge_excluded(dst, exclude_patterns)
-            return True, "目标已完整，无需复制"
-
-        # 桌面版：优先用 pywin32 COM 直调
-        if self._is_desktop_opt("CAN_COM"):
-            ok, msg = self._copy_desktop_com(src, dst)
-            if ok:
-                if exclude_patterns:
-                    self._purge_excluded(dst, exclude_patterns)
-                return True, msg
-            # COM 报失败，先核实是不是其实已经拷完了
-            if self._dst_already_complete(src, dst):
-                logger.info("COM 报失败但目标已完整，不再重拷: %s", dst)
-                if exclude_patterns:
-                    self._purge_excluded(dst, exclude_patterns)
-                return True, "复制完成（已校验）"
-            logger.info("桌面 COM 不可用 (%s), fallback VBS", msg)
-
-        # 原有逻辑：VBS 子进程
-        ok, msg = self._copy_explorer(src, dst)
-        if ok:
-            if exclude_patterns:
-                self._purge_excluded(dst, exclude_patterns)
-            return True, msg
-        # VBS 也报失败，再核实一次
-        if self._dst_already_complete(src, dst):
-            logger.info("VBS 报失败但目标已完整，不再重拷: %s", dst)
-            if exclude_patterns:
-                self._purge_excluded(dst, exclude_patterns)
-            return True, "复制完成（已校验）"
-        logger.info("Explorer 复制不可用, fallback robocopy")
-        return self._robocopy(src, dst, exclude_patterns)
+    @staticmethod
+    def _real_path(path):
+        path = Path(path).absolute()
+        # 拒绝符号链接和 Windows 目录联接，避免越过指定目标。
+        for part in (path, *path.parents):
+            try:
+                st = part.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                raise ValueError("不允许通过链接复制: " + str(part))
+        return path.resolve()
 
     @staticmethod
-    def _purge_excluded(root_dir, exclude_patterns):
-        for dirpath, dirnames, filenames in os.walk(root_dir):
-            for fn in filenames:
-                for pat in exclude_patterns:
-                    if fnmatch.fnmatch(fn, pat):
-                        try:
-                            os.remove(os.path.join(dirpath, fn))
-                        except OSError:
-                            pass
-                        break
-            for dn in list(dirnames):
-                for pat in exclude_patterns:
-                    if fnmatch.fnmatch(dn, pat):
-                        try:
-                            shutil.rmtree(os.path.join(dirpath, dn),
-                                          ignore_errors=True)
-                        except OSError:
-                            pass
-                        break
+    def _source_tree(root, patterns=()):
+        entries = {}
+        def visit(folder):
+            with os.scandir(folder) as it:
+                for entry in it:
+                    if any(fnmatch.fnmatch(entry.name, pat) for pat in patterns):
+                        continue
+                    rel = Path(entry.path).relative_to(root)
+                    st = entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                        raise ValueError("源目录包含链接: " + str(rel))
+                    if stat.S_ISDIR(st.st_mode):
+                        entries[rel] = None
+                        visit(entry.path)
+                    elif stat.S_ISREG(st.st_mode):
+                        entries[rel] = (st.st_size, st.st_mtime_ns)
+                    else:
+                        raise ValueError("不支持的文件: " + str(rel))
+        visit(root)
+        if not any(value is not None for value in entries.values()):
+            raise ValueError("没有可复制文件")
+        return entries
+
+    @staticmethod
+    def _digest(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as stream:
+            for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+                h.update(chunk)
+        return h.digest()
+
+    def _dst_already_complete(self, src, dst, entries=None, *, content=True):
+        try:
+            if entries is None:
+                entries = self._source_tree(src)
+            for rel, info in entries.items():
+                dest = Path(dst) / rel
+                if dest.is_symlink():
+                    return False
+                if info is None:
+                    if not dest.is_dir():
+                        return False
+                elif not dest.is_file() or os.path.getsize(dest) != info[0]:
+                    return False
+                elif content and self._digest(Path(src) / rel) != self._digest(dest):
+                    return False
+            return bool(entries)
+        except (OSError, ValueError):
+            return False
+
+    def _copy_dir(self, src, dst, exclude_patterns, progress=None):
+        """按相对路径增量复制。独占发布已校验文件，不清理目标中已有内容。"""
+        try:
+            if not src or not dst:
+                raise ValueError("缺少复制路径")
+            src, dst = self._real_path(src), self._real_path(dst)
+            if src == dst or src in dst.parents or dst in src.parents:
+                raise ValueError("源目录与目标目录重叠")
+            patterns = exclude_patterns or ()
+            entries = self._source_tree(src, patterns)
+            dst.mkdir(parents=True, exist_ok=True)
+            for rel, info in entries.items():
+                target = dst / rel
+                # 父目录先于子文件进入清单，拒绝目标中的目录联接。
+                if info is None:
+                    self._real_path(target)
+                    target.mkdir(exist_ok=True)
+                elif target.exists() or target.is_symlink():
+                    self._real_path(target)
+            total = sum(info is not None for info in entries.values())
+            if self._dst_already_complete(src, dst, entries):
+                if entries != self._source_tree(src, patterns):
+                    raise ValueError("校验时源目录发生变化")
+                if progress:
+                    progress(total, total)
+                return True, "已校验，无需复制"
+            done = 0
+            for rel, info in entries.items():
+                if info is None:
+                    continue
+                target = dst / rel
+                if target.exists():
+                    if not self._dst_already_complete(src, dst, {rel: info}):
+                        raise ValueError("同名文件内容不同，已保留原文件: " + str(rel))
+                else:
+                    self._publish_file(src / rel, target, info)
+                done += 1
+                if progress:
+                    progress(done, total)
+            if entries != self._source_tree(src, patterns):
+                raise ValueError("复制时源目录发生变化，请重新核对")
+            if not self._dst_already_complete(src, dst, entries, content=False):
+                raise ValueError("目标目录校验失败，请重试")
+            return True, "复制完成，文件已校验"
+        except (OSError, ValueError) as exc:
+            return False, str(exc)
+
+    def _publish_file(self, source, target, info):
+        # 同目录临时文件，冲突时不覆盖。只回收本次创建的临时文件。
+        h = hashlib.sha256()
+        temp = None
+        try:
+            with source.open("rb") as inp, tempfile.NamedTemporaryFile(
+                    dir=target.parent, prefix=".wb-", suffix=".part", delete=False) as out:
+                temp = Path(out.name)
+                for chunk in iter(lambda: inp.read(4 * 1024 * 1024), b""):
+                    h.update(chunk)
+                    out.write(chunk)
+            if temp.stat().st_size != info[0] or h.digest() != self._digest(temp):
+                raise ValueError("写入后内容校验失败: " + target.name)
+            st = source.stat()
+            if (st.st_size, st.st_mtime_ns) != info:
+                raise ValueError("源文件仍在变化: " + target.name)
+            shutil.copystat(source, temp)
+            if os.name == "nt":
+                os.rename(temp, target)  # Windows 不替换已有目标
+                temp = None
+            else:
+                os.link(temp, target)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
 
     def sync_project(self, project_name):
         """将单个项目完整从制作部 NAS 同步到组内 NAS
@@ -689,50 +702,23 @@ class SyncMixin:
             project_name, "开始同步", "production->group",
             status="info", message="源: " + src_root)
 
-        os.makedirs(dst_root, exist_ok=True)
+        if not src_root or not dst_root:
+            raise ValueError("同步路径为空")
 
         sync_mode = self.sync_cfg.get("mode", "full")
         exclude = self.sync_cfg.get("exclude_patterns", [])
 
-        if sync_mode == "partial":
-            sync_subdirs = self.sync_cfg.get("sync_subdirs", [])
-            if sync_subdirs:
-                total = len(sync_subdirs)
-                for i, subdir in enumerate(sync_subdirs, 1):
-                    src = os.path.join(src_root, subdir)
-                    dst = os.path.join(dst_root, subdir)
-                    if not os.path.isdir(src):
-                        logger.warning("源子目录不存在，跳过: %s", src)
-                        continue
-                    pct = 5 + int(90 * (i - 1) / max(total, 1))
-                    progress = "%d%% 同步中 (%d/%d): %s" % (pct, i, total, subdir)
-                    self.db.update_project_status(
-                        project_name, sync_progress=progress)
-                    self.db.add_sync_log(
-                        project_name, "同步子目录", "production->group",
-                        file_path=subdir, status="info", message=progress)
-                    ok, msg = self._copy_dir(src, dst, exclude)
-                    if not ok:
-                        self.db.add_sync_log(
-                            project_name, "同步失败", "production->group",
-                            file_path=subdir, status="error", message=msg)
-            else:
-                self.db.update_project_status(
-                    project_name, sync_progress="10% 完整同步项目目录...")
-                ok, msg = self._copy_dir(src_root, dst_root, exclude)
-                if not ok:
-                    self.db.add_sync_log(
-                        project_name, "同步失败", "production->group",
-                        status="error", message=msg)
-        else:
-            # full mode — mirror entire project
-            self.db.update_project_status(
-                project_name, sync_progress="10% 完整同步项目目录...")
-            ok, msg = self._copy_dir(src_root, dst_root, exclude)
+        parts = self.sync_cfg.get("sync_subdirs") if sync_mode == "partial" else None
+        parts = parts or [""]
+        for i, part in enumerate(parts):
+            if Path(part).anchor or ".." in Path(part).parts:
+                raise ValueError("无效同步子目录")
+            self.db.update_project_status(project_name, sync_progress=(
+                "%d%% 同步中 (%d/%d): %s" % (5 + 90*i//len(parts), i+1, len(parts), part)))
+            ok, msg = self._copy_dir(os.path.join(src_root, part), os.path.join(dst_root, part), exclude)
             if not ok:
-                self.db.add_sync_log(
-                    project_name, "同步失败", "production->group",
-                    status="error", message=msg)
+                raise OSError(msg)
+            _beat()
 
         self.db.update_project_status(
             project_name, sync_status="syncing", sync_progress="98% 收尾中...")
@@ -932,16 +918,6 @@ class SyncMixin:
                 if self._save_output_dir_cache():
                     self._last_cache_save_size = len(self._output_dir_cache)
         return dirs
-
-    def _cleanup_partial_dst(self, dst):
-        """交付失败/超时后清理目标目录，避免留下半成品"""
-        if not dst or not os.path.exists(dst):
-            return
-        try:
-            _shutil.rmtree(dst, ignore_errors=True)
-            logger.warning("已清理交付失败的半成品目录: %s", dst)
-        except Exception as e:
-            logger.warning("清理半成品目录失败 %s: %s", dst, e)
 
     def clear_cache(self):
         with self._lock:

@@ -458,6 +458,11 @@ def api_output_files(project_name):
     return jsonify(files)
 
 
+@app.get("/api/deliver_status/<path:project_name>")
+def api_deliver_status(project_name):
+    return jsonify(ok=True, task=sync_engine.get_deliver_status(project_name))
+
+
 @app.route("/api/deliver_folder/<path:project_name>", methods=["POST"])
 def api_deliver_folder(project_name):
     data = request.get_json(silent=True) or {}
@@ -466,24 +471,12 @@ def api_deliver_folder(project_name):
     if not folder_names:
         return jsonify({"ok": False, "message": "未选择文件夹"})
 
-    # 标准化：去除每个文件夹名的首尾空白/不可见字符，防止前后空格导致匹配失败
-    folder_names = [(fn or "").strip() for fn in folder_names if (fn or "").strip()]
-
+    if not isinstance(folder_names, list) or not all(isinstance(n, str) for n in folder_names):
+        return jsonify(ok=False, message="文件夹列表无效"), 400
     if mode == "delivery":
-        delivery_folder_name = sync_engine.get_delivery_folder_name(project_name)
-        # 宽松判断：只要 folder_names 中包含 delivery 虚拟根文件夹（无论是单独还是和其他混合），
-        # 都统一走整目录交付 deliver_to_production（复制整个 000交付 目录），避免把虚拟根文件夹
-        # 当成子文件夹传入导致 "000交付下不存在文件夹: 000交付" 的错误。
-        if delivery_folder_name in folder_names:
-            logger.info("[DELIV] 勾选虚拟根文件夹 %s（共 %s 项），触发整目录交付 deliver_to_production()",
-                        delivery_folder_name, len(folder_names))
-            ok, msg = sync_engine.deliver_to_production(project_name)
-            if not ok:
-                logger.warning("[DELIV] deliver_to_production 启动失败: %s", msg)
-            return jsonify({"ok": ok, "message": msg})
-        # 其它情况：逐个子文件夹后台批量回传（00成片、01字幕等真实子文件夹）
-        _bg(sync_engine.deliver_delivery_folders_batch, project_name, folder_names)
-        return jsonify({"ok": True, "message": "交付文件夹回传已启动 (" + str(len(folder_names)) + " 个)，请查看系统复制进度窗口", "total": len(folder_names)})
+        rows = sync_engine.deliver_delivery_folders_batch(project_name, folder_names)
+        return jsonify(ok=all(r["ok"] for r in rows), message=rows[0]["message"],
+                       total=len(rows), results=rows)
     else:
         if len(folder_names) == 1:
             ok, msg = sync_engine.deliver_revision_folder(project_name, folder_names[0])
@@ -1977,32 +1970,36 @@ except ImportError as e:
 except Exception as e:
     print("[WARN] revisions(修改追踪) 注册失败:", e)
 
-# 启动数据库每日自动备份
-try:
-    from backup_service import start_scheduler as _start_backup
-    _start_backup()
-    print("[OK] backup_service(数据库自动备份) 已启动")
-except Exception as e:
-    print("[WARN] backup_service 未启动:", e)
+_isolated = os.path.isfile(os.path.join(_BASE, ".drama-dev"))
+if not _isolated:
+    # 启动数据库每日自动备份
+    try:
+        from backup_service import start_scheduler as _start_backup
+        _start_backup(db.db_path)
+        print("[OK] backup_service(数据库自动备份) 已启动")
+    except Exception as e:
+        print("[WARN] backup_service 未启动:", e)
 
-# 启动交付日期定时同步（从分集目标表格自动补录交付日期）
-try:
-    from delivery_sync_service import start_scheduler as _start_dsync
-    _start_dsync()
-    print("[OK] delivery_sync_service(交付日期定时同步) 已启动")
-except Exception as e:
-    print("[WARN] delivery_sync_service 未启动:", e)
+    # 启动交付日期定时同步（从分集目标表格自动补录交付日期）
+    try:
+        from delivery_sync_service import start_scheduler as _start_dsync
+        _start_dsync()
+        print("[OK] delivery_sync_service(交付日期定时同步) 已启动")
+    except Exception as e:
+        print("[WARN] delivery_sync_service 未启动:", e)
 
-# 启动制作部源项目自动扫描（自动发现新建项目）
-try:
-    from project_scan_service import start_scheduler as _start_pscan
-    _start_pscan(sync_engine=sync_engine)
-    print("[OK] project_scan_service(制作部源自动扫描) 已启动")
-except Exception as e:
-    print("[WARN] project_scan_service 未启动:", e)
+    # 启动制作部源项目自动扫描（自动发现新建项目）
+    try:
+        from project_scan_service import start_scheduler as _start_pscan
+        _start_pscan(sync_engine=sync_engine)
+        print("[OK] project_scan_service(制作部源自动扫描) 已启动")
+    except Exception as e:
+        print("[WARN] project_scan_service 未启动:", e)
 
 
 def main():
+    if _isolated:
+        raise SystemExit("开发副本只允许隔离测试")
     web_cfg = config.get("web", {})
     host = web_cfg.get("host", "0.0.0.0")
     port = web_cfg.get("port", 8080)
@@ -2035,6 +2032,8 @@ if __name__ == "__main__":
 
 
 def create_app():
+    if _isolated:
+        return app
     # 启动成片目录监听（桌面版走 create_app 也会生效；Web 版 main() 里也会调 start，
     # 已由 Watcher.start 的幂等保护避免重复启动）
     try:

@@ -857,7 +857,7 @@ def register_routes(app, db):
     def features_backup_create():
         import backup_service
         try:
-            b = backup_service.backup_now()
+            b = backup_service.backup_now(db.db_path)
             return jsonify({"ok": True, "backup": b})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
@@ -870,8 +870,8 @@ def register_routes(app, db):
         if not name:
             return jsonify({"ok": False, "message": "请选择备份文件"}), 400
         try:
-            backup_service.restore(name)
-            return jsonify({"ok": True, "message": "已恢复，请重启软件生效"})
+            result = backup_service.stage_restore(db.db_path, name)
+            return jsonify(ok=True, message="已生成恢复副本，当前数据库未变", **result)
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
 

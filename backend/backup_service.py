@@ -1,143 +1,210 @@
-# -*- coding: utf-8 -*-
-"""数据库自动备份服务（融合自「项目档案管理器」backupService）。
-
-- 每日自动备份 SQLite 数据库到 data/backups/，保留最近 MAX_BACKUPS 份
-- 手动备份 / 恢复
-- 恢复前先备份当前数据库（可反悔）
-"""
-import os
-import shutil
+"""在线一致性快照。仅发布验证后的独立副本，不覆盖正在使用的数据库。"""
+import hashlib
+import json
 import logging
+import os
+import re
+import shutil
+import sqlite3
+import tempfile
 import threading
+import time
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
 
 logger = logging.getLogger("backup")
-
-_BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_DATA_DIR = os.path.join(_BASE, "data")
-BACKUP_DIR = os.path.join(_DATA_DIR, "backups")
+_BASE = Path(__file__).resolve().parents[1]
+BACKUP_DIR = _BASE / "data" / "backups"
 MAX_BACKUPS = 7
-
+_LOCK = threading.RLock()
 _timer = None
+_NAME = re.compile(r"archive-[0-9A-Za-z_-]+\.db")
+_TABLES = ("projects", "revisions", "revision_links", "project_todos",
+           "qa_runs", "sync_logs", "delivery_logs", "audit_logs")
 
 
-def _db_path():
-    # 以 config.yaml 的 database 为准（与 app.py 同源）；缺失则回退到 data/workbench.db
-    cfg_path = os.path.join(_BASE, "backend", "config.yaml")
-    try:
-        import yaml
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-        dbp = cfg.get("database") or ""
-        if dbp:
-            return dbp
-    except Exception:
-        pass
-    return os.path.join(_DATA_DIR, "workbench.db")
+def _read_only(path):
+    return sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro",
+                           uri=True, timeout=5)
 
 
-def _today():
-    return datetime.now().strftime("%Y-%m-%d")
+def _counts(c):
+    tables = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "projects" not in tables:
+        raise ValueError("未找到工作台项目表")
+    return {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            for t in _TABLES if t in tables}
+
+
+def _validate(path):
+    with closing(_read_only(path)) as c:
+        if c.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("备份完整性检查未通过")
+        return _counts(c)
+
+
+def _snapshot(source, target):
+    with closing(_read_only(source)) as src, closing(sqlite3.connect(target)) as dst:
+        src.execute("BEGIN")
+        expected = _counts(src)
+        deadline = time.monotonic() + 120
+
+        def check_timeout(status, remaining, total):
+            if time.monotonic() > deadline:
+                raise TimeoutError("数据库快照超时")
+
+        src.backup(dst, pages=256, progress=check_timeout, sleep=0.1)
+        src.rollback()
+        dst.execute("PRAGMA journal_mode=DELETE")
+    if _validate(target) != expected:
+        raise ValueError("备份与源库记录数不一致")
+    return expected
+
+
+def _digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _info(path):
+    st = path.stat()
+    return dict(name=path.name, size=st.st_size,
+                mtime=datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def list_backups():
-    """返回备份列表，按新到旧：[{name, size, mtime}]"""
-    try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        out = []
-        for f in os.listdir(BACKUP_DIR):
-            if f.startswith("archive-") and f.endswith(".db"):
-                p = os.path.join(BACKUP_DIR, f)
-                try:
-                    st = os.stat(p)
-                    out.append({
-                        "name": f,
-                        "size": st.st_size,
-                        "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
-                    })
-                except Exception:
-                    pass
-        out.sort(key=lambda x: x["name"], reverse=True)
-        return out
-    except Exception:
+    root = Path(BACKUP_DIR)
+    if not root.is_dir():
         return []
+    return sorted((_info(p) for p in root.iterdir()
+                   if _NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink()),
+                  key=lambda b: b["mtime"], reverse=True)
 
 
-def backup_now():
-    """立即可备份，返回最新备份 dict 或 None。"""
-    dbp = _db_path()
-    if not os.path.isfile(dbp):
-        return None
-    try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        backup_path = os.path.join(BACKUP_DIR, "archive-" + _today() + ".db")
-        # 今日已备份则跳过
-        if not os.path.exists(backup_path):
-            shutil.copy2(dbp, backup_path)
-            logger.info("已备份到 %s", backup_path)
-        # 清理超限旧备份
-        backups = sorted([f for f in os.listdir(BACKUP_DIR)
-                          if f.startswith("archive-") and f.endswith(".db")],
-                         reverse=True)
-        for old in backups[MAX_BACKUPS:]:
+def _files():
+    for rel in ("backend/config.yaml", "data/config.json", "data/revision_auth.json",
+                "data/commission_custom.json", "data/fenmiaozhen_links.json",
+                "plugins/commission/config.json"):
+        yield rel, _BASE / rel
+
+
+def _verify_bundle(path):
+    extras = path.with_suffix(".extra")
+    if extras.exists() or re.fullmatch(r"archive-(?:manual|auto|pre)-\d+-\d+-[a-f0-9]{12}\.db", path.name):
+        manifest = json.loads((extras / "manifest.json").read_text(encoding="utf-8"))
+        if _digest(path) != manifest["sha256"]:
+            raise ValueError("备份文件校验值不匹配")
+        for rel, digest in manifest["files"].items():
+            if rel not in dict(_files()) or _digest(extras / rel) != digest:
+                raise ValueError("附属文件校验失败")
+
+
+def backup_now(db_path, kind="manual"):
+    if kind not in ("manual", "auto", "pre"):
+        raise ValueError("无效备份类型")
+    with _LOCK:
+        root = Path(BACKUP_DIR)
+        root.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S%f")
+        name = f"archive-{kind}-{stamp}-{uuid4().hex[:12]}.db"
+        dest = root / name
+        with tempfile.TemporaryDirectory(dir=root) as scratch:
+            tmp = Path(scratch) / name
+            counts = _snapshot(Path(db_path), tmp)
+            extra = tmp.with_suffix(".extra")
+            extra.mkdir()
+            files = {}
+            for rel, source in _files():
+                if not source.exists():
+                    continue
+                out = extra / rel
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, out)
+                files[rel] = _digest(out)
+                if _digest(source) != files[rel]:
+                    raise ValueError("备份时配置有变更，请重试")
+            manifest = dict(sha256=_digest(tmp), counts=counts, files=files)
+            (extra / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            extra.rename(dest.with_suffix(".extra"))
+            tmp.rename(dest)
+        return dict(_info(dest), counts=counts)
+
+
+def stage_restore(db_path, name):
+    """历史副本先校验，当前库再做保护快照。恢复候选库独立保存。"""
+    with _LOCK:
+        root = Path(BACKUP_DIR).resolve()
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            raise ValueError("无效备份名")
+        src = root / name
+        if src.is_symlink() or not src.is_file() or src.resolve().parent != root:
+            raise ValueError("备份不存在或路径不安全")
+        _verify_bundle(src)
+        _validate(src)
+        safety = backup_now(db_path, "pre")
+        target = root / "recovery"
+        target.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target) as tmp:
+            work = Path(tmp) / "candidate.db"
+            counts = _snapshot(src, work)
+            candidate = target / (uuid4().hex + ".db")
+            work.rename(candidate)
+        return dict(candidate=candidate.name, counts=counts, safety=safety["name"])
+
+
+def _daily(db_path):
+    with _LOCK:
+        today = datetime.now().strftime("%Y%m%d")
+        root = Path(BACKUP_DIR)
+        for path in root.glob(f"archive-auto-{today}-*.db"):
             try:
-                os.remove(os.path.join(BACKUP_DIR, old))
+                _verify_bundle(path)
+                _validate(path)
+                return
             except Exception:
-                pass
-        lst = list_backups()
-        return lst[0] if lst else {"name": os.path.basename(backup_path),
-                                   "size": os.path.getsize(backup_path),
-                                   "mtime": _today()}
-    except Exception as e:
-        logger.error("备份失败: %s", e)
-        raise
+                logger.exception("现有自动备份未通过校验")
+        backup_now(db_path, "auto")
+        # 只轮转本版本创建且可校验的自动快照。保留旧格式、手动及恢复前快照。
+        auto = sorted((p for p in root.glob("archive-auto-*.db")
+                       if re.fullmatch(r"archive-auto-\d{8}-\d{12}-[a-f0-9]{12}\.db", p.name)
+                       and not p.is_symlink()), reverse=True)
+        for old in auto[MAX_BACKUPS:]:
+            extra = old.with_suffix(".extra")
+            if extra.is_symlink() or extra.resolve().parent != root.resolve():
+                continue
+            _verify_bundle(old)
+            # 只删除清单中的文件，遇到用户新增内容时保留它。
+            meta = extra / "manifest.json"
+            names = json.loads(meta.read_text(encoding="utf-8"))["files"]
+            if any((extra / rel).resolve() != extra.resolve() / rel for rel in names):
+                continue
+            old.unlink()
+            for rel in names:
+                (extra / rel).unlink()
+            meta.unlink()
+            for folder in (extra / "plugins/commission", extra / "plugins", extra / "backend", extra / "data"):
+                if folder.is_dir() and folder.resolve() == folder.absolute() and not any(folder.iterdir()):
+                    folder.rmdir()
+            if not any(extra.iterdir()):
+                extra.rmdir()
 
 
-def restore(backup_name):
-    """从备份恢复数据库。先备份当前库（可反悔）。"""
-    if not backup_name or not backup_name.startswith("archive-") or not backup_name.endswith(".db"):
-        raise ValueError("无效的备份文件名")
-    backup_path = os.path.join(BACKUP_DIR, backup_name)
-    if not os.path.isfile(backup_path):
-        raise FileNotFoundError("备份文件不存在")
-    dbp = _db_path()
-    os.makedirs(BACKUP_DIR, exist_ok=True)
-    # 备份当前数据库（防止恢复后反悔）
-    pre = os.path.join(BACKUP_DIR, "archive-pre-restore-" + str(int(datetime.now().timestamp())) + ".db")
-    try:
-        if os.path.isfile(dbp):
-            shutil.copy2(dbp, pre)
-    except Exception:
-        pass
-    # 关闭 WAL 后替换
-    try:
-        import sqlite3
-        sqlite3.connect(dbp).close()
-    except Exception:
-        pass
-    shutil.copy2(backup_path, dbp)
-    logger.info("已从 %s 恢复数据库", backup_name)
-    return True
-
-
-def _check_and_backup():
-    try:
-        backup_now()
-    except Exception as e:
-        logger.error("定时备份异常: %s", e)
-
-
-def start_scheduler():
-    """启动每日备份后台线程。幂等。"""
+def start_scheduler(db_path):
     global _timer
-    if _timer is not None:
-        return
-    def _loop():
-        # 启动后 60s 首次检查，之后每 6 小时检查一次（今日已备份则跳过）
+    def loop():
         while True:
-            _check_and_backup()
-            import time
-            time.sleep(6 * 60 * 60)
-    _timer = threading.Thread(target=_loop, daemon=True)
-    _timer.start()
-    logger.info("数据备份服务已启动")
+            time.sleep(60)
+            try:
+                _daily(db_path)
+            except Exception:
+                logger.exception("定时备份失败")
+            time.sleep(6 * 3600 - 60)
+    with _LOCK:
+        if _timer is None:
+            _timer = threading.Thread(target=loop, daemon=True)
+            _timer.start()
