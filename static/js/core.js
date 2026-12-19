@@ -199,7 +199,7 @@ function initDesktopSSE(){
               if(typeof _showDeliverDoneModal === 'function'){
                 try{
                   _showDeliverDoneModal(payload.project, {
-                    mode: payload.mode || '', subpath:'', folder:''
+                    mode: payload.mode || '', subpath:payload.subpath||'', folder:''
                   });
                 }catch(_){}
               }
@@ -247,10 +247,11 @@ function initDesktopSSE(){
       }catch(_){}
     };
     _sseSource.onerror=()=>{
+      _sseSource?.close();
       console.warn('[SSE] 连接断开，3s 后重连');
       _sseSource=null;
       setTimeout(()=>{try{initDesktopSSE();}catch(_){}},3000);
-setTimeout(()=>{try{loadWatchedSet().then(function(){ if(typeof loadProjects==='function') loadProjects(); });}catch(_){}},3500);
+      _scheduleSseRefresh(3500);
     };
   }catch(e){console.warn('SSE init exception',e);}
 }
@@ -681,15 +682,15 @@ function jumpToProject(name, cb){
     if($('filterStatus'))$('filterStatus').value='';
     if($('filterMonth'))$('filterMonth').value='';
   }catch(_){}
-  // 强制全量渲染（绕过懒加载分批，保证目标卡片存在DOM里，避免"未找到项目卡片"）
-  window._forceFullRender = true;
+  // 只展开目标所在分区。
+  window._locateName=name;
   // 重新渲染确保卡片存在
   try{ renderDashboard(); }catch(_){}
 
   // 项目多时 renderDashboard 要渲染几千张卡片，固定 300ms 经常还没渲染完，
   // 于是报「未找到项目卡片」。改成轮询重试，最多等 3 秒。
   function _finishLocate(ok){
-    window._forceFullRender = false;
+    window._locateName=null;
     if(!ok){
       // 关键兜底：定位失败时把成片弹窗的遮罩关掉，
       // 否则 detailModal 的 active 会永久盖住全站，所有按钮都点不了
@@ -857,8 +858,9 @@ function getBadge(status){
   return{cls:'default',text:s};
 }
 function workflowHTML(currentStep){
-  const step=getStepIndex(currentStep);
-  let html='<div class="workflow"><div class="wf-steps"><div class="wf-line"><div class="wf-line-fill" style="width:'+(step/(WF_STEPS.length-1)*100)+'%"></div></div>';
+  const index=getStepIndex(currentStep);
+  const step=index>=3 ? index-1 : index;
+  let html='<div class="workflow"><div class="wf-steps"><div class="wf-line"><div class="wf-line-fill" style="width:'+(Math.max(0,step)/(WF_STEPS.length-1)*100)+'%"></div></div>';
   WF_STEPS.forEach((label,i)=>{
     let cls='pending',num=i+1;
     if(i<step){cls='done';num='✓';}else if(i===step){cls='active';num=i+1;}
@@ -872,11 +874,12 @@ function qaBadgeHTML(qa){
   if(q==='pass'||q==='ok'||q==='passed')return'<span class="qa-badge pass">🟢✅ 全部通过</span>';
   if(q==='warn'||q==='warning')return`<span class="qa-badge warn">🟡⚠️ ${qa.count||qa.warnings||1}</span>`;
   if(q==='fail'||q==='error')return`<span class="qa-badge fail">🔴❌ ${qa.count||qa.failed||1}</span>`;
-  return`<span class="qa-badge pending">${qa.status}</span>`;
+  return`<span class="qa-badge pending">${WB.escHtml(qa.status)}</span>`;
 }
 function assignSummaryHTML(proj){
-  const plan=proj.episode_plan||proj.episodes_plan||{};
-  const byEditor={};
+  let plan=proj.episode_plan||proj.episodes_plan||{};
+  if(typeof plan==='string'){try{plan=JSON.parse(plan)}catch(_){plan={}}}
+  const byEditor=Object.create(null);
   if(plan&&typeof plan==='object'&&Object.keys(plan).length>0){
     Object.entries(plan).forEach(([ep,name])=>{if(!name)return;if(!byEditor[name])byEditor[name]=[];byEditor[name].push(parseInt(ep))});
   } else {
@@ -887,7 +890,7 @@ function assignSummaryHTML(proj){
   return Object.entries(byEditor).map(([name,eps])=>{
     eps.sort((a,b)=>a-b);const ranges=[];let s=eps[0],prev=eps[0];
     for(let i=1;i<eps.length;i++){if(eps[i]===prev+1)prev=eps[i];else{ranges.push(s===prev?`${s}`:`${s}-${prev}`);s=prev=eps[i]}}
-    ranges.push(s===prev?`${s}`:`${s}-${prev}`);return`${name} ${ranges.join(',')}集`;
+    ranges.push(s===prev?`${s}`:`${s}-${prev}`);return`${WB.escHtml(name)} ${ranges.join(',')}集`;
   }).join(' | ');
 }
 function renderActions(p){
@@ -896,18 +899,18 @@ function renderActions(p){
   const has = function(zh){ return s.indexOf(zh) >= 0; };
   const pname = jsq(p.name);
   // 属性值转义（HTML 属性上下文，区别于 onclick 内的 JS 字符串）
-  const pnameAttr = String(p.name||'').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  const pnameAttr = WB.escHtml(p.name);
   // 关键判断：项目在组NAS存在吗？
   const groupExists = p.on_group !== false;  // 后端 production 项目会给 on_group 字段
   const hasProdPath = !!p.production_path;
   const syncStatus = p.sync_status || '';
-  const needSync = hasProdPath && !groupExists;  // 有制作部路径但组NAS没有 → 必须同步
+  const canRetry=syncStatus==='pending' && /失败|中断/.test(p.sync_progress||'') && !p.is_completed && s!=='已完成';
+  const needSync = hasProdPath && syncStatus!=='syncing' && (!groupExists || canRetry);  // 有制作部路径但组NAS没有 → 必须同步
 
   if(!s){
     // 状态为空 → 默认给分集按钮（但同步按钮也可能加）
     if(needSync){
       btns.push(['📦 同步素材',`syncMaterial('${pname}')`,'btn-primary']);
-    } else {
     }
   } else {
     // —— 分集中：继续分集 + 同步到工作台 ——
@@ -921,16 +924,16 @@ function renderActions(p){
     }
     // —— 剪辑中 / 审核中 / N审中 ——
     if(has('剪辑中')){ /* 剪辑中：显示进度由卡片其他部分呈现 */ }
-    if(has('审核中')||has('审中'))btns.push(['✏️ 标记修改',`updateStatus('${pname}','修改中')`,'']);
+    if(has('审核中')||has('审中'))btns.push(['✏️ 转为修改中',`updateStatus('${pname}','修改中')`,'']);
     // —— 修改中：修改完毕（提交下一轮审核）+ 终审完毕（进入待交付） ——
     if(has('修改中')){
-      btns.push(['✅ 修改完毕',`submitRevision('${pname}')`,'']);
+      btns.push(['✅ 提交复审',`submitRevision('${pname}')`,'']);
       btns.push(['🏁 终审完毕',`finalReviewComplete('${pname}')`,'btn-primary']);
     }
     // —— 待质检 / 质检中 ——
     if(has('待质检')||has('质检中'))btns.push(['🔍 开始质检',`qaStartFor('${pname}')`,'btn-primary']);
     // —— 已交付 / 交付中 / 待交付 ——
-    if(has('已交付')||has('交付中')||has('待交付'))btns.push(['📦 初版交付',`updateStatus('${pname}','待质检')`,'btn-primary']);
+    if(has('已交付')||has('交付中')||has('待交付'))btns.push(['🔍 转待质检',`updateStatus('${pname}','待质检')`,'btn-primary']);
     if(has('已交付')||has('待交付'))btns.push(['🔍 去质检',`qaStartFor('${pname}')`,'']);
     // 同步按钮：仅当组NAS还没有这个项目 或 sync_status=pending 时显示
     if(needSync)btns.push(['📦 同步素材',`syncMaterial('${pname}')`,'btn-primary']);
@@ -1071,14 +1074,13 @@ function goFenjiSync(name){
 // ===== 待提交审核 → 进入审核流程 =====
 // 二部项目：自动批量回传；其他部门：打开成片目录+分秒帧，确认已上传
 function submitReview(name){
-  const p = (window.allProjects && window.allProjects.group_all || []).find(x => x.name === name);
+  const p = projects.find(x => x.name === name);
   const dept = p ? (p.department || '') : '';
   // 二部项目 → 自动批量回传审核
   if(dept.indexOf('二部') >= 0){
     if(!confirm('项目「'+name+'」为二部项目，将自动全选成片并批量回传审核。是否继续？')) return;
     // 标记：成片列表加载后自动全选 + 批量回传
-    window._autoDeliverAfterLoad = { name: name, mode: 'editing', status: '审核中' };
-    if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'editing');
+    if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'editing', true);
     else if(typeof openSmart === 'function'){ openSmart(name, 'editing'); }
     return;
   }
@@ -1086,20 +1088,18 @@ function submitReview(name){
   if(typeof openSmart === 'function'){ openSmart(name, 'group_root'); }
   if(typeof openFenmiaozhen === 'function'){ openFenmiaozhen(name); }
   if(confirm('请确认成片是否已经上传至分秒帧并提交审核？\n（将项目「'+name+'」进入审核中）')){
-    updateStatus(name, '审核中');
-    toast('✅ 上传成功，项目进入审核中','success');
+    return updateStatus(name, '审核中');
   }
 }
 
 // ===== 修改中 → 提交下一轮审核（N审递增） =====
 function submitRevision(name){
-  const p = (window.allProjects && window.allProjects.group_all || []).find(x => x.name === name);
+  const p = projects.find(x => x.name === name);
   const dept = p ? (p.department || '') : '';
   if(!confirm('项目「'+name+'」修改完成，提交下一轮审核？（将进入二审/三审...）')) return;
   if(dept.indexOf('二部') >= 0){
-    // 二部项目：自动修改回传（标记修改文件夹自动全选回传）
-    window._autoDeliverAfterLoad = { name: name, mode: 'revising', status: 'next_review' };
-    if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'revising');
+    // 二部项目进入修改预览，核对文件后确认回传。
+    if(typeof openDeliverablesModal === 'function') openDeliverablesModal(name, 'revising', true);
     else toast('修改回传功能不可用','warning');
     return;
   }
@@ -1107,13 +1107,12 @@ function submitRevision(name){
   if(typeof openSmart === 'function'){ openSmart(name, 'revising'); }
   if(typeof openFenmiaozhen === 'function'){ openFenmiaozhen(name); }
   if(confirm('请确认修改内容是否已经上传至分秒帧并提交审核？')){
-    submitRevisionSetStatus(name);
-    toast('✅ 修改上传成功，项目进入下一轮审核','success');
+    return submitRevisionSetStatus(name);
   }
 }
 // 计算下一轮审核状态并更新
 function submitRevisionSetStatus(name){
-  const p = (window.allProjects && window.allProjects.group_all || []).find(x => x.name === name);
+  const p = projects.find(x => x.name === name);
   const cur = p ? (p.custom_status || '') : '';
   // 前端计算下一审核轮次：修改中→审核中(第1次)；N审中→N+1审中
   let next;
@@ -1128,7 +1127,7 @@ function submitRevisionSetStatus(name){
       next = (idx >= 0 && idx < cn.length-1) ? cn[idx+1]+'审中' : '审核中';
     } else next = '审核中';
   }
-  updateStatus(name, next);
+  return updateStatus(name, next);
 }
 
 // ===== 终审完毕：所有审核通过，直接进入待交付（自动创建 000交付） =====
@@ -1136,61 +1135,44 @@ function finalReviewComplete(name){
   if(!confirm('项目「'+name+'」全部审核通过，标记为待交付？\n（将自动创建 000交付 文件夹）')) return;
   // 待交付状态会自动触发后端创建 000交付 文件夹
   updateStatus(name, '待交付');
-  toast('✅ 终审完毕，项目进入待交付，已创建 000交付','success');
+}
+function selectMetric(key){
+  const stats=window._overviewStats || {};
+  const month=key==='left'?stats.last_month:stats.month || new Date().toLocaleDateString('sv-SE').slice(0,7);
+  $('globalSearch').value='';
+  $('filterDept').value='';
+  const select=$('filterMonth');
+  if(key!=='all' && month && !Array.from(select.options).some(o=>o.value===month))
+    select.add(new Option(month,month));
+  select.value=key==='all'?'':month;
+  $('filterStatus').value=({active:'@active',done:'已完成',left:'@left',all:'@all',month:'@month'})[key];
+  renderDashboard(true);
 }
 function renderStats(){
-  // 优先用后端统一计算的概览统计（口径一致），不存在则本地兜底
-  const os = (typeof window._overviewStats !== 'undefined' && window._overviewStats) || null;
-  const nowMonth = new Date().getFullYear() + '-' + String(new Date().getMonth()+1).padStart(2,'0');
-  // 上月 YYYY-MM
-  let lm = os && os.last_month;
-  if (!lm) {
-    const d0 = new Date(); d0.setDate(1); d0.setMonth(d0.getMonth()-1);
-    lm = d0.getFullYear() + '-' + String(d0.getMonth()+1).padStart(2,'0');
-  }
-
-  let total, thisMonth, thisMonthDone, inProd, lastMonthLeft;
-  if (os && typeof os.total === 'number') {
-    total = os.total;
-    thisMonth = os.this_month;
-    thisMonthDone = os.this_month_done;
-    inProd = os.producing;
-    lastMonthLeft = (typeof os.last_month_left === 'number') ? os.last_month_left : null;
-  }
-  if (lastMonthLeft === null) {
-    const list = (typeof projects !== 'undefined' && Array.isArray(projects)) ? projects : [];
-    total = list.length;
-    const activeList = list.filter(p => {
-      const s = String(p.custom_status || '').trim();
-      const d = String(p.delivery_status || '').trim();
-      const t = Number(p.total_episodes || 0);
-      return s || (d && d !== 'pending') || t > 0;
-    });
-    const monthList = activeList.filter(p => p.project_month === nowMonth);
-    thisMonth = monthList.length;
-    thisMonthDone = monthList.filter(p => String(p.custom_status || '').trim() === '已完成').length;
-    inProd = monthList.filter(p => { const s = String(p.custom_status || '').trim(); return !!s && s !== '已完成'; }).length;
-    const lastMonthList = activeList.filter(p => p.project_month === lm);
-    lastMonthLeft = lastMonthList.filter(p => { const s = String(p.custom_status || '').trim(); return !!s && s !== '已完成'; }).length;
-  }
-
-  $('statsRow').innerHTML=`
-    <div class="stat-card" onclick="$('globalSearch').value='';$('filterStatus').value='';$('filterDept').value='';$('filterMonth').value='';renderDashboard()" style="cursor:pointer"><div class="stat-icon blue">📁</div><div><div class="stat-num">${total}</div><div class="stat-label">总项目</div></div></div>
-    <div class="stat-card" onclick="$('filterMonth').value='${nowMonth}';$('filterStatus').value='';renderDashboard()" style="cursor:pointer"><div class="stat-icon" style="background:#fff3cd;color:#856404">📅</div><div><div class="stat-num">${thisMonth}</div><div class="stat-label">本月项目</div></div></div>
-    <div class="stat-card" onclick="$('filterMonth').value='${nowMonth}';$('filterStatus').value='已完成';renderDashboard()" style="cursor:pointer"><div class="stat-icon green">✅</div><div><div class="stat-num">${thisMonthDone}</div><div class="stat-label">本月已完成</div></div></div>
-    <div class="stat-card" onclick="$('filterMonth').value='${nowMonth}';$('filterStatus').value='';$('globalSearch').value='';renderDashboard()" style="cursor:pointer"><div class="stat-icon orange">🎬</div><div><div class="stat-num">${inProd}</div><div class="stat-label">制作中</div></div></div>
-    <div class="stat-card" onclick="$('filterMonth').value='${lm}';$('filterStatus').value='';$('globalSearch').value='';renderDashboard()" style="cursor:pointer"><div class="stat-icon" style="background:#fbe9e7;color:#c62828">⏳</div><div><div class="stat-num">${lastMonthLeft}</div><div class="stat-label">上月遗留未交</div></div></div>`;
+  const os=window._overviewStats||{};
+  const metrics=[
+    ['all','总项目',os.total,'blue','📁',''],
+    ['month','本月项目',os.this_month,'','📅','background:#fff3cd;color:#856404'],
+    ['done','本月已完成',os.this_month_done,'green','✅',''],
+    ['active','制作中',os.producing,'orange','🎬',''],
+    ['left','上月遗留未交',os.last_month_left,'','⏳','background:#fbe9e7;color:#c62828']
+  ];
+  $('statsRow').innerHTML=metrics.map(([key,label,num,cls,icon,style])=>
+    `<div class="stat-card" role="button" tabindex="0" style="cursor:pointer"
+        onclick="selectMetric('${key}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
+      <div class="stat-icon ${cls}" style="${style}">${icon}</div>
+      <div><div class="stat-num">${num??'—'}</div><div class="stat-label">${label}</div></div>
+     </div>`).join('');
   renderOverviewCharts();
 }
 
-// ===== 首页概览图表（部门分布 + 工作流状态分布，仅当月项目）=====
 function renderOverviewCharts(){
   const wrap = $('overviewCharts');
   if(!wrap) return;
   const allList = (typeof projects !== 'undefined' && Array.isArray(projects)) ? projects : [];
-  const nowMonth = new Date().getFullYear() + '-' + String(new Date().getMonth()+1).padStart(2,'0');
+  const nowMonth = window._overviewStats?.month || new Date().toLocaleDateString('sv-SE').slice(0,7);
   // 只统计当月项目（project_month == 当前月）
-  const list = allList.filter(p => (p.project_month || '') === nowMonth);
+  const list = allList.filter(p => p.project_month === nowMonth && hasProjectActivity(p));
   if(list.length === 0){ wrap.innerHTML=''; return; }
 
   // 部门分布
@@ -1604,98 +1586,9 @@ function getDeptStyle(dept){
   return 'background:#f0f0f5;color:#555;border:1px solid #e0e0e0';
 }
 
-// ===== 修改单角标：卡片上显示待改/已修改数量 =====
-var _revSumCache = { data: null, ts: 0 };
-
-function loadRevBadges(force){
-  var now = Date.now();
-  if(!force && _revSumCache.data && (now - _revSumCache.ts) < 20000){
-    paintRevBadges(_revSumCache.data);
-    return Promise.resolve();
-  }
-  var opt = { method: 'GET', headers: {} };
-  var tk = (window.WB && WB.apiKey) || '';
-  if(tk) opt.headers['X-API-KEY'] = tk;
-  return fetch('/api/revisions/by_project', opt)
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      var m = (d && d.projects) || {};
-      _revSumCache = { data: m, ts: Date.now() };
-      paintRevBadges(m);
-      return m;
-    })
-    .catch(function(){ return null; });
-}
-
-function paintRevBadges(map){
-  var nodes = document.querySelectorAll('.card-rev-badge');
-  for(var i = 0; i < nodes.length; i++){
-    var nm = nodes[i].getAttribute('data-rev-for') || '';
-    var d = map[nm];
-    if(!d || (!d.open && !d.submitted)){ nodes[i].innerHTML = ''; continue; }
-    var html = '';
-    if(d.open) html += '<span class="crb open" title="' + d.open + ' 集待改">🔧 ' + d.open + '</span>';
-    if(d.submitted) html += '<span class="crb done" title="' + d.submitted + ' 集已修改">✅ ' + d.submitted + '</span>';
-    nodes[i].innerHTML = html;
-  }
-  // 人名行补「要改的集」括号（明细先渲染、缓存后到的情况）
-  var prow = document.querySelectorAll('.ep-person-row[data-ed]');
-  for(var r = 0; r < prow.length; r++){
-    var pjName = prow[r].getAttribute('data-proj') || '';
-    var edName = prow[r].getAttribute('data-ed') || '';
-    var epsAttr = prow[r].getAttribute('data-eps') || '';
-    var pk2 = map[pjName];
-    var em = (pk2 && pk2.episodes) ? pk2.episodes : {};
-    var hits = [];
-    if(epsAttr){
-      var parts = epsAttr.split(',');
-      for(var q = 0; q < parts.length; q++){
-        var epn = parts[q].trim();
-        var st2 = em[epn];
-        if(st2 === 'open' || st2 === 'rework') hits.push(parseInt(epn, 10));
-      }
-    }
-    var rngEl = prow[r].querySelector('.ep-person-range');
-    if(!rngEl) continue;
-    var oldNote = rngEl.querySelector('.ep-rev-bracket');
-    if(oldNote) oldNote.remove();
-    if(hits.length){
-      hits.sort(function(a, b){ return a - b; });
-      var out2 = [], s3 = hits[0], p3 = hits[0];
-      for(var w = 1; w < hits.length; w++){
-        if(hits[w] === p3 + 1){ p3 = hits[w]; continue; }
-        out2.push(s3 === p3 ? String(s3) : (s3 + '-' + p3));
-        s3 = p3 = hits[w];
-      }
-      out2.push(s3 === p3 ? String(s3) : (s3 + '-' + p3));
-      var nn = document.createElement('span');
-      nn.className = 'ep-rev-bracket open';
-      nn.title = '需要修改 ' + hits.length + ' 集';
-      nn.textContent = '(' + out2.join(',') + ')';
-      rngEl.appendChild(nn);
-    }
-  }
-
-  // 分集格子也同步上色（格子是卡片渲染时就生成的，这里补状态）
-  var cells = document.querySelectorAll('.card-ep-cell[data-proj]');
-  for(var k = 0; k < cells.length; k++){
-    var pn = cells[k].getAttribute('data-proj') || '';
-    var ep = cells[k].getAttribute('data-ep') || '';
-    var pc = map[pn];
-    var st = (pc && pc.episodes) ? (pc.episodes[ep] || '') : '';
-    cells[k].classList.remove('rev-open', 'rev-done');
-    if(st === 'open' || st === 'rework') cells[k].classList.add('rev-open');
-    else if(st === 'submitted' || st === 'verified') cells[k].classList.add('rev-done');
-  }
-}
-
-// 供修改面板保存后立即刷新角标
-window.loadRevBadges = loadRevBadges;
-window.paintRevBadges = paintRevBadges;
-
 // 卡片上「📋 分集详情」：展开/收起下方明细（明细由 episode.js 渲染）
 function toggleCardDetail(name, btn){
-  var safe = String(name).replace(/[^a-zA-Z0-9_]/g, '_');
+  var safe = WB.projectKey(String(name));
   var box = document.getElementById('ep-missing-detail-' + safe);
   if(!box){
     if(typeof toast === 'function') toast('明细还在加载，稍等一下再点', 'info', 1800);
@@ -1719,28 +1612,26 @@ try{ window.toggleCardDetail = toggleCardDetail; }catch(_){}
 function projectCardHTML(p){
   const badge=getBadge(p.custom_status);
   const _st=p.custom_status||'';
-  const _hasEdit=_st==='剪辑中'||_st==='审核中'||_st==='修改中'||_st==='待质检'||_st==='质检中'||_st==='待交付'||_st==='交付中';
-  const _hasDeliver=_st==='审核中'||_st==='修改中'||_st==='待质检'||_st==='质检中'||_st==='待交付'||_st==='交付中'||_st==='已交付'||_st==='已完成';
-  const m=p.material_sync===true?'<span class="sr-val">✅ 已同步</span>':p.material_sync===false?'<span class="sr-val">⏳ 待同步</span>':_hasEdit?'<span class="sr-val">✅ 已同步</span>':'<span class="sr-val">—</span>';
-  const d=p.delivered===true?'<span class="sr-val">✅ 已交付</span>':p.delivered===false?'<span class="sr-val">⏳ 待交付</span>':_hasDeliver?'<span class="sr-val">✅ 已交付</span>':'<span class="sr-val">—</span>';
+  const synced=p.material_sync ?? p.sync_status==='synced';
+  const delivered=p.delivered ?? (p.delivery_status==='delivered');
+  const m='<span class="sr-val">'+(p.sync_status==='syncing'?'同步中':p.sync_status==='pending' && /失败|中断/.test(p.sync_progress||'')?'⚠️ 同步未完成':synced?'✅ 已同步':p.sync_status==='pending'?'⏳ 待同步':'待确认')+'</span>';
+  const d='<span class="sr-val' + (p.delivery_status==='error'?' failed':'') + '">'+(p.delivery_status==='error'?'回传失败':p.delivery_status==='delivering'?'回传中':delivered?'✅ 已回传':p.delivery_status==='partial'?'部分回传':'⏳ 待回传')+'</span>';
   const qa=qaBadgeHTML(p.qa_status);
-    const dept=p.department?`<span class="dept-badge" style="${getDeptStyle(p.department)}">${p.department}</span>`:'';
+    const dept=p.department?`<span class="dept-badge" style="${getDeptStyle(p.department)}">${WB.escHtml(p.department)}</span>`:'';
 
-  // === 进度条 — 先用占位，fetchEpisodeStatus 回来后更新 ===
-  const total = p.total_episodes || 0;
-  const progressId = 'prog-' + p.name.replace(/[^a-zA-Z0-9_]/g,'_');
-  let progressHTML = '';
-  // 审核中/修改中不显示输出进度（此时关注的是成片验收/修改，而非剪辑进度）
-  const _hideProgress = (_st === '审核中' || _st === '修改中');
-  if (total > 0 && !_hideProgress) {
-    progressHTML = `<div class="card-progress" id="${progressId}">
-      <div class="card-progress-bar"><div class="card-progress-fill" style="width:0%"></div></div>
-      <div class="card-progress-text"><span>输出进度（扫描目录中...）</span><span>— / ${total} 集</span></div>
-    </div>`;
-  }
+  const cached = window._episodeStatusCache?.[p.name];
+  const total = cached?.total || p.total_episodes || 0;
+  const current = cached?.current_count ?? cached?.present?.length ?? p.current_episodes ?? 0;
+  const pct = total ? Math.min(100,Math.round(current/total*100)) : 0;
+  const progressId = 'prog-' + WB.projectKey(p.name);
+  const progressHTML = total && !['审核中','修改中'].includes(_st) ?
+    `<div class="card-progress" id="${progressId}">
+      <div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>
+      <div class="card-progress-text"><span>${cached?'输出进度':'上次记录'}</span><span>${current} / ${total} 集 · ${pct}%</span></div>
+    </div>` : '';
 
   // === 同步进度条 — syncing 时显示 ===
-  const syncProgId = 'sync-prog-' + p.name.replace(/[^a-zA-Z0-9_]/g,'_');
+  const syncProgId = 'sync-prog-' + WB.projectKey(p.name);
   let syncProgressHTML = '';
   if (p.sync_status === 'syncing') {
     const sp = p.sync_progress || '准备中...';
@@ -1756,13 +1647,13 @@ function projectCardHTML(p){
   // === 智能打开按钮 ===
   const pname = jsq(p.name);
   // DOM id / 属性用安全标识（jsq 转义后的内容不适合做 id，故单独从原始名生成）
-  const safeId = String(p.name||'').replace(/[^a-zA-Z0-9_]/g,'_');
-  const pnameAttr = String(p.name||'').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  const safeId = WB.projectKey(String(p.name||''));
+  const pnameAttr = WB.escHtml(p.name);
   // 空壳项目（无状态+未交付+0集）强制不显示月份，即使有脏数据
   const _s = String(p.custom_status||'').trim(), _d = String(p.delivery_status||'').trim(), _t = Number(p.total_episodes||0);
   const _isShell = !_s && (!_d || _d==='pending') && _t===0;
   const month = (!_isShell && p.project_month)
-    ? `<span class="dept-badge" onclick="setProjectMonth('${pname}')" style="background:#fff3cd;color:#856404;border:1px solid #ffe08a;cursor:pointer" title="点击修改月份">📅 ${p.project_month}</span>`
+    ? `<span class="dept-badge" onclick="setProjectMonth('${pname}')" style="background:#fff3cd;color:#856404;border:1px solid #ffe08a;cursor:pointer" title="点击修改月份">📅 ${WB.escHtml(p.project_month)}</span>`
     : (_isShell ? '' : `<span class="dept-badge" onclick="setProjectMonth('${pname}')" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="点击设置月份">📅 未设月份</span>`);
   let openBtns = '';
   const isGroup = p.project_type === 'group' || p.source_path;
@@ -1794,14 +1685,11 @@ function projectCardHTML(p){
     // 项目在制作部换了位置时，手动重定位入口（保底）
     openBtns += `<button class="btn btn-sm" onclick="relocateProduction('${pname}')" title="修改该项目在制作部的位置（路径失效时可手动指定）">📍 重新定位</button>`;
   }
-  // 底部不再放「刷新」：卡片上方已有「🔄 刷新进度」按钮，同一功能不重复
-
-  if (status === '修改中') {
-
-  }
 
   const epPanel = `<div class="card-episodes-panel" id="ep-panel-${safeId}"></div>`;
-  const epSummaryBox = `<div class="ep-missing-summary" data-ep-summary="${pnameAttr}"></div>`;
+  const summary = cached ? buildEpSummaryHtml(cached,p.name,null,_st)
+    : hasGroup && _st ? {html:episodeActions(p.name,_st)} : null;
+  const epSummaryBox = `<div class="${summary?.className || 'ep-missing-summary'}" data-ep-summary="${pnameAttr}">${summary?.html||''}</div>`;
 
   const bulkChk = window._bulkMode
     ? `<input type="checkbox" class="bulk-card-chk" data-pname="${pnameAttr}" onchange="updateBulkBar()" title="选择此项目">`
@@ -1809,11 +1697,12 @@ function projectCardHTML(p){
   return`<div class="card">
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
-      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${p.name}</span><span class="card-rev-badge" data-rev-for="${pnameAttr}"></span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
+      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
       <div class="card-meta-line">${dept}${month}${(() => {
   const cur = p.custom_status || '';
-  const optsHtml = WF_STATUS_OPTIONS.map(o =>
-    `<option value="${o.v}" ${o.v===cur?'selected':''}>${o.label}</option>`
+  const choices=WF_STATUS_OPTIONS.some(o=>o.v===cur)?WF_STATUS_OPTIONS:[...WF_STATUS_OPTIONS,{v:cur,label:cur}];
+  const optsHtml = choices.map(o =>
+    `<option value="${WB.escHtml(o.v)}" ${o.v===cur?'selected':''}>${WB.escHtml(o.label||o.v)}</option>`
   ).join('');
   return `<select class="badge editable-badge ${badge.cls}" data-prev="${String(cur||'').replace(/"/g,'&quot;')}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
     + `<button class="card-fenji-btn" onclick="event.stopPropagation();toggleEpisodesPanel('${jsq(p.name)}', this)" title="展开/收起分集面板">📺 分集</button>`
@@ -1830,7 +1719,7 @@ function projectCardHTML(p){
       <div class="status-row"><span class="sr-label">成片交付</span>${d}</div>
       <div class="status-row"><span class="sr-label">视频质检</span>${qa}</div>
     </div>
-    <div class="card-todo" id="ctodo-trigger-${pname.replace(/[^a-zA-Z0-9_]/g,'_')}" onclick="cardToggleTodo('${pname}')">📌 待办 <span class="ctodo-count"></span></div>
+    <div class="card-todo" id="ctodo-trigger-${WB.projectKey(p.name)}" onclick="cardToggleTodo('${pname}')">📌 待办 <span class="ctodo-count"></span></div>
     <div class="assign-summary">👥 ${assignSummaryHTML(p)}</div>
     <div class="card-actions"><div class="card-open-group">${openBtns}</div>${renderActions(p)}</div>
   </div>`;
@@ -1839,28 +1728,16 @@ function projectCardHTML(p){
 // ===== 项目卡片：按集号快速检索该集剪辑师 =====
 var _epSearchModal = null;
 function searchEpisodeEditor(projectName){
-  // 从当前项目列表里找该项目对象（含 episode_plan）
-  var proj = null;
-  try{
-    var list = window.__projectsCache || [];
-    if(!list || !list.length){
-      // 从 DOM 拿不到，直接先请求一次项目列表缓存到全局
-      proj = null;
-    } else {
-      proj = list.find(function(x){ return x.name === projectName; }) || null;
-    }
-  }catch(_){ proj = null; }
-  // 若内存无缓存，则异步拉取后再弹
-  if(!proj){
-    api('GET', '/api/projects').then(function(d){
-      var flat = (d.production || []).concat(d.group_all || []);
-      window.__projectsCache = flat;
-      var p2 = flat.find(function(x){ return x.name === projectName; }) || null;
-      _openEpSearchModal(projectName, p2 ? (p2.episode_plan || p2.episodes_plan || {}) : {});
-    }).catch(function(){ _openEpSearchModal(projectName, {}); });
+  const p=projects.find(p=>p.name===projectName);
+  const plan=window._episodeStatusCache?.[projectName]?.editor_plan || p?.episode_plan || p?.episodes_plan;
+  if(plan && Object.keys(_parsePlan(plan)).length){
+    _openEpSearchModal(projectName,plan);
     return;
   }
-  _openEpSearchModal(projectName, proj.episode_plan || proj.episodes_plan || {});
+  api('GET','/api/project/'+encodeURIComponent(projectName)).then(d=>{
+    const project=d.project||d;
+    _openEpSearchModal(projectName,project.episode_plan||project.episodes_plan||{});
+  }).catch(()=>toast('无法读取这个项目的分集，请稍后重试','error'));
 }
 
 function _parsePlan(plan){
@@ -2014,7 +1891,7 @@ function cardToggleTodo(name){
     _ctModal = ov;
     todoLoad(name);
     // 更新触发按钮计数（如果卡片已渲染）
-    const trig = document.getElementById('ctodo-trigger-' + name.replace(/[^a-zA-Z0-9_]/g,'_'));
+    const trig = document.getElementById('ctodo-trigger-' + WB.projectKey(name));
     if(trig){ const cnt = trig.querySelector('.ctodo-count'); if(cnt) cnt.textContent = '…'; }
   }catch(err){
     console.error('[cardToggleTodo]', err);
@@ -2065,7 +1942,7 @@ async function todoLoad(name){
     const doneCnt = todos.filter(t=>t.done).length;
     const total = todos.length;
     // 更新卡片触发按钮计数
-    const trig = document.getElementById('ctodo-trigger-' + name.replace(/[^a-zA-Z0-9_]/g,'_'));
+    const trig = document.getElementById('ctodo-trigger-' + WB.projectKey(name));
     if(trig){ const cnt = trig.querySelector('.ctodo-count'); if(cnt) cnt.textContent = total ? `(${doneCnt}/${total})` : ''; }
     const pct = total ? Math.round(doneCnt/total*100) : 0;
     const listHtml = todos.length
@@ -2121,11 +1998,17 @@ async function todoDel(name, id){
   }catch(e){ toast('删除失败: '+e.message,'error'); }
 }
 
+function hasProjectActivity(p){
+  const delivery=String(p.delivery_status||'').trim();
+  return !!String(p.custom_status||'').trim() || !!(delivery && delivery!=='pending') || Number(p.total_episodes)>0;
+}
+
 function updateMonthFilter(){
-  const months=[...new Set((projects||[]).filter(p=>{const s=String(p.custom_status||'').trim(),d=String(p.delivery_status||'').trim(),t=Number(p.total_episodes||0);return !!s||(d&&d!=='pending')||t>0;}).map(p=>p.project_month).filter(Boolean))].sort().reverse();
+  const months=[...new Set(projects.filter(hasProjectActivity).map(p=>p.project_month).filter(Boolean))].sort().reverse();
   const sel=$('filterMonth');
   if(!sel)return;
   const cur=sel.value;
+  if(cur && !months.includes(cur))months.push(cur);
   sel.innerHTML='<option value="">全部月份</option>'+months.map(m=>`<option>${m}</option>`).join('');
   if(cur){const opts=Array.from(sel.options);for(const o of opts){if(o.value===cur){sel.value=cur;break}}}
 }
@@ -2149,30 +2032,6 @@ function updateDepartmentFilter(){
   const cur=sel.value;
   sel.innerHTML='<option value="">全部部门</option>'+depts.sort().map(d=>`<option>${d}</option>`).join('');
   if(cur){const opts=Array.from(sel.options);for(const o of opts){if(o.value===cur){sel.value=cur;break}}}
-}
-
-function matchFilter(p){
-  const q=($('globalSearch')?.value||'').toLowerCase();
-  const fd=$('filterDept')?.value||'';
-  const fs=$('filterStatus')?.value||'';
-  const fm=$('filterMonth')?.value||'';
-  if(q&&!p.name.toLowerCase().includes(q))return false;
-  if(fd&&p.department!==fd)return false;
-  if(fs&&p.custom_status!==fs)return false;
-  if(fm&&p.project_month!==fm)return false;
-  return true;
-}
-
-function sortProjects(list){
-  const key=$('sortBy')?.value||'name';
-  const order=$('sortOrder')?.value||'asc';
-  return [...list].sort((a,b)=>{
-    let va=a[key]||'',vb=b[key]||'';
-    if(typeof va==='string'){va=va.toLowerCase();vb=(vb||'').toLowerCase();}
-    if(va<vb)return order==='asc'?-1:1;
-    if(va>vb)return order==='asc'?1:-1;
-    return 0;
-  });
 }
 
 // ==== 首屏骨架屏（加载中显示整页框架轮廓 + 扫光动画）====
@@ -2292,12 +2151,21 @@ function hideProjectsSkeleton(){
   _doHideSkeleton();
 }
 
-function renderDashboard(){
-  renderStats();
-  updateMonthFilter();
-  updateDepartmentFilter();
+const sectionState = new Map(), sectionLimits = new Map();
+function renderDashboard(filtersOnly){
+  if(filtersOnly!==true){
+    updateMonthFilter();
+    updateDepartmentFilter();
+    renderStats();
+  }
   const container=$('projectGrid');
   if(!container)return;
+  const opened=new Set([...container.querySelectorAll('.card-episodes-panel.open')].map(n=>panelKey(n)));
+  function panelKey(node){
+    return node.closest('[data-section-key]').dataset.sectionKey+'|'+node.id;
+  }
+  const expanded=[...container.querySelectorAll('.ep-fold-btn')].filter(b=>b.textContent.includes('收起')).map(panelKey);
+  const checked=[...container.querySelectorAll('.bulk-card-chk:checked')].map(n=>n.dataset.pname);
 
   // 总筛选（搜索框的关键词对所有 section 生效）
   const q=($('globalSearch')?.value||'').toLowerCase().trim();
@@ -2307,10 +2175,15 @@ function renderDashboard(){
   const sortKey=$('sortBy')?.value||'custom_status';
   const sortOrder=$('sortOrder')?.value||'asc';
 
+  const seenProjects=new Set();
   function matchProject(p){
     if(q&&!p.name.toLowerCase().includes(q))return false;
     if(fd&&p.department!==fd)return false;
-    if(fs&&p.custom_status!==fs)return false;
+    if(fs==='@active' && (!p.custom_status||p.custom_status==='已完成'))return false;
+    if(fs==='@left' && p.custom_status==='已完成')return false;
+    if(fs.startsWith('@') && !hasProjectActivity(p))return false;
+    if(fs==='审核中' && getStepIndex(p.custom_status)!==3)return false;
+    if(fs && fs!=='审核中' && !fs.startsWith('@') && p.custom_status!==fs)return false;
     if(fm&&p.project_month!==fm)return false;
     return true;
   }
@@ -2349,15 +2222,24 @@ function renderDashboard(){
 
   // ===== 懒加载：默认只渲染组内NAS进行中的完整卡片，其他分页 =====
   const _LAZY_BATCH = 20;      // 非活跃 section 每批渲染的卡片数
-  const _forceFull = !!(q || fd || fs || fm) || window._forceFullRender;  // 筛选激活或跳转定位时全渲染
+  const filtered=!!(q||fd||fs||fm);
+
   let totalShown=0;
   const sectionHTML=allSections.map(sec=>{
     let projs=(sec.projects||[]).filter(matchProject);
     projs=sortList(projs);
     if(projs.length===0)return '';
 
-    const collapsed=sec.collapsed?'section-collapsed':'';
-    const arrow=sec.collapsed?'▶':'▼';
+    if(fs.startsWith('@') || fs==='已完成'){
+      projs=projs.filter(p=>!seenProjects.has(p.name) && seenProjects.add(p.name));
+      if(!projs.length)return '';
+    }
+    const key=(filtered?'filtered:':'base:')+sec.key;
+    const target=window._locateName || window._lastStatusChanged;
+    const where=target ? projs.findIndex(p=>p.name===target) : -1;
+    const closed=where<0 && (sectionState.get(key) ?? (!filtered && sec.collapsed));
+    const collapsed=closed?'section-collapsed':'';
+    const arrow=closed?'▶':'▼';
     totalShown+=projs.length;
 
     // 组内NAS section 高亮（本部门进行中，最常看）
@@ -2367,11 +2249,14 @@ function renderDashboard(){
       : '';
     const titlePrefix = isGroupActive ? '🎯 ' : (sec.type==='completed' ? '✅ ' : '');
 
-    // 组内NAS (group_active) 或筛选激活 → 全渲染
-    const alwaysFull = (sec.key === 'group_active') || _forceFull;
-    const renderCount = alwaysFull ? projs.length : Math.min(_LAZY_BATCH, projs.length);
+    const limit=sectionLimits.get(sec.key) || (isGroupActive ? 36 : _LAZY_BATCH);
+    if(where>=limit){
+      const [located]=projs.splice(where,1);
+      projs.unshift(located);
+    }
+    const renderCount=closed?0:Math.min(projs.length,limit);
     const rendered = projs.slice(0, renderCount);
-    const hasMore = projs.length > renderCount;
+    const hasMore = !closed && projs.length > renderCount;
 
     // 只给组内NAS section 加批量刷新按钮
     const batchRefreshBtn = (sec.key === 'group_active' && projs.length > 0)
@@ -2380,13 +2265,13 @@ function renderDashboard(){
                  title="批量扫描目录，刷新本组所有项目的输出进度">🔄 一键刷新进度</button>`
       : '';
     const moreBtn = hasMore
-      ? `<div style="text-align:center;padding:12px"><button class="btn btn-sm" onclick="expandSectionLazy('${sec.key}', this)">⬇️ 加载剩余 ${projs.length - renderCount} 个项目</button></div>`
+      ? `<div style="text-align:center;padding:12px"><button class="btn btn-sm" onclick="expandSectionLazy('${sec.key}', this)">加载更多 · 还剩 ${projs.length - renderCount} 个项目</button></div>`
       : '';
     return `
-    <div class="section-block ${collapsed}" data-section-key="${sec.key}">
+    <div class="section-block ${collapsed}" data-section-key="${sec.key}" data-filtered="${filtered}">
       <div class="section-header" onclick="toggleSection('${sec.key}')" style="${sectionHeaderStyle}">
         <span class="section-arrow">${arrow}</span>
-        <span class="section-title">${titlePrefix}${sec.name}</span>
+        <span class="section-title">${titlePrefix}${WB.escHtml(sec.name)}</span>
         ${batchRefreshBtn}
         <span class="section-count">${projs.length} 个项目${hasMore?' (首次显示 '+renderCount+')':''}</span>
       </div>
@@ -2399,28 +2284,15 @@ function renderDashboard(){
     </div>`;
   }).join('');
 
-  // 全局扩展 section 完整渲染（点击"加载更多"或筛选激活）
-  window.expandSectionLazy = function(key, btn){
-    const sec = (allSections||[]).find(s => s.key === key);
-    if(!sec) return;
-    const container = btn.closest('.section-body');
-    const grid = container.querySelector('.grid');
-    // 用 DOM 方式重算一次筛选，把剩余的补渲染
-    let all = (sec.projects||[]).filter(matchProject);
-    all = sortList(all);
-    // 直接重写 entire grid，更可靠
-    grid.innerHTML = all.map(projectCardHTML).join('');
-    container.dataset.sectionFull = 'true';
-    btn.remove();
-    // 更新 section-count 标签
-    const countLabel = container.previousElementSibling.querySelector('.section-count');
-    if(countLabel) countLabel.textContent = all.length + ' 个项目 (全部)';
+  window.expandSectionLazy=function(key,btn){
+    const amount=btn.closest('.section-body').querySelectorAll('.card').length;
+    sectionLimits.set(key,amount+36);
+    renderDashboard(true);
   };
 
   const fc=$('filterCount');
   if(fc){
-    const total=allSections.reduce((s,sec)=>s+(sec.projects?.length||0),0);
-    fc.textContent=`显示 ${totalShown} / ${total} 个项目`;
+    fc.textContent=filtered ? `匹配 ${totalShown} 个项目` : `共 ${projects.length} 个项目`;
   }
 
   // 清除筛选按钮：有激活筛选时显示
@@ -2454,10 +2326,20 @@ function renderDashboard(){
     container.innerHTML=`<div class="empty-state"><div>📭 没有匹配的项目</div></div>`;
   }else{
     container.innerHTML=sectionHTML;
+    if(opened.size)for(const panel of container.querySelectorAll('.card-episodes-panel')){
+      if(opened.has(panelKey(panel)))panel.closest('.card').querySelector('.card-fenji-btn')?.click();
+    }
+    if(expanded.length)for(const btn of container.querySelectorAll('.ep-fold-btn')){
+      if(expanded.includes(panelKey(btn)))btn.click();
+    }
+    if(window._bulkMode){
+      const names=new Set(checked);
+      for(const box of container.querySelectorAll('.bulk-card-chk')) box.checked=names.has(box.dataset.pname);
+      updateBulkBar();
+    }
+    if(typeof observeEpisodeCards==='function')observeEpisodeCards();
   }
 
-  // 卡片渲染完补齐修改单角标（异步，不阻塞渲染）
-  try{ loadRevBadges(); }catch(_){}
 
   // 状态变更后重排：若存在"刚修改状态的项目"，渲染完成后定位并高亮它（无需手动寻找）
   if(window._lastStatusChanged){
@@ -2490,12 +2372,11 @@ function toggleBulkMode(){
   renderDashboard();
 }
 function updateBulkBar(){
-  const checked = document.querySelectorAll('.bulk-card-chk:checked');
   const lbl = document.getElementById('bulkCount');
-  if(lbl) lbl.textContent = checked.length;
+  if(lbl) lbl.textContent = getBulkSelected().length;
 }
 function getBulkSelected(){
-  return Array.from(document.querySelectorAll('.bulk-card-chk:checked')).map(c => c.dataset.pname);
+  return [...new Set(Array.from(document.querySelectorAll('.bulk-card-chk:checked'), c=>c.dataset.pname))];
 }
 function bulkClear(){
   document.querySelectorAll('.bulk-card-chk').forEach(c => c.checked = false);
@@ -2511,17 +2392,17 @@ async function bulkSetMonth(){
       months.push(y + '-' + String(m).padStart(2,'0'));
     }
   }
-  const html = `<div class="modal-overlay" onclick="if(event.target===this)this.remove()">
+  const html = `<div class="modal-overlay active" onclick="if(event.target===this)this.remove()">
     <div class="modal" style="width:320px">
       <div class="modal-head">📅 批量设置月份 (${names.length} 个项目)</div>
       <div style="padding:15px">
         <select id="bulkMonth" style="width:100%;padding:8px">
-          <option value="">— 清空（不统计）—</option>
+          <option value="pick" disabled selected>选择月份</option><option value="">清空月份（不统计）</option>
           ${months.map(m=>`<option>${m}</option>`).join('')}
         </select>
       </div>
       <div class="modal-foot">
-        <button class="btn" onclick="document.querySelectorAll('.modal-overlay').forEach(m=>m.remove());document.getElementById('bulkModal').remove()">取消</button>
+        <button class="btn" onclick="this.closest('.modal-overlay').remove()">取消</button>
         <button class="btn btn-primary" onclick="_bulkSetMonthGo('${jsq(names.join('||'))}')">确定</button>
       </div>
     </div></div>`;
@@ -2530,10 +2411,12 @@ async function bulkSetMonth(){
 async function _bulkSetMonthGo(namesStr){
   const names = namesStr.split('||').filter(Boolean);
   const month = document.getElementById('bulkMonth').value;
-  document.querySelectorAll('.modal-overlay').forEach(m=>m.remove());
+  if(month==='pick')return toast('请选择月份','warning');
+  document.getElementById('bulkMonth').closest('.modal-overlay').remove();
   try{
     const r = await api('POST','/api/bulk/update_month', {names, month});
-    toast('✅ 已更新 '+r.updated+' 个项目','success');
+    const issue=r.warnings?.length ? '。请核对 '+r.warnings.join('，') : '';
+    toast('已更新 '+r.updated+'/'+names.length+' 个项目'+issue,issue || r.updated!==names.length?'warning':'success');
     await loadProjects();
   }catch(e){ toast('❌ 批量设置失败: '+e.message,'error'); }
 }
@@ -2541,16 +2424,16 @@ async function bulkSetStatus(){
   const names = getBulkSelected();
   if(!names.length){ toast('请先选择项目','warning'); return; }
   const STATUS_OPTS = ['分集中','剪辑中','审核中','修改中','交付中','待质检','质检中','已完成','已交付'];
-  const html = `<div class="modal-overlay" onclick="if(event.target===this)this.remove()">
+  const html = `<div class="modal-overlay active" onclick="if(event.target===this)this.remove()">
     <div class="modal" style="width:320px">
       <div class="modal-head">🏷️ 批量设置状态 (${names.length} 个项目)</div>
       <div style="padding:15px">
         <select id="bulkStatus" style="width:100%;padding:8px">
-          ${STATUS_OPTS.map(s=>`<option>${s}</option>`).join('')}
+          <option value="" selected disabled>选择状态</option>${STATUS_OPTS.map(s=>`<option>${s}</option>`).join('')}
         </select>
       </div>
       <div class="modal-foot">
-        <button class="btn" onclick="document.querySelectorAll('.modal-overlay').forEach(m=>m.remove())">取消</button>
+        <button class="btn" onclick="this.closest('.modal-overlay').remove()">取消</button>
         <button class="btn btn-primary" onclick="_bulkSetStatusGo('${jsq(names.join('||'))}')">确定</button>
       </div>
     </div></div>`;
@@ -2559,10 +2442,13 @@ async function bulkSetStatus(){
 async function _bulkSetStatusGo(namesStr){
   const names = namesStr.split('||').filter(Boolean);
   const status = document.getElementById('bulkStatus').value;
-  document.querySelectorAll('.modal-overlay').forEach(m=>m.remove());
+  if(!status)return toast('请选择状态','warning');
+  if(status==='修改中'&&!confirm('将 '+names.length+' 个项目设为修改中，并在各项目创建当天的修改文件夹。确认继续？'))return;
+  document.getElementById('bulkStatus').closest('.modal-overlay').remove();
   try{
     const r = await api('POST','/api/bulk/update_status', {names, custom_status: status});
-    toast('✅ 已更新 '+r.updated+' 个项目','success');
+    const issue=r.warnings?.length ? '。请核对 '+r.warnings.join('，') : '';
+    toast('已更新 '+r.updated+'/'+names.length+' 个项目'+issue,issue || r.updated!==names.length?'warning':'success');
     await loadProjects();
   }catch(e){ toast('❌ 批量设置失败: '+e.message,'error'); }
 }
@@ -2571,7 +2457,7 @@ async function bulkSetDeliveredDate(){
   const names = getBulkSelected();
   if(!names.length){ toast('请先选择项目','warning'); return; }
   const today = new Date().toISOString().slice(0,10);
-  const html = `<div class="modal-overlay" onclick="if(event.target===this)this.remove()">
+  const html = `<div class="modal-overlay active" onclick="if(event.target===this)this.remove()">
     <div class="modal" style="width:320px">
       <div class="modal-head">🗓 批量设置交付日期 (${names.length} 个项目)</div>
       <div style="padding:15px;display:flex;flex-direction:column;gap:8px">
@@ -2579,7 +2465,7 @@ async function bulkSetDeliveredDate(){
         <label style="font-size:12px;color:#666;display:flex;align-items:center;gap:4px"><input type="checkbox" id="bulkDDClear"> 清除交付日期</label>
       </div>
       <div class="modal-foot">
-        <button class="btn" onclick="document.querySelectorAll('.modal-overlay').forEach(m=>m.remove())">取消</button>
+        <button class="btn" onclick="this.closest('.modal-overlay').remove()">取消</button>
         <button class="btn btn-primary" onclick="_bulkDDGo('${jsq(names.join('||'))}')">确定</button>
       </div>
     </div></div>`;
@@ -2594,7 +2480,7 @@ async function _bulkDDGo(namesStr){
   const names = namesStr.split('||').filter(Boolean);
   const clear = document.getElementById('bulkDDClear').checked;
   const date = clear ? '' : document.getElementById('bulkDD').value;
-  document.querySelectorAll('.modal-overlay').forEach(m=>m.remove());
+  document.getElementById('bulkDD').closest('.modal-overlay').remove();
   try{
     const r = await api('POST','/api/bulk/update_delivered_date', {names, date});
     toast('✅ 已更新 '+r.updated+' 个项目的交付日期','success');
@@ -2624,10 +2510,10 @@ function bulkExport(){
 function toggleSection(key){
   const block=document.querySelector(`[data-section-key="${key}"]`);
   if(!block)return;
+  const willClose=!block.classList.contains('section-collapsed');
+  sectionState.set((block.dataset.filtered==='true'?'filtered:':'base:')+key,willClose);
+  if(!willClose&&!block.querySelector('.card')){renderDashboard(true);return;}
   block.classList.toggle('section-collapsed');
   const arrow=block.querySelector('.section-arrow');
   if(arrow)arrow.textContent=block.classList.contains('section-collapsed')?'▶':'▼';
 }
-
-// 页面就绪后先拉一次角标
-try{ setTimeout(function(){ loadRevBadges(); }, 1500); }catch(_){}

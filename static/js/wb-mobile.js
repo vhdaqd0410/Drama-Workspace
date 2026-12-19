@@ -34,7 +34,6 @@
       this.applyMode();
       this._bindPullRefresh();
       this._bindSwipeActions();
-      this._startNotifPolling();
       // 深色模式初始化（跟随系统/浅色/深色）
       this.applyTheme();
       // 注意：输入法弹出会触发 resize（高度变化），此时不能重渲染否则丢失焦点。
@@ -213,6 +212,7 @@
     applyMode: function(){
       if(this.isMobile()){
         document.body.classList.add('mobile-mode');
+        this._startNotifPolling();
         // 首次进入手机模式且内容为空则加载
         if(!this._data.projects.length){
           this.load();
@@ -237,7 +237,9 @@
           d = await api('GET','/api/projects');
           d = d || {};
         }
-        if(d && (d.sections || d.ok)){
+        if(d?.group_unavailable && this._data.projects?.length)
+          throw new Error('组内 NAS 暂时无法访问');
+        if(d && d.ok && Array.isArray(d.sections)){
           this._data.sections = d.sections || [];
           this._data.overview = d.overview_stats || null;
           var flat = [];
@@ -246,7 +248,8 @@
           if(this.isMobile()) this.render();
         }
       }catch(e){
-        if(this.isMobile()) this.renderError('加载失败: '+e.message);
+        if(this.isMobile() && this._data.projects?.length) toast('保留上次项目列表。'+e.message,'warning');
+        else if(this.isMobile()) this.renderError('加载失败: '+e.message);
       }
     },
 
@@ -433,7 +436,8 @@
       var nameAttr = String(p.name||'').replace(/'/g,"\\'");
 
       // 判断是否未同步项目（制作部有、组NAS没有）→ 左滑只显示"同步素材"
-      var isUnsynced = p.on_group === false;
+      var isUnsynced = p.on_group === false || (p.sync_status==='pending' &&
+        /失败|中断/.test(p.sync_progress||'') && p.custom_status!=='已完成');
       var swipeActions = '';
       if(isUnsynced){
         // 未同步：只显示"同步素材"一个操作，且按钮更宽
@@ -719,16 +723,16 @@
         html += '<button class="m-act primary" onclick="WB.mobile.refreshDetailProgress(\''+pname+'\')">🔄 刷新进度</button>'
           + '<button class="m-act success" onclick="WB.mobile.openChengPreview(\''+pname+'\')">🎬 成片</button>';
       }
-      // 审核中/N审中：分秒帧 + 标记修改
+      // 审核中/N审中：分秒帧 + 转为修改中
       if(isShenhe){
         html += '<button class="m-act primary" onclick="WB.mobile.openFenmiaozhenBtn(\''+pname+'\')">🔗 分秒帧</button>'
-          + '<button class="m-act warn" onclick="WB.mobile.mMarkRevision(\''+pname+'\')">✏️ 标记修改</button>';
+          + '<button class="m-act warn" onclick="WB.mobile.mMarkRevision(\''+pname+'\')">✏️ 转为修改中</button>';
       }
-      // 修改中：修改预览 + 修改完毕（提交下一轮审核）+ 终审完毕（进入待交付）
+      // 修改中：修改预览 + 提交复审（提交下一轮审核）+ 终审完毕（进入待交付）
       if(isXiugai){
         html += '<button class="m-act primary" onclick="WB.mobile.openFenmiaozhenBtn(\''+pname+'\')">🔗 分秒帧</button>'
           + '<button class="m-act warn" onclick="WB.mobile.openRevisePreview(\''+pname+'\')">📝 修改预览</button>'
-          + '<button class="m-act ghost" onclick="WB.mobile.mSubmitRevision(\''+pname+'\')">✅ 修改完毕</button>'
+          + '<button class="m-act ghost" onclick="WB.mobile.mSubmitRevision(\''+pname+'\')">✅ 提交复审</button>'
           + '<button class="m-act success" onclick="WB.mobile.mFinalReviewComplete(\''+pname+'\')">🏁 终审完毕</button>';
       }
       // 通用：保存状态
@@ -748,12 +752,13 @@
       // 先检查是否已在组盘（用户可能手动复制了）
       try{
         var check = await api('POST','/api/project/'+encodeURIComponent(name)+'/check_on_group');
-        if(check && check.on_group){
-          toast('✅ "'+name+'" 已在组盘上，状态已刷新','success');
+        if(check.active){toast('该项目正在同步中','info');return;}
+        if(check.on_group && !check.retry){
+          toast('组盘已有同名项目，已跳过复制，请核对素材','info');
           this.load();
           return;
         }
-      }catch(_){}
+      }catch(e){toast('无法核对组盘目录，未启动同步','error');return;}
       if(!confirm('确认要将「'+name+'」从制作部 NAS 同步到组内 NAS 吗？\n（首次同步可能耗时较长）')) return;
       toast('📤 正在同步 '+name+'...','info');
       // 打开同步进度面板
@@ -769,35 +774,41 @@
       document.getElementById('m-detail-root').innerHTML = html;
       this._bindSwipeBack();
       try{
+        const syncView=document.getElementById('m-detail');
         var r = await api('POST','/api/sync/'+encodeURIComponent(name));
+        if(!syncView.isConnected)return;
         if(!r || !r.ok){ toast('❌ 同步启动失败: '+((r&&r.message)||'未知'),'error'); return; }
         // 轮询进度
         var bar = document.getElementById('msync-bar');
         var pctEl = document.getElementById('msync-pct');
         var statusEl = document.getElementById('msync-status');
         var pollCount = 0;
-        this._msyncPoll = setInterval(async function(){
-          pollCount++;
-          if(pollCount > 200){ clearInterval(self._msyncPoll); if(statusEl) statusEl.textContent = '⏱ 耗时较长，可稍后刷新查看'; return; }
+        const poll=async()=>{
+          if(!syncView.isConnected)return;
           try{
-            var dd = await api('GET','/api/project/'+encodeURIComponent(name));
-            var proj = (dd && dd.project) || {};
-            var sp = proj.sync_progress || '';
-            var m = sp.match(/(\d+)%/);
-            if(bar && m) bar.style.width = m[1] + '%';
-            if(pctEl && m) pctEl.textContent = m[1] + '%';
-            if(statusEl && sp) statusEl.textContent = sp;
-            // 同步完成：sync_status 不再是 syncing
-            if(proj.sync_status && proj.sync_status !== 'syncing'){
-              clearInterval(self._msyncPoll);
-              self._msyncPoll = null;
-              if(statusEl) statusEl.textContent = '✅ 同步完成';
-              if(pctEl) pctEl.textContent = '100%';
-              toast('✅ 同步完成：'+name,'success');
+            const st=await api('GET','/api/sync_status/'+encodeURIComponent(name));
+            if(!syncView.isConnected)return;
+            const sp=st.sync_progress||'';
+            const m=sp.match(/(\d+)%/);
+            if(m)bar.style.width=pctEl.textContent=m[1]+'%';
+            if(sp)statusEl.textContent=sp;
+            if(st.ok && st.sync_status==='synced'){
+              statusEl.textContent='✅ 同步完成';
+              bar.style.width=pctEl.textContent='100%';
               self.load();
+              return;
             }
-          }catch(_){}
-        }, 800);
+            if(st.ok && (st.alive===false || st.sync_status==='error')){
+              statusEl.textContent=sp||'同步未完成，请检查组盘';
+              toast(statusEl.textContent,'error');
+              self.load();
+              return;
+            }
+          }catch(e){}
+          if(++pollCount>=300){statusEl.textContent='暂时无法确认同步结果，请稍后刷新';return;}
+          if(syncView.isConnected)self._msyncPoll=setTimeout(poll,2000);
+        };
+        self._msyncPoll=setTimeout(poll,800);
       }catch(e){ toast('❌ 同步失败: '+e.message,'error'); }
     },
 
@@ -906,13 +917,14 @@
         // 2) 同步工作台统计
         try{ await this.fjSync(); }catch(_){}
         // 3) 改状态为剪辑中
-        await this._setStatus(name, '剪辑中');
+        if(!await this._setStatus(name, '剪辑中'))return;
         // 4) 返回首页并定位
         this._curTab = 'home';
         document.querySelectorAll('.m-tabbar .m-tab').forEach(function(b){
           b.classList.toggle('active', b.getAttribute('data-mtab')==='home');
         });
-        if(title = document.getElementById('m-page-title')) title.textContent = '🎬 视频工作台';
+        const title=document.getElementById('m-page-title');
+        if(title) title.textContent = '🎬 视频工作台';
         this.render();
         toast('✅ 复制成功 · 同步成功','success');
       }catch(e){ toast('同步失败: '+e.message,'error'); }
@@ -926,19 +938,17 @@
       if(dept.indexOf('二部') >= 0){
         // 二部项目：打开成片预览，用户手动批量回传（移动端自动全选触发）
         if(!confirm('项目「'+name+'」为二部项目，将打开成片预览，全选后批量回传审核。继续？')) return;
-        this._mAutoDeliver = { name: name, mode: 'editing', status: '审核中' };
-        this.openChengPreview(name);
+        this.openChengPreview(name,true);
         return;
       }
       // 其他部门：打开分秒帧（若有）+ 确认已上传
       this.openFenmiaozhenBtn(name);
       if(confirm('请确认成片是否已经上传至分秒帧并提交审核？')){
         await this._setStatus(name, '审核中');
-        toast('✅ 上传成功，项目进入审核中','success');
       }
     },
 
-    // 审核中 → 标记修改
+    // 审核中 → 转为修改中
     async mMarkRevision(name){
       if(!confirm('确认将「'+name+'」标记为修改中？（将创建日期修改文件夹）')) return;
       await this._setStatus(name, '修改中');
@@ -952,7 +962,7 @@
       if(!confirm('项目「'+name+'」修改完成，提交下一轮审核？（将进入二审/三审...）')) return;
       if(dept.indexOf('二部') >= 0){
         // 二部项目：打开修改预览，全选后修改回传 → N审递增
-        this._mAutoDeliver = { name: name, mode: 'revising', status: 'next_review' };
+        toast('请核对修改文件夹，回传请在桌面端操作','info');
         this.openRevisePreview(name);
         return;
       }
@@ -961,7 +971,6 @@
       if(confirm('请确认修改内容是否已经上传至分秒帧并提交审核？')){
         var next = this._nextReviewStatus(name);
         await this._setStatus(name, next);
-        toast('✅ 修改上传成功，项目进入'+next,'success');
       }
     },
 
@@ -970,7 +979,6 @@
       var self = this;
       if(!confirm('项目「'+name+'」全部审核通过，标记为待交付？\n（将自动创建 000交付 文件夹）')) return;
       await this._setStatus(name, '待交付');
-      toast('✅ 终审完毕，项目进入待交付，已创建 000交付','success');
     },
 
     // 计算下一轮审核状态
@@ -991,7 +999,12 @@
     async _setStatus(name, status){
       try{
         var d = await api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status', { custom_status: status });
-        if(d && d.ok){ toast('✅ 状态已更新为「'+status+'」','success'); this._lastStatusChanged = name; this.load(); }
+        if(d && d.ok){
+          toast(d.message||('状态已更新为「'+status+'」'), /失败|异常/.test(d.message||'')?'warning':'success');
+          this._lastStatusChanged=name;
+          this.load();
+          return true;
+        }
         else toast('❌ ' + ((d&&d.message)||'更新失败'),'error');
       }catch(e){ toast('❌ 更新失败: '+e.message,'error'); }
     },
@@ -1003,23 +1016,25 @@
       try{
         // 复用桌面端 refreshProjectStatus
         if(typeof refreshProjectStatus === 'function'){
-          refreshProjectStatus(name, null);
+          await refreshProjectStatus(name, null);
         }
         // 重新加载缺集信息
-        setTimeout(function(){ self.loadEpisodeInfo(name); }, 1500);
+        self.loadEpisodeInfo(name);
       }catch(e){ toast('刷新失败: '+e.message,'error'); }
     },
 
     // 成片预览：列出成片文件（editing）并可内嵌播放
-    async openChengPreview(name){
+    async openChengPreview(name,submitForReview=false){
       var pname = String(name||'').replace(/'/g,"\\'");
       var html = '<div class="m-detail" id="m-detail">'
         + '<div class="m-detail-bar"><button class="m-back" onclick="WB.mobile.closeDetail()">✕</button><div class="m-dt">🎬 成片</div></div>'
         + '<div class="m-detail-body"><div style="color:var(--m-text-sec);text-align:center;padding:40px">加载成片文件...</div></div></div>';
       document.getElementById('m-detail-root').innerHTML = html;
       this._bindSwipeBack();
+      const view=document.getElementById('m-detail');
       try{
         var d = await api('GET','/api/output_files/'+encodeURIComponent(name)+'?mode=editing');
+        if(view!==document.getElementById('m-detail'))return;
         var files = Array.isArray(d) ? d : (d.files || []);
         var body = document.querySelector('#m-detail .m-detail-body');
         if(!body) return;
@@ -1043,24 +1058,8 @@
             + '</div>';
         });
         body.innerHTML = html2;
-        // 审核流程：二部项目 待提交审核/修改回传 → 自动全选并批量回传
-        if(this._mAutoDeliver && this._mAutoDeliver.name === name){
-          var auto = this._mAutoDeliver;
-          this._mAutoDeliver = null;
-          var self = this;
-          var allNames = files.map(function(f){ return f.name; });
-          if(auto.status === '审核中'){
-            this._doDeliver(pname, allNames, function(){
-              self._setStatus(name, '审核中');
-              toast('✅ 批量回传完成，项目进入审核中','success');
-            });
-          } else if(auto.status === 'next_review'){
-            this._doDeliver(pname, allNames, function(){
-              var next = self._nextReviewStatus(name);
-              self._setStatus(name, next);
-              toast('✅ 修改回传完成，项目进入'+next,'success');
-            });
-          }
+        if(submitForReview===true){
+          this._doDeliver(name,files.map(f=>f.name),()=>this._setStatus(name,'审核中'));
         }
       }catch(e){
         var body2 = document.querySelector('#m-detail .m-detail-body');
@@ -1094,13 +1093,14 @@
       if(!fileNames || !fileNames.length){ toast('未选择文件','warning'); return; }
       toast('📤 正在发起回传 ' + fileNames.length + ' 个文件...','info');
       var self = this;
-      this._deliverOnDone = onDone || null;   // 回传完成回调（审核流程用）
+      const view=document.getElementById('m-detail');
       try{
         var d = await api('POST','/api/deliver_batch/'+encodeURIComponent(pname), { file_names: fileNames, mode: 'editing' });
-        if(d && d.ok){
+        if(view!==document.getElementById('m-detail'))return;
+        if(d && d.ok && d.batch_id){
           toast('✅ ' + (d.message || '回传已启动'), 'success');
           // 打开回传进度面板，轮询 sync_progress 显示进度
-          this._showDeliverProgress(pname);
+          this._showDeliverProgress(pname,d.batch_id,onDone);
         } else {
           toast('❌ ' + ((d && d.message) || '回传失败'), 'error');
         }
@@ -1108,7 +1108,7 @@
     },
 
     // 展示回传进度面板（全屏弹窗），轮询 /api/project/<name> 读 sync_progress
-    _showDeliverProgress: function(name){
+    _showDeliverProgress: function(name,id,onDone){
       var self = this;
       var pname = String(name||'').replace(/'/g,"\\'");
       var html = '<div class="m-detail" id="m-detail">'
@@ -1125,56 +1125,20 @@
       document.getElementById('m-detail-root').innerHTML = html;
       this._bindSwipeBack();
 
-      var startTs = Date.now();
-      var pollCount = 0, maxPolls = 200; // 最多约 100 秒（500ms 一次）
-      var bar = document.getElementById('mdp-bar');
-      var pctEl = document.getElementById('mdp-pct');
-      var statusEl = document.getElementById('mdp-status');
-      this._deliverPoll = setInterval(async function(){
-        pollCount++;
-        if(pollCount > maxPolls){
-          clearInterval(self._deliverPoll);
-          if(statusEl) statusEl.textContent = '⏱ 轮询超时，请到桌面端查看进度';
-          return;
-        }
-        try{
-          var dd = await api('GET','/api/project/'+encodeURIComponent(name));
-          var proj = (dd && dd.project) || {};
-          var sp = proj.sync_progress || '';
-          // 解析 "回传 X/Y 文件"
-          var m = sp.match(/回传\s*(\d+)\s*\/\s*(\d+)/);
-          var pct = 0, label = sp;
-          if(m){
-            var cur = parseInt(m[1]), tot = parseInt(m[2]);
-            pct = tot>0 ? Math.round(cur*100/tot) : 0;
-            label = '已回传 ' + cur + '/' + tot + ' 文件';
-            if(pct >= 100){ label = '✅ 回传完成'; }
-          } else if(sp && sp.indexOf('正在复制')>=0){
-            var es = (Date.now()-startTs)/1000;
-            pct = Math.min(95, Math.round(3 + 95*(1-Math.exp(-es/240))));
-            label = '📋 正在复制（查看电脑系统进度窗口）';
-          } else if(sp && sp.indexOf('完成')>=0){
-            pct = 100; label = '✅ 回传完成';
-          } else if(sp){
-            pct = 0; label = sp;
-          }
-          // 更新 UI
-          if(bar) bar.style.width = pct + '%';
-          if(pctEl) pctEl.textContent = pct + '%';
-          if(statusEl) statusEl.textContent = label;
-          // 完成或状态不再是回传中则停止
-          if(pct >= 100 || !sp || sp.indexOf('回传')<0 && sp.indexOf('正在复制')<0 && sp.indexOf('完成')<0){
-            clearInterval(self._deliverPoll);
-            self._deliverPoll = null;
-            // 回传完成回调（审核流程：改状态等）
-            if(self._deliverOnDone){
-              var cb = self._deliverOnDone;
-              self._deliverOnDone = null;
-              try{ cb(); }catch(_){}
-            }
-          }
-        }catch(e){}
-      }, 500);
+      const bar=document.getElementById('mdp-bar');
+      const pct=document.getElementById('mdp-pct');
+      const status=document.getElementById('mdp-status');
+      if(this._deliverPoll)this._deliverPoll();
+      this._deliverPoll=WB.watchBatch(name,id,task=>{
+        bar.style.width=pct.textContent=task.pct+'%';
+        status.textContent=task.message;
+      },()=>{
+        status.textContent='回传完成';
+        if(onDone)onDone();
+      },message=>{
+        status.textContent=message;
+        toast(message,'error');
+      });
     },
 
     // 修改预览：列出修改文件夹（revising）并可播放
@@ -1300,9 +1264,8 @@
 
     closeDetail: function(){
       // 关闭时清理回传/同步进度轮询，避免后台持续请求
-      if(this._deliverPoll){ clearInterval(this._deliverPoll); this._deliverPoll = null; }
-      if(this._msyncPoll){ clearInterval(this._msyncPoll); this._msyncPoll = null; }
-      this._deliverOnDone = null;
+      if(this._deliverPoll){ this._deliverPoll(); this._deliverPoll = null; }
+      if(this._msyncPoll){ clearTimeout(this._msyncPoll); this._msyncPoll = null; }
       document.getElementById('m-detail-root').innerHTML = '';
     },
 
@@ -1910,6 +1873,7 @@
       this._notifCount = 0;
       var lastCount = -1;
       var check = async function(){
+        if(!self.isMobile())return;
         try{
           // 并行：通知 + 审核/质检超时，角标计数两者之和
           var notifP = api('GET','/api/notifications').then(function(d){ return d||{}; }).catch(function(){ return {}; });
@@ -1917,9 +1881,9 @@
           var res = await Promise.all([notifP, auditP]);
           var d = res[0], audit = res[1];
           var count = ((d && d.count) || 0) + ((audit && audit.alerts && audit.alerts.length) || 0);
+          self._notifCount = count;
+          self._updateNotifBadge();
           if(count > lastCount){
-            self._notifCount = count;
-            self._updateNotifBadge();
             // 浏览器通知（需授权）
             if(count > 0 && 'Notification' in window && Notification.permission === 'granted'){
               var over = (d.overdue||[]).length;

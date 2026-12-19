@@ -75,8 +75,7 @@ async function backupRestore(name){
   try{
     const d = await api('POST','/api/backup/restore',{backupName:name});
     if(!d || !d.candidate) throw new Error('未生成恢复副本');
-    alert('恢复演练完成，当前库未变。\n项目 ' + d.counts.projects + ' 个，修改记录 ' +
-      (d.counts.revisions || 0) + ' 条。\n副本位于 data/backups/recovery/' + d.candidate);
+    alert('恢复演练完成，当前库未变。\n项目 ' + d.counts.projects + ' 个。\n副本位于 data/backups/recovery/' + d.candidate);
     await loadBackupList();
   }catch(e){ toast('演练失败 '+e.message,'error'); }
 }

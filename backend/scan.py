@@ -439,24 +439,34 @@ class ScanMixin:
     def invalidate_projects_cache(self):
         """失效 /api/projects 结果缓存（写操作后调用）。"""
         with self._projects_cache_lock:
+            self._projects_cache["generation"] = self._projects_cache.get("generation", 0) + 1
             self._projects_cache["data"] = None
             self._projects_cache["mtime"] = 0.0
 
     def get_projects_enriched_cached(self, force=False):
         """带短 TTL 缓存的项目列表获取。
         force=True 强制重扫（前端 ?refresh=1 时）。"""
-        import time as _time
-        now = _time.time()
-        with self._projects_cache_lock:
-            c = self._projects_cache
-            if (not force and c.get("data") is not None
-                    and (now - c.get("mtime", 0.0)) < self._PROJECTS_CACHE_TTL):
-                return c["data"]
-        data = self.get_projects_enriched()
-        with self._projects_cache_lock:
-            self._projects_cache["data"] = data
-            self._projects_cache["mtime"] = _time.time()
-        return data
+        def cached():
+            with self._projects_cache_lock:
+                c = self._projects_cache
+                if not force and time.monotonic() - c["mtime"] < self._PROJECTS_CACHE_TTL:
+                    return c["data"]
+
+        hit = cached()
+        if hit is not None:
+            return hit
+        # 扫盘时只串行化构建，不阻塞数据库写入触发的缓存失效。
+        with self._projects_build_lock:
+            hit = cached()
+            if hit is not None:
+                return hit
+            with self._projects_cache_lock:
+                generation = self._projects_cache.get("generation", 0)
+            data = self.get_projects_enriched()
+            with self._projects_cache_lock:
+                if self._projects_cache.get("generation", 0) == generation:
+                    self._projects_cache.update(data=data, mtime=time.monotonic())
+            return data
 
     def get_projects_enriched(self):
         """获取所有项目，附带部门标签和组盘标记。
@@ -513,7 +523,8 @@ class ScanMixin:
         # 扫描 O 盘全部项目目录（实时）
         month_pattern = re.compile(r'^\d{1,2}月$')
         ignored_names = set(self.db.get_ignored_projects())
-        if os.path.isdir(group_root):
+        group_available = os.path.isdir(group_root)
+        if group_available:
             for name in os.listdir(group_root):
                 full = os.path.join(group_root, name)
                 if not os.path.isdir(full):
@@ -567,6 +578,8 @@ class ScanMixin:
                 entry["department"] = _dept or entry.get("department", "")
                 entry["source_department"] = entry["department"]
                 if db_proj:
+                    entry["delivery_status"] = db_proj.get("delivery_status") or "pending"
+                    entry["episode_plan"] = db_proj.get("episode_plan") or "{}"
                     entry["last_delivered_at"] = db_proj.get("last_delivered_at") or ""
                     entry["sync_status"] = db_proj.get("sync_status", "pending")
                     entry["last_synced_at"] = db_proj.get("last_synced_at") or ""
@@ -659,6 +672,8 @@ class ScanMixin:
                 entry["department"] = _dept or entry.get("department", "")
                 entry["source_department"] = entry["department"]
                 if db_proj:
+                    entry["delivery_status"] = db_proj.get("delivery_status") or "pending"
+                    entry["episode_plan"] = db_proj.get("episode_plan") or "{}"
                     entry["last_delivered_at"] = db_proj.get("last_delivered_at") or ""
                     entry["sync_status"] = db_proj.get("sync_status", "pending")
                     entry["last_synced_at"] = db_proj.get("last_synced_at") or ""
@@ -728,4 +743,5 @@ class ScanMixin:
             "production": production,
             "group_all": group_all,
             "group_completed": group_completed,
+            "group_unavailable": not group_available,
         }

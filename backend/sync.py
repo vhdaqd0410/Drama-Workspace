@@ -212,7 +212,11 @@ class SyncMixin:
             return True, "已有集数，无需自动推断", proj.get("total_episodes")
         detected = self.auto_detect_total_episodes(project_name)
         if detected > 0:
-            self.db.update_project_status(project_name, total_episodes=detected)
+            if not self.db.fill_missing_episode_total(project_name, detected):
+                current = self.db.get_project(project_name)
+                if not current:
+                    return False, "项目不存在", 0
+                return True, "已保留当前集数", current["total_episodes"]
             logger.info("自动推断总集数: %s -> %d 集", project_name, detected)
             return True, "已自动推断总集数: %d 集" % detected, detected
         return False, "未能自动推断总集数（未找到素材文件夹或无法识别集号）", 0
@@ -634,37 +638,26 @@ class SyncMixin:
             if temp is not None:
                 temp.unlink(missing_ok=True)
 
-    def sync_project(self, project_name):
-        """将单个项目完整从制作部 NAS 同步到组内 NAS
+    def reserve_sync(self, project_name):
+        """在后台线程启动前登记任务，同一项目只允许一份复制在运行。"""
+        with self._lock:
+            hb = self._sync_heartbeat
+            if project_name in hb:
+                return None
+            now = time.time()
+            hb[project_name] = {"started": now, "last": now, "starting": True}
+            return hb[project_name]
 
-        状态收口保证（避免“永远卡在同步中”）：
-          - 任何异常 → sync_status 回到 pending + 失败文案
-          - 无论成败，最后都不会停留在 syncing
-          - 网络中断 / 进程被杀 / 用户关窗口 导致的半途中断，
-            由启动时的 _recover_stuck_sync 兼底修正。
-        """
-        proj = self.db.get_project(project_name)
-        if not proj:
-            return False, "项目不存在"
-
-        src_root = proj["production_path"]
-        dst_root = proj["group_path"]
-
-        # 防重：同一项目已在同步中就不重复启动。
-        # 否则重复点同步 / 前端重试会让多个任务对同一目标并发拷贝，
-        # 表现就是“同步完了又跑一次复制”。
-        hb = getattr(self, "_sync_heartbeat", None)
-        if hb is not None:
-            try:
-                if project_name in hb:
-                    logger.info("同步已在进行中，忽略重复请求: %s", project_name)
-                    return True, "同步已在进行中"
-                hb[project_name] = {"started": time.time(), "last": time.time()}
-            except Exception:
-                pass
-
+    def sync_project(self, project_name, reservation=None):
+        """将单个项目从制作部 NAS 同步到组内，收尾不覆盖同时编辑的字段。"""
+        beat = reservation if reservation is not None else self.reserve_sync(project_name)
+        if beat is None:
+            return True, "同步已在进行中"
         try:
-            return self._sync_project_impl(project_name, proj, src_root, dst_root)
+            proj = self.db.get_project(project_name)
+            if not proj:
+                return False, "项目不存在"
+            return self._sync_project_impl(project_name, proj, proj["production_path"], proj["group_path"])
         except Exception as e:
             logger.exception("同步异常 %s: %s", project_name, e)
             try:
@@ -678,11 +671,9 @@ class SyncMixin:
                 pass
             return False, "同步异常: %s" % e
         finally:
-            # 无论成败都清心跳（前台可通过“心跳不存在 + 仍是 syncing”判为已死）
-            try:
-                self._sync_heartbeat.pop(project_name, None)
-            except Exception:
-                pass
+            with self._lock:
+                if self._sync_heartbeat.get(project_name) is beat:
+                    self._sync_heartbeat.pop(project_name, None)
 
     def _sync_project_impl(self, project_name, proj, src_root, dst_root):
         """同步主体（外层已有异常兜底）。"""
@@ -698,6 +689,8 @@ class SyncMixin:
         _beat()
         self.db.update_project_status(
             project_name, sync_status="syncing", sync_progress="5% 准备中...")
+        with self._lock:
+            self._sync_heartbeat.get(project_name, {})["starting"] = False
         self.db.add_sync_log(
             project_name, "开始同步", "production->group",
             status="info", message="源: " + src_root)
@@ -724,24 +717,7 @@ class SyncMixin:
             project_name, sync_status="syncing", sync_progress="98% 收尾中...")
 
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        # 同步完成后自动设置项目月份（若未设置）：参与当月统计
-        cur_month = (proj.get("project_month") or "").strip()
-        if not cur_month:
-            cur_month = datetime.now().strftime("%Y-%m")
-        # 同步完成后, 若无有效 workflow 状态, 自动标记为"分集中"
-        cur_status = (proj.get("custom_status") or "").strip()
-        workflow_set = {"分集中", "剪辑中", "审核中", "修改中",
-                        "待质检", "质检中", "待交付", "交付中", "已交付", "已完成"}
-        if not cur_status or cur_status in ("待同步",):
-            self.db.update_project_status(
-                project_name, sync_status="synced",
-                sync_progress="", last_synced_at=now,
-                custom_status="分集中", project_month=cur_month)
-        else:
-            self.db.update_project_status(
-                project_name, sync_status="synced",
-                sync_progress="", last_synced_at=now,
-                project_month=cur_month)
+        self.db.finish_material_sync(project_name, now)
         self.db.add_sync_log(
             project_name, "同步完成", "production->group",
             status="success", message="所有素材同步完成")
@@ -751,11 +727,10 @@ class SyncMixin:
         except Exception as _ne:
             logger.warning("同步完成通知失败: %s", _ne)
         # 同步完成后自动推断总集数（若尚未设置），并记入同步日志
-        if not (proj.get("total_episodes") or 0) > 0:
+        if not (self.db.get_project(project_name) or {}).get("total_episodes"):
             try:
                 detected = self.auto_detect_total_episodes(project_name)
-                if detected > 0:
-                    self.db.update_project_status(project_name, total_episodes=detected)
+                if detected > 0 and self.db.fill_missing_episode_total(project_name, detected):
                     self.db.add_sync_log(
                         project_name, "自动推断总集数", "auto",
                         status="info",

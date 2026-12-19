@@ -3,8 +3,7 @@ document.addEventListener('click', function(e){
   var refreshBtn = e.target.closest('[data-action="ep-refresh"]');
   if(refreshBtn){
     var pname = refreshBtn.getAttribute('data-project');
-    var btn = refreshBtn.getAttribute('data-btn');
-    if(pname) refreshProjectStatus(pname, btn==='null'?null:undefined);
+    if(pname) refreshProjectStatus(pname, refreshBtn);
     e.preventDefault();
     return;
   }
@@ -54,6 +53,7 @@ function openBothDirs(){
 
 // ===== 文件夹批量回传 =====
 async function deliverFolders(){
+  const session=_deliverablesState.session;
   var name = _deliverablesState.projectName;
   var sel = Object.keys(_deliverablesState.selectedFolders||{}).filter(function(k){ return _deliverablesState.selectedFolders[k]; });
   if(sel.length === 0){ toast('请先选择文件夹','warning'); return; }
@@ -83,23 +83,23 @@ async function deliverFolders(){
     modalWrap.insertBefore(bar, modalWrap.children[1] || modalWrap.firstChild);
   }
 
-  var toastMsg = isDeliveryRoot
-    ? '⚡ 000交付 全量回传启动：将复制整个 000交付 文件夹到制作部（' + sel.join(', ') + '），请查看系统复制进度窗口...'
-    : '⚡ 文件夹回传已启动 ' + sel.length + ' 个...';
-  toast(toastMsg, 'info');
+  toast('正在提交文件夹回传任务…', 'info');
   try{
     var r = await api('POST', '/api/deliver_folder/' + encodeURIComponent(name), { folder_names: sel, mode: mode });
     // 关键：以前不判断 ok，连「已有任务在进行中」也 toast 成功
-    if(r && r.ok === false){
-      await _maybeResetDeliverTask(name, r.message);
-      toast('❌ ' + (r.message || '回传未启动'), 'error', 6000);
+    if(session!==_deliverablesState.session)return;
+    if(!r || r.ok === false || !r.batch_id){
+      await _maybeResetDeliverTask(name, r?.message);
+      toast('❌ ' + (r?.message || '回传未启动'), 'error', 6000);
       var barErr = document.getElementById(progBarId);
       if(barErr){ barErr.style.background = '#fde2e2'; }
       return;
     }
-    toast(r.message || '文件夹回传任务已提交', 'success');
-    _deliverablesState.selectedFolders = {};
-    _deliverablesState.selected = {};
+    toast(r.message || '文件夹回传任务已提交', 'info');
+    if(mode===_deliverablesState.mode && subp===(_deliverablesState.subpath||'')){
+      _deliverablesState.selectedFolders = {};
+      _deliverablesState.selected = {};
+    }
   }catch(e){
     toast('❌ 文件夹回传失败: ' + e.message, 'error');
     var barEl = document.getElementById(progBarId);
@@ -107,118 +107,25 @@ async function deliverFolders(){
     return;
   }
 
-  // 串行递归轮询（避免 setInterval+async 并发：回传时 /api/projects 变慢会堆积回调，
-  // 完成瞬间多个在途回调同时命中 -> 重复弹窗 + 卡顿）
-  var pollCount = 0;
-  var maxPolls = 300; // 最多等 10 分钟
-  var startTs = Date.now();
-  var _folderDone = false;
-  var _folderTimer = null;
-  _trackDelivPoll('folder', function(){ _folderDone = true; if(_folderTimer){ clearTimeout(_folderTimer); _folderTimer = null; } });
-  var _folderPollOnce = function(){
-    if(_folderDone) return;
-    _folderTimer = setTimeout(async function(){
-      if(_folderDone) return;
-      pollCount++;
-      if(pollCount > maxPolls){
-        _clearDelivPoll('folder');
-        var barEl2 = document.getElementById(progBarId);
-        if(barEl2){ barEl2.querySelector('.deliv-folder-text').textContent = '⏱ 超时'; }
-        return;
-      }
-      var _keepGoing = true;
-      try{
-        if(mode === 'delivery'){
-          var task = (await api('GET', '/api/deliver_status/' + encodeURIComponent(name))).task;
-          if(_folderDone || !task) return;
-          var bar = document.getElementById(progBarId);
-          var end = ['done','error','interrupted','aborted'].includes(task.status);
-          if(bar){
-            bar.querySelector('.deliv-folder-fill').style.width = Math.min(100,task.pct || 0) + '%';
-            bar.querySelector('.deliv-folder-text').textContent = task.message || '校验中';
-            if(end) bar.style.background = task.status === 'done' ? '#e2efda' : '#fde2e2';
-          }
-          if(!end){ _folderPollOnce(); return; }
-          _clearDelivPoll('folder');
-          if(task.status === 'done'){
-            toast(task.message || '交付完成','success');
-            _showDeliverDoneModal(name, {mode:'delivery'});
-          }else{
-            toast(task.message || '回传失败','error',9000);
-            if(_deliverablesState.projectName === name && task.failed_folders){
-              // 重试原批次，已校验文件自动跳过，缺项仍会阻止归档。
-              sel.forEach(function(n){ _deliverablesState.selectedFolders[n] = true; });
-              renderDeliverablesModal();
-            }
-          }
-          return;
-        }
-        var d = await api('GET', '/api/projects');
-        if(_folderDone) return;
-        var flat = (d.production || []).concat(d.group_all || []).concat(d.group_completed || []);
-        var target = flat.find(function(x){ return x.name === name; });
-        // 同批量路径：找不到 target 时也继续（回退查回传任务状态）
-        var sp = target ? (target.sync_progress || '') : '';
-        if(!target){
-          try{
-            var dsx2 = await api('GET', '/api/deliver_status/' + encodeURIComponent(name));
-            if(dsx2 && dsx2.task){
-              sp = dsx2.task.message || sp;
-              if(dsx2.task.status === 'done' && !sp) sp = '回传完成';
-            }
-          }catch(_){}
-        }
-        if(target || sp){
-          var pct = 0;
-          var label = sp;
-          var m = sp.match(/回传\s*(\d+)\s*\/\s*(\d+)/);
-          if(m){
-            var cur = parseInt(m[1]);
-            var tot = parseInt(m[2]);
-            pct = tot > 0 ? Math.round(cur * 100 / tot) : 0;
-            label = cur + ' / ' + tot + ' 文件';
-          }else if(sp.indexOf('正在复制') >= 0){
-            var elapsedSec = (Date.now() - startTs) / 1000;
-            pct = Math.min(95, Math.round(3 + 95 * (1 - Math.exp(-elapsedSec / 240))));
-            label = '📋 正在全量复制（请查看系统复制进度窗口）';
-          }
-          var barFill = document.querySelector('#' + progBarId + ' .deliv-folder-fill');
-          var barText = document.querySelector('#' + progBarId + ' .deliv-folder-text');
-          if(barFill) barFill.style.width = Math.max(2, pct) + '%';
-          if(barText) barText.textContent = label || (pct + '%');
-
-          if(sp.indexOf('批量回传完成') >= 0 || sp.indexOf('交付完成') >= 0 || sp.indexOf('回传完成') >= 0){
-            _keepGoing = false;
-            _clearDelivPoll('folder');
-            var barEl3 = document.getElementById(progBarId);
-            if(barEl3){
-              barEl3.style.background = '#e2efda';
-              if(barFill) barFill.style.width = '100%';
-              if(barText){ barText.style.color = '#006100'; barText.textContent = '✅ 回传完成'; }
-            }
-            setTimeout(function(){
-              toast('✅ 文件夹回传完成', 'success');
-              try{ refreshDeliverablesList(); }catch(_1){}
-              if(typeof renderDashboard === 'function') renderDashboard();
-              try{ _showDeliverDoneModal(name, { mode: _deliverablesState.mode || 'editing' }); }catch(_2){}
-            }, 500);
-          } else if(sp.indexOf('失败') >= 0 || sp.indexOf('超时') >= 0 || sp.indexOf('异常') >= 0){
-            _keepGoing = false;
-            _clearDelivPoll('folder');
-            var barEl4 = document.getElementById(progBarId);
-            if(barEl4){
-              barEl4.style.background = '#fde2e2';
-              if(barText){ barText.style.color = '#c5221f'; barText.textContent = '❌ ' + (sp || '回传失败'); }
-            }
-          }
-        }
-      }catch(err){}
-      if(_keepGoing && !_folderDone) _folderPollOnce();
-    }, 2000);
-  };
-  _folderPollOnce();
-
-  renderDeliverablesModal();
+  _clearDelivPoll('folder');
+  _trackDelivPoll('folder',WB.watchBatch(name,r.batch_id,task=>{
+    const bar=document.getElementById(progBarId);
+    if(!bar)return;
+    bar.querySelector('.deliv-folder-fill').style.width=task.pct+'%';
+    bar.querySelector('.deliv-folder-text').textContent=task.message;
+  },task=>{
+    _clearDelivPoll('folder');
+    toast(task.message,task.message.includes('归档待处理')?'warning':'success');
+    _showDeliverDoneModal(name,{mode});
+    refreshDeliverablesList();
+    loadProjects();
+  },message=>{
+    _clearDelivPoll('folder');
+    toast(message,'error',9000);
+    if(mode!==_deliverablesState.mode || subp!==(_deliverablesState.subpath||''))return;
+    sel.forEach(n=>{_deliverablesState.selectedFolders[n]=true});
+    renderDeliverablesModal();
+  }));
 }
 
 function previewDelivFile(projectName, fileName){
@@ -294,6 +201,13 @@ async function deliverOne(projectName, fileName, rowIdx){
 
 // ===== 批量回传 + 进度轮询 =====
 async function deliverBatch(){
+  if(_deliverablesState.running)return;
+  if(_deliverablesState.mode==='delivery'){
+    toast('请返回上一级，勾选需要交付的文件夹','warning');
+    return;
+  }
+  const {session,mode,subpath}=_deliverablesState;
+  const sameView=()=>session===_deliverablesState.session && mode===_deliverablesState.mode && subpath===_deliverablesState.subpath;
   var name = _deliverablesState.projectName;
   var sel = Object.keys(_deliverablesState.selected).filter(function(k){ return _deliverablesState.selected[k]; });
   if(sel.length === 0){ toast('请先选择文件','warning'); return; }
@@ -301,7 +215,7 @@ async function deliverBatch(){
   if(!confirm('⚠️ 确认执行【批量回传】？\n\n将回传 ' + sel.length + ' 个文件到制作部NAS对应项目的成片目录。\n\n确认继续？')) return;
   _deliverablesState.running = true;
   renderDeliverablesModal();
-  toast('⚡ 批量回传已启动 ' + sel.length + ' 个文件...', 'info');
+  toast('正在提交 '+sel.length+' 个文件的回传请求…','info');
 
   // 在 toolbar 下方插入一个进度条
   var progBarId = 'deliv-batch-prog';
@@ -318,111 +232,39 @@ async function deliverBatch(){
     modalWrap.insertBefore(bar, modalWrap.children[1] || modalWrap.firstChild);
   }
 
-  try{
-    var r = await api('POST', '/api/deliver_batch/' + encodeURIComponent(name), { file_names: sel, mode: _deliverablesState.mode, subpath: _deliverablesState.subpath });
-    toast(r.message || '批量回传任务已提交', 'success');
-    _deliverablesState.selected = {};
-    _deliverablesState.selectedFolders = {};
-
-    // 串行递归轮询（避免 setInterval+async 并发导致重复弹窗 + 卡顿）
-    var pollCount = 0;
-    var maxPolls = 180; // 最多等 6 分钟
-    var _batchDone = false;
-    var _batchTimer = null;
-    _trackDelivPoll('batch', function(){ _batchDone = true; if(_batchTimer){ clearTimeout(_batchTimer); _batchTimer = null; } });
-    var _batchPollOnce = function(){
-      if(_batchDone) return;
-      _batchTimer = setTimeout(async function(){
-        if(_batchDone) return;
-        pollCount++;
-        if(pollCount > maxPolls){ _clearDelivPoll('batch'); return; }
-        var _keepGoing = true;
-        try{
-          var d = await api('GET', '/api/projects');
-          if(_batchDone) return;
-          var flat = (d.production || []).concat(d.group_all || []).concat(d.group_completed || []);
-          var target = flat.find(function(x){ return x.name === name; });
-          // 回传完成后项目可能被归档进 00已完成 / 状态切换，
-          // 以前在列表里找不到 target 就整段跳过 → “回传完了不弹窗、状态也不改”。
-          // 现在找不到也能继续走完成判定（下面会回退查 /api/deliver_status）。
-          var sp = target ? (target.sync_progress || '') : '';
-          if(!target){
-            try{
-              var dsx = await api('GET', '/api/deliver_status/' + encodeURIComponent(name));
-              if(dsx && dsx.task){
-                sp = dsx.task.message || sp;
-                if(dsx.task.status === 'done' && !sp) sp = '回传完成';
-              }
-            }catch(_){}
-          }
-          if(target || sp){
-            var label = sp;
-            var pct = 0;
-            var m = sp.match(/回传\s*(\d+)\s*\/\s*(\d+)/);
-            if(m){
-              var cur = parseInt(m[1]);
-              var tot = parseInt(m[2]);
-              pct = tot > 0 ? Math.round(cur * 100 / tot) : 0;
-              label = cur + ' / ' + tot;
-            } else {
-              var pctM = sp.match(/^(\d+)%\s*(.*)$/);
-              if(pctM){ pct = parseInt(pctM[1]); label = pctM[2] || sp; }
-            }
-            var barFill = document.querySelector('#' + progBarId + ' .deliv-batch-fill');
-            var barText = document.querySelector('#' + progBarId + ' .deliv-batch-text');
-            if(barFill) barFill.style.width = pct + '%';
-            if(barText) barText.textContent = label || (pct + '%');
-
-            var st = (target && (target.delivery_status || target.sync_status)) || '';
-            var isDone = sp.indexOf('批量回传完成') >= 0 || sp.indexOf('交付完成') >= 0
-              || sp.indexOf('回传完成') >= 0
-              || (st === 'delivered' && sp.indexOf('回传') !== 0);
-            if(!isDone){
-              try{
-                var ds2 = await api('GET', '/api/deliver_status/' + encodeURIComponent(name));
-                if(ds2 && ds2.task && ds2.task.status === 'done') isDone = true;
-              }catch(_){}
-            }
-            if(isDone){
-              _keepGoing = false;
-              _clearDelivPoll('batch');
-              var bar2 = document.getElementById(progBarId);
-              if(bar2) bar2.style.background = '#e2efda';
-              var txt2 = document.querySelector('#' + progBarId + ' .deliv-batch-text');
-              if(txt2){ txt2.style.color = '#006100'; txt2.textContent = '✅ ' + (sp || '回传完成'); }
-              setTimeout(function(){
-                toast('✅ 批量回传完成', 'success');
-                // 先弹窗（里面可复制路径/打开目录），再刷新与改状态；
-                // 每一步独立 try，互不拖累（以前抛错会连带不弹窗/不改状态）。
-                try{ _showDeliverDoneModal(name, { mode: (typeof _deliverablesState !== 'undefined' && _deliverablesState.mode) || 'editing' }); }catch(_e1){}
-                try{ refreshDeliverablesList(); }catch(_e2){}
-                try{
-                  var mode2 = _deliverablesState.mode || 'editing';
-                  if(mode2 === 'revising'){
-                    if(typeof submitRevisionSetStatus === 'function') submitRevisionSetStatus(name);
-                  } else {
-                    api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status',{custom_status:'审核中'})
-                      .then(function(){ if(typeof loadProjects==='function') loadProjects(); })
-                      .catch(function(){});
-                  }
-                }catch(_){} finally {
-                  window._afterDeliverBatch = null;
-                }
-              }, 500);
-            }
-          }
-        }catch(err){}
-        if(_keepGoing && !_batchDone) _batchPollOnce();
-      }, 2000);
-    };
-    _batchPollOnce();
-  }catch(e){
-    toast('❌ 批量回传失败: ' + e.message, 'error');
-    var bar = document.getElementById(progBarId);
-    if(bar){ bar.style.background = '#fde2e2'; bar.querySelector('.deliv-batch-text').style.color = '#c5221f'; bar.querySelector('.deliv-batch-text').textContent = '❌ ' + e.message; }
+  function finish(){
+    _clearDelivPoll('batch');
+    _deliverablesState.running=false;
   }
-  _deliverablesState.running = false;
-  renderDeliverablesModal();
+  function failed(message){
+    finish();
+    toast(name+' · '+message,'error');
+    if(sameView())renderDeliverablesModal();
+  }
+  try{
+    const r=await api('POST','/api/deliver_batch/'+encodeURIComponent(name),{file_names:sel,mode,subpath});
+    if(session!==_deliverablesState.session)return;
+    if(!r?.ok || !r.batch_id)return failed(r?.message||'回传未启动');
+    _trackDelivPoll('batch',WB.watchBatch(name,r.batch_id,task=>{
+      if(!sameView())return;
+      const bar=document.getElementById(progBarId);
+      if(!bar)return;
+      bar.querySelector('.deliv-batch-fill').style.width=task.pct+'%';
+      bar.querySelector('.deliv-batch-text').textContent=task.message;
+    },()=>{
+      finish();
+      if(sameView()){
+        _deliverablesState.selected={};
+        _deliverablesState.selectedFolders={};
+        refreshDeliverablesList();
+      }
+      _showDeliverDoneModal(name,{mode,subpath});
+      if(mode==='revising')submitRevisionSetStatus(name);
+      else updateStatus(name,'审核中');
+    },failed));
+  }catch(e){
+    if(session===_deliverablesState.session)failed(e.message);
+  }
 }
 
 // ===== 回传完成弹窗：打开回传目录 + 复制回传目录路径 =====
@@ -459,16 +301,10 @@ async function _showDeliverDoneModal(projectName, opts){
   }
 
   // 复制路径后是否自动推进状态（默认：批量回传完成 → 审核中）
-  var _advance = (typeof opts.onCopied === 'function') ? opts.onCopied : function(){
-    try{
-      api('POST','/api/project/'+encodeURIComponent(projectName)+'/custom_status',{custom_status:'审核中'})
-        .then(function(){ if(typeof loadProjects==='function') loadProjects(); })
-        .catch(function(){});
-    }catch(_){}
-  };
-  var _projKey = String(projectName).replace(/[^a-zA-Z0-9_\u4e00-\u9fff]/g, '_');
+  const _advance=opts.mode==='delivery' ? null : opts.onCopied || (()=>updateStatus(projectName,'审核中'));
+  const _projKey=WB.projectKey(projectName);
   window.__deliverDoneCopyHandler = window.__deliverDoneCopyHandler || {};
-  window.__deliverDoneCopyHandler[_projKey] = { dst: dst, advance: _advance };
+  window.__deliverDoneCopyHandler[_projKey] = { dst: dst, advance: _advance, projectName };
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay active';
@@ -486,7 +322,7 @@ async function _showDeliverDoneModal(projectName, opts){
     </div>
     <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
       ${dst ? `<button class="btn btn-sm btn-primary" onclick="deliverDoneAction('${_projKey}','open')">📂 打开回传目录</button>
-      <button class="btn btn-sm btn-primary" onclick="deliverDoneAction('${_projKey}','copy')">📋 复制路径（并进入审核中）</button>
+      ${_advance?`<button class="btn btn-sm btn-primary" onclick="deliverDoneAction('${_projKey}','copy')">复制路径并进入审核中</button>`:''}
       <button class="btn btn-sm" onclick="deliverDoneAction('${_projKey}','copyonly')">仅复制路径</button>` : ''}
       <button class="btn btn-sm" onclick="this.closest('.modal-overlay').remove()">关闭</button>
     </div>
@@ -500,7 +336,7 @@ function deliverDoneAction(projKey, action){
   var dst = ctx.dst || '';
   if(action === 'open'){
     if(!dst){ toast('未获取到回传目录', 'error'); return; }
-    openDeliverDst(dst);
+    openDeliverDst(dst,ctx.projectName);
     return;
   }
   if(action === 'copy' || action === 'copyonly'){
@@ -508,11 +344,11 @@ function deliverDoneAction(projKey, action){
     var _after = function(){
       if(action === 'copy' && typeof ctx.advance === 'function'){
         try{ ctx.advance(); }catch(_){}
-        toast('📋 已复制路径，项目已进入审核中', 'success');
+
       }
       // 关闭弹窗
       try{
-        var ov = document.querySelector('.modal-overlay[data-deliver-done]');
+        var ov = document.querySelector('.modal-overlay[data-deliver-done="'+CSS.escape(ctx.projectName)+'"]');
         if(ov) ov.remove();
       }catch(_){}
     };
@@ -522,22 +358,20 @@ function deliverDoneAction(projKey, action){
           toast('📋 已复制路径: ' + dst, 'success');
           _after();
         }).catch(function(){
-          _copyFallback(dst);
-          _after();
+          if(_copyFallback(dst))_after();
         });
       } else {
-        _copyFallback(dst);
-        _after();
+        if(_copyFallback(dst))_after();
       }
-    }catch(e){ _copyFallback(dst); _after(); }
+    }catch(e){ if(_copyFallback(dst))_after(); }
   }
 }
 
 // 打开回传目录（后端 open_folder，弹系统资源管理器）
-async function openDeliverDst(path){
+async function openDeliverDst(path,projectName){
   try{
     // 用一个真实项目名（用当前交付的项目）
-    const name = _deliverablesState ? _deliverablesState.projectName : '';
+    const name = projectName || _deliverablesState?.projectName || '';
     const r = await api('POST', '/api/project/' + encodeURIComponent(name) + '/open_folder', { which: 'path', path: path });
     if(r && r.ok) toast('已打开回传目录', 'success');
     else toast(r && r.message || '打开失败', 'error');
@@ -564,8 +398,10 @@ function _copyFallback(text){
     ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand('copy');
+    const copied=document.execCommand('copy');
     document.body.removeChild(ta);
+    if(!copied)throw new Error('复制失败');
     toast('📋 已复制路径: ' + text, 'success');
+    return true;
   }catch(e){ toast('复制失败', 'error'); }
 }

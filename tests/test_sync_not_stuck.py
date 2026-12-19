@@ -65,11 +65,12 @@ class FenjiJumpTests(unittest.TestCase):
                       "轮询缺少 /api/sync_status 回退，列表里找不到会永不跳转")
         self.assertIn("openFenjiFor(name)", seg, "完成后未跳转分集")
 
-    def test_poll_includes_completed_bucket(self):
+    def test_poll_uses_only_project_progress(self):
         src = read("static/js/project.js")
-        seg = src[src.find("async function syncMaterial"):][:5000]
-        self.assertIn("group_completed", seg,
-                      "轮询应包含已完成桶")
+        start = src.index("const _pollOnce", src.index("async function syncMaterial"))
+        seg = src[start:src.index("setTimeout(_pollOnce", start)]
+        self.assertIn("/api/sync_status/", seg)
+        self.assertNotIn("/api/projects", seg)
 
     def test_poll_stops_on_failure(self):
         """同步失败要立刻停止轮询，不能空等到超时。"""

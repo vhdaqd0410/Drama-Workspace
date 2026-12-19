@@ -40,10 +40,11 @@ class ProgressTextTests(unittest.TestCase):
         n = len(re.findall(r'sync_progress=(["\']).*?回传\s*%?[d0-9]*\s*/\s*%?', src))
         self.assertGreaterEqual(n, 4, "至少 4 处进度写入应使用 N/M 格式，实际 %d" % n)
 
-    def test_frontend_parses_n_over_m(self):
+    def test_frontend_renders_structured_progress(self):
         src = read("static/js/deliver-events.js")
-        self.assertIn("/回传\\s*(\\d+)\\s*\\/\\s*(\\d+)/", src,
-                      "前端必须能解析「回传 N/M」")
+        self.assertGreaterEqual(src.count("WB.watchBatch("), 2)
+        self.assertGreaterEqual(src.count("task.pct"), 2)
+        self.assertIn("task.message", src)
 
 
 class DeliverDoneModalTests(unittest.TestCase):
@@ -69,10 +70,10 @@ class DeliverDoneModalTests(unittest.TestCase):
     def test_batch_done_survives_missing_target(self):
         """回传完成后项目可能被归档而不在列表里，不能因此跳过弹窗/改状态。"""
         src = read("static/js/deliver-events.js")
-        self.assertIn("group_completed", src,
-                      "应把已完成桶也纳入查找")
-        self.assertIn("/api/deliver_status/", src,
-                      "找不到 target 时应回退查回传任务状态")
+        self.assertNotIn("'/api/projects'", src)
+        watcher = read("static/js/wb-shared.js")
+        self.assertIn("/api/deliver_status/", watcher)
+        self.assertIn("batch_id!==id", watcher)
 
 
 class FenjiLoadTests(unittest.TestCase):

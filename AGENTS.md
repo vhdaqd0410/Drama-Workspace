@@ -15,7 +15,7 @@
 1. **项目看板** —— 几百上千个项目按部门/月份/状态分组，每张卡片可看集数进度、同步素材、回传成片。
 2. **NAS 操作** —— 把组内 NAS 的素材同步到制作部 NAS；把成片回传到制作部；全程有进度。
 3. **质检 / 交付** —— 成片质检、多版本交付、分秒帧上传。
-4. **修改追踪** —— 标记哪几集要改，剪辑师通过内网页看自己的活并标记改完。
+4. **人工核对修改意见** —— 组长在钉钉文档、分秒帧确认集数。项目状态“修改中”保留按日期建目录及回传功能。
 
 软件以**桌面应用**形态运行（pywebview 窗口 + 系统托盘），同时开放 `http://<内网IP>:8089` 供同网段访问。
 
@@ -29,7 +29,7 @@ C:\Users\Admin\Desktop\视频工作台\
 
 Git 仓库：`https://github.com/vhdaqd0410/Drama-Workspace.git`（分支 `main`）
 
-**注意**：这是用户的生产工具，正在日常使用中。改动前先确认工作台是否在运行（在运行也可以改代码，但要重启才生效）。
+**开发隔离**  桌面安装目录供日常生产使用。当前副本有 .drama-dev 标记，开发和测试只用独立配置及临时目录。不要通过下文生产启动命令进行开发验证。
 
 ---
 
@@ -89,15 +89,12 @@ Start-Process -FilePath "C:\Users\Admin\AppData\Local\Programs\Python\Python310\
 │   ├── qa_engine.py         质检引擎
 │   ├── features.py          统计/待办/时间轴等杂项路由
 │   ├── enhanced_routes.py   项目详情/QA/团队/配置 增强路由
-│   ├── revision_api.py      修改追踪数据层（revisions / revision_links 表）
-│   ├── revision_routes.py   修改追踪 HTTP 接口 + 剪辑师内网页 /me
 │   ├── task_registry.py     统一任务表（同步/回传/交付/质检共用）
 │   └── config.yaml          运行配置
 ├── static/js/               31 个 JS 文件，按面板拆分
 │   ├── core.js              首页看板/卡片渲染/全局函数（135KB，最核心）
 │   ├── deliver-batch.js     卡片上的分集网格、批量回传
 │   ├── deliver-events.js    成片详情弹窗
-│   ├── revision.js          修改面板
 │   └── ...
 ├── templates/index.html     单页模板（含全部面板的 HTML + 内联 CSS）
 ├── tests/                   56 个 pytest 文件，599 项
@@ -138,7 +135,6 @@ _PUBLIC_ROUTES = {...}
 _PUBLIC_PREFIXES = ("/static/", "/api/_self/", ...)
 ```
 
-剪辑师的 `/me` 页面及其提交接口就是靠白名单放行的。
 
 ### 5.5 数据库迁移
 
@@ -185,43 +181,11 @@ python -m pytest tests -q
 
 ## 7. 当前进行中的工作
 
-### 7.1 修改追踪模块（刚上线，还在迭代）
+### 7.1 项目看板与回传
 
-这是最近几轮的主要工作，用户仍在提需求调整。
-
-**表结构**（`data/workbench.db`）：
-
-```sql
-revisions        id, project, episode, editor, issue, link, status,
-                 note, created_at, submitted_at, verified_at,
-                 rework_count, deadline
-revision_links   project(PK), url, updated_at     -- 每个项目的修改链接
-```
-
-**状态机**（已简化为两态）：
-
-```
-open / rework  ──提交──▶  submitted / verified
-   「待改」(红)              「已修改」(橙)
-```
-
-打回（rework）回 open，rework_count +1。
-
-**三处入口**：
-
-1. **「🔧 修改」面板** —— 项目卡片列表，点「📋 分集」展开 70 格方块，勾选后批量登记
-2. **首页卡片** —— 状态行「📺 分集」展开面板；「▼ 展开明细」里每人那行后面用红括号标他要改的集号
-3. **状态改「修改中」** —— 弹窗让你勾集 + 填修改链接
-
-**剪辑师侧**：`http://<内网IP>:8089/me`，输入名字 + 团队口令（默认 `1234`，可在修改面板 🔑 按钮改，存 `data/revision_auth.json`）。
-
-**短链解析**：填修改链接时自动跟随 302 解析（如 `https://mdl.ink/xxx` → `https://app.mediatrack.cn/reviews/...`），只信任 `mediatrack.cn` 域名。
-
-### 7.2 已知待办
-
-- 项目卡片角标 `🔧 N` 已做，但卡片渲染与异步拉取偶尔时序错位（`paintRevBadges` 已补一次，若仍不显示需再查）
-- 「有未验收修改时禁止改状态为已完成」这个拦截**还没做**
-- 待验证：状态改「修改中」的弹窗在真实项目上是否顺畅
+- 分集修改追踪、内网填报页和派单接口已移除。历史记录随库备份，不清表。不要删除“修改中”的自动建目录逻辑、修改文件夹预览及回传。
+- 前端批量回传以本次 batch_id 和服务端核验结果为准。看板概览使用 compute_overview_stats，月份和状态沿用 CONTEXT.md 口径。
+- 开发回归包含 tests/test_board_ux.py 和 tests/dashboard_checks.js。后者需要 Node.js，所有网络请求均使用模拟对象。
 
 ---
 

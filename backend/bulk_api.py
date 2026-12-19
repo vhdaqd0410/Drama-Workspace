@@ -18,7 +18,12 @@ def backfill_months(now, count=6):
     return out
 
 
-def register_routes(app, db):
+def register_routes(app, db, engine=None):
+    def updated(count):
+        if engine is not None:
+            engine.invalidate_projects_cache()
+        return jsonify(ok=True, updated=count)
+
     # ================================================================
     # 批量操作
     # ================================================================
@@ -29,35 +34,53 @@ def register_routes(app, db):
         names = body.get("names") or []
         month = body.get("month", "")
         if not names:
-            return jsonify({"ok": False, "msg": "未选择项目"}), 400
+            return jsonify({"ok": False, "message": "未选择项目"}), 400
         try:
             with db.get_conn() as conn:
                 placeholders = ",".join(["?"] * len(names))
                 if month:
-                    conn.execute(
+                    cursor = conn.execute(
                         f"UPDATE projects SET project_month=? WHERE name IN ({placeholders})",
                         [month] + list(names),
                     )
                 else:
-                    conn.execute(
+                    cursor = conn.execute(
                         f"UPDATE projects SET project_month=NULL WHERE name IN ({placeholders})",
                         list(names),
                     )
-            return jsonify({"ok": True, "updated": len(names)})
+            return updated(cursor.rowcount)
         except Exception as e:
-            return jsonify({"ok": False, "msg": str(e)}), 500
+            return jsonify({"ok": False, "message": str(e)}), 500
 
     @app.route("/api/bulk/update_status", methods=["POST"])
     def bulk_update_status():
         body = request.get_json(force=True) or {}
         names = body.get("names") or []
         status = body.get("custom_status") or ""
+        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+            return jsonify(ok=False, message="项目列表无效"), 400
+        names = list(dict.fromkeys(names))
+        if status == "修改中" and names:
+            if engine is None:
+                return jsonify(ok=False, message="建目录服务未就绪"), 503
+            count, warnings = 0, []
+            for name in names:
+                try:
+                    ok, message = engine.set_custom_status(name, status)
+                    if ok:
+                        count += 1
+                    if not ok or "失败" in message:
+                        warnings.append(f"{name} · {message}")
+                except Exception as exc:
+                    warnings.append(f"{name} · {exc}")
+            engine.invalidate_projects_cache()
+            return jsonify(ok=count > 0, updated=count, warnings=warnings)
         if not names or not status:
-            return jsonify({"ok": False, "msg": "参数缺失"}), 400
+            return jsonify({"ok": False, "message": "参数缺失"}), 400
         try:
             with db.get_conn() as conn:
                 placeholders = ",".join(["?"] * len(names))
-                conn.execute(
+                cursor = conn.execute(
                     f"UPDATE projects SET custom_status=? WHERE name IN ({placeholders})",
                     [status] + list(names),
                 )
@@ -67,9 +90,9 @@ def register_routes(app, db):
                     db.add_audit_log(n, "批量改状态", "状态 -> " + status)
             except Exception:
                 pass
-            return jsonify({"ok": True, "updated": len(names)})
+            return updated(cursor.rowcount)
         except Exception as e:
-            return jsonify({"ok": False, "msg": str(e)}), 500
+            return jsonify({"ok": False, "message": str(e)}), 500
 
     @app.route("/api/bulk/update_delivered_date", methods=["POST"])
     def bulk_update_delivered_date():
@@ -78,17 +101,17 @@ def register_routes(app, db):
         names = body.get("names") or []
         date = (body.get("date") or "").strip()
         if not names:
-            return jsonify({"ok": False, "msg": "未选择项目"}), 400
+            return jsonify({"ok": False, "message": "未选择项目"}), 400
         try:
             with db.get_conn() as conn:
                 placeholders = ",".join(["?"] * len(names))
-                conn.execute(
+                cursor = conn.execute(
                     f"UPDATE projects SET delivered_date=? WHERE name IN ({placeholders})",
                     [date] + list(names),
                 )
-            return jsonify({"ok": True, "updated": len(names)})
+            return updated(cursor.rowcount)
         except Exception as e:
-            return jsonify({"ok": False, "msg": str(e)}), 500
+            return jsonify({"ok": False, "message": str(e)}), 500
 
     @app.route("/api/bulk/export", methods=["POST"])
     def bulk_export():

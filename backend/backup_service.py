@@ -104,6 +104,20 @@ def _verify_bundle(path):
                 raise ValueError("附属文件校验失败")
 
 
+def _publish_new(source, target):
+    """Windows 上新写入的目录可能暂时被占用。仍只允许发布到新名称。"""
+    for delay in (0.04, 0.10, 0.25, 0.50, None):
+        if os.path.lexists(target):
+            raise FileExistsError(str(target))
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def backup_now(db_path, kind="manual"):
     if kind not in ("manual", "auto", "pre"):
         raise ValueError("无效备份类型")
@@ -130,8 +144,8 @@ def backup_now(db_path, kind="manual"):
                     raise ValueError("备份时配置有变更，请重试")
             manifest = dict(sha256=_digest(tmp), counts=counts, files=files)
             (extra / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            extra.rename(dest.with_suffix(".extra"))
-            tmp.rename(dest)
+            _publish_new(extra, dest.with_suffix(".extra"))
+            _publish_new(tmp, dest)
         return dict(_info(dest), counts=counts)
 
 
@@ -153,7 +167,7 @@ def stage_restore(db_path, name):
             work = Path(tmp) / "candidate.db"
             counts = _snapshot(src, work)
             candidate = target / (uuid4().hex + ".db")
-            work.rename(candidate)
+            _publish_new(work, candidate)
         return dict(candidate=candidate.name, counts=counts, safety=safety["name"])
 
 

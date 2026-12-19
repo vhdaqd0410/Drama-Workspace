@@ -854,135 +854,17 @@ a{color:var(--blue);text-decoration:none}
   .filter-bar .filter-group{flex-wrap:wrap}
 }
 
-.rev-hint{font-size:11px;color:#a1a1a6;margin-right:8px}
-#revBody{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));
-  gap:16px;align-items:start}
-.rev-card{background:#fff;border-radius:14px;box-shadow:0 1px 3px rgba(0,0,0,.06);
-  padding:16px;transition:box-shadow .2s}
-.rev-card:hover{box-shadow:0 4px 14px rgba(0,0,0,.10)}
-.rev-card-hd{display:flex;align-items:center;gap:8px;margin-bottom:10px}
-.rev-card-title{font-size:14px;font-weight:600;color:#1d1d1f;flex:1;min-width:0;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rev-badge{font-size:11px;padding:1px 8px;border-radius:9px;flex:0 0 auto}
-.rev-badge.red{background:#ffe5e5;color:#c62828}
-.rev-badge.orange{background:#fff3e0;color:#e65100}
-.rev-badge.done{background:#e8f5e9;color:#2e7d32}
-.rev-fenji-btn{flex:0 0 auto;padding:4px 12px;font-size:12px;border-radius:8px;
-  border:1px solid #d2d2d7;background:#fff;cursor:pointer;color:#1d1d1f}
-.rev-fenji-btn:hover{background:#f5f5f7}
-.rev-fenji-btn.on{background:#0071e3;color:#fff;border-color:#0071e3}
-.rev-card-meta{display:flex;align-items:center;gap:8px;padding:0 0 2px;
-  font-size:12px;color:#86868b;flex-wrap:wrap}
-.rev-dept{background:#f0f0f5;padding:1px 8px;border-radius:8px;color:#555}
-.rev-month{padding:1px 6px}
-.rev-st{padding:1px 9px;border-radius:9px}
-.rev-st-blue{background:#e3f2fd;color:#1565c0}
-.rev-st-orange{background:#fff3e0;color:#e65100}
-.rev-st-purple{background:#f3e5f5;color:#6a1b9a}
-.rev-st-green{background:#e8f5e9;color:#2e7d32}
-.rev-st-gray{background:#f0f0f5;color:#666}
-.rev-plancount{margin-left:auto;color:#a1a1a6}
-.rev-plancount.warn{color:#e65100}
-.rev-eps{border-top:1px solid #f0f0f5;margin-top:12px;padding-top:12px}
-.rev-eps-tools{display:flex;align-items:center;gap:8px;margin-bottom:10px}
-.rev-mini{padding:3px 10px;font-size:12px;border:1px solid #d2d2d7;background:#fff;
-  border-radius:7px;cursor:pointer;color:#1d1d1f}
-.rev-picked{font-size:12px;color:#86868b;margin-left:4px}
-.rev-picked b{color:#0071e3}
-.rev-eps-tools .rev-btn.ok{margin-left:auto}
-.rev-eps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:7px;
-  max-height:300px;overflow:auto}
-.rev-ep-item{display:flex;align-items:center;gap:7px;padding:6px 10px;background:#fff;
-  border:1px solid #e5e5ea;border-radius:8px;font-size:12px;cursor:pointer}
-.rev-ep-item:hover{border-color:#c2d9f5}
-.rev-ep-item.on{background:#eef5ff;border-color:#0071e3}
-.rev-ep-item input{cursor:pointer;margin:0}
-.rev-ep-no{color:#1d1d1f;font-weight:500;flex:0 0 auto}
-.rev-ep-ed{color:#86868b;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rev-eps-empty{padding:14px;color:#86868b;font-size:12px;text-align:center}
-
-/* 制作部标签：加大加粗，一眼能分部门 */
-.rev-dept{background:#e3f2fd;color:#1565c0;font-weight:600;font-size:12px;
-  padding:2px 10px;border-radius:9px;border:1px solid #bbdefb}
-/* 分集方块网格 */
-.rev-eps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));
-  gap:6px;max-height:360px;overflow:auto;padding-right:2px}
-.rev-ep{background:#e8f5e9;border:1px solid #c8e6c9;border-radius:8px;
-  padding:5px 6px;cursor:pointer;min-height:44px;display:flex;flex-direction:column;
-  justify-content:space-between;transition:background .12s,border-color .12s,transform .08s}
-.rev-ep:hover{transform:translateY(-1px)}
-.rev-ep.on{background:#ffe5e5;border-color:#ffb3b3}
-.rev-ep-n{font-size:12px;font-weight:700;color:#2e7d32;line-height:1.1}
-.rev-ep.on .rev-ep-n{color:#c62828}
-.rev-ep-e{font-size:10px;color:#5d8a63;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap;line-height:1.3}
-.rev-ep.on .rev-ep-e{color:#b05050}
-/* 区间摘要 */
-.rev-range-bar{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px}
-.rev-range{background:#f0f0f5;border-radius:7px;padding:2px 8px;font-size:11px;color:#555}
-.rev-range b{color:#0071e3;font-weight:600}
-
-.rev-card-title:hover{text-decoration:underline;color:#0071e3}
-.rev-ep.st-open{background:#ffe5e5;border-color:#ffb3b3}
-.rev-ep.st-open .rev-ep-n{color:#c62828}
-.rev-ep.st-open .rev-ep-e{color:#b05050}
-.rev-ep.st-sub{background:#fff3e0;border-color:#ffcc80}
-.rev-ep.st-sub .rev-ep-n{color:#e65100}
-.rev-ep.st-sub .rev-ep-e{color:#b06a2a}
-.rev-ep.st-done{background:#c8e6c9;border-color:#a5d6a7;opacity:.85}
-.rev-ep.st-done .rev-ep-n{color:#1b5e20}
-.rev-ep-flag{position:absolute;top:-6px;right:-4px;font-size:9px;padding:0 5px;
-  border-radius:7px;background:#c62828;color:#fff;line-height:1.5;white-space:nowrap}
-.rev-ep.st-sub .rev-ep-flag{background:#e65100}
-.rev-ep.st-done .rev-ep-flag{background:#2e7d32}
-.rev-ep{position:relative}
-
-.rev-ep-menu{position:fixed;z-index:10000;background:#fff;border:1px solid #e5e5ea;
-  border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.16);padding:5px;min-width:136px}
-.rev-ep-menu .it{padding:7px 12px;font-size:13px;border-radius:7px;cursor:pointer;
-  color:#1d1d1f;white-space:nowrap}
-.rev-ep-menu .it:hover{background:#f5f5f7}
-.rev-ep-menu .it.ok{color:#2e7d32}
-.rev-ep-menu .it.ok:hover{background:#e8f5e9}
-.rev-ep-menu .it.danger{color:#c62828}
-.rev-ep-menu .it.danger:hover{background:#ffe5e5}
-
-.rev-host{font-size:11px;color:#0071e3;background:#eef5ff;border:1px solid #c2d9f5;
-  padding:4px 10px;border-radius:8px;cursor:pointer;max-width:280px;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap}
-.rev-host:hover{background:#e0edff}
-
-.rev-link-btn{flex:0 0 auto;padding:4px 10px;font-size:12px;border-radius:8px;
-  border:1px dashed #c7c7cc;background:#fff;cursor:pointer;color:#86868b}
-.rev-link-btn:hover{border-color:#0071e3;color:#0071e3}
-.rev-link-btn.has{border:1px solid #c2d9f5;background:#eef5ff;color:#0071e3}
-
-.card-rev-badge{display:inline-flex;gap:4px;margin-left:6px;flex:0 0 auto}
-.card-rev-badge .crb{font-size:11px;padding:1px 7px;border-radius:9px;line-height:1.5}
-.card-rev-badge .crb.open{background:#ffe5e5;color:#c62828}
-.card-rev-badge .crb.done{background:#fff3e0;color:#e65100}
-
-.card-ep-cell.rev-open{background:#ffe5e5 !important;border-color:#ffb3b3 !important;color:#c62828 !important}
-.card-ep-cell.rev-done{background:#fff3e0 !important;border-color:#ffcc80 !important;color:#e65100 !important}
-.card-ep-cell.picked{outline:2px solid #0071e3;outline-offset:-2px;box-shadow:0 0 0 2px rgba(0,113,227,.18)}
 .card-ep-cell{cursor:pointer}
 
 .card-fenji-btn{margin-left:8px;padding:2px 9px;font-size:11px;border-radius:9px;
   border:1px solid #c2d9f5;background:#eef5ff;color:#0071e3;cursor:pointer;
   font-family:inherit;flex:0 0 auto}
 .card-fenji-btn:hover{background:#e0edff}
-.card-rev-summary b{font-weight:600}
 
 .card-fenji-btn.on{background:#0071e3;color:#fff;border-color:#0071e3}
 
-.ep-rev-note{font-size:9px;margin-left:1px;white-space:nowrap}
-.ep-rev-note.open{color:#c62828;font-weight:600}
-.ep-rev-note.done{color:#e65100}
 .card-ep-creator{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.ep-rev-bracket{font-size:11px;margin-left:4px;font-weight:600}
-.ep-rev-bracket.open{color:#c62828}
-.ep-rev-bracket.done{color:#e65100}
 </style>
 <style>
 .card-title-name{font-size:15px;font-weight:600;flex:1;min-width:0;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -1014,7 +896,7 @@ a{color:var(--blue);text-decoration:none}
   body.mobile-mode .header,
   body.mobile-mode .tabs,
   body.mobile-mode .main { display: none !important; }
-  #mobile-app { display: flex; flex-direction: column; height: 100dvh; }
+  body.mobile-mode #mobile-app { display: flex; flex-direction: column; height: 100dvh; }
 
   /* ---- 移动端设计变量（统一风格，一次定义全站复用） ---- */
   #mobile-app {
@@ -1434,71 +1316,22 @@ a{color:var(--blue);text-decoration:none}
   #mobile-app[data-theme="light"] .m-todo-add input{ background:#fff; border-color:#e5e5ea; color:#1d1d1f; }
 }
 </style><meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"/><style>
-/* ===== 修改追踪面板 ===== */
-.rev-bar{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e5e5ea;
-  border-radius:12px;padding:12px 16px;margin-bottom:12px}
-.rev-stat{display:flex;flex-direction:column;align-items:center;min-width:76px;
-  padding:4px 10px;border-radius:9px;background:#f5f5f7}
-.rev-stat b{font-size:19px;font-weight:600;color:#1d1d1f;line-height:1.2}
-.rev-stat span{font-size:11px;color:#86868b;margin-top:1px}
-.rev-stat.warn b{color:#c62828}
-.rev-stat.ok b{color:#2e7d32}
-.rev-stat.orange b{color:#e65100}
-.rev-tabs{display:flex;gap:6px;margin-bottom:12px}
-.rev-tab{padding:7px 16px;border-radius:9px;background:#fff;border:1px solid #e5e5ea;
-  font-size:13px;cursor:pointer;color:#1d1d1f}
-.rev-tab.active{background:#0071e3;color:#fff;border-color:#0071e3}
-.rev-person{display:flex;align-items:center;gap:9px;padding:11px 14px;background:#fff;
-  border:1px solid #e5e5ea;border-radius:10px 10px 0 0;border-bottom:0}
-.rev-person b{font-size:14px}
-.rev-count{margin-left:auto;font-size:12px;color:#86868b;display:flex;gap:10px}
-.rev-count em{font-style:normal}
-.rev-count em.red{color:#c62828}
-.rev-count em.orange{color:#e65100}
-.rev-count em.done{color:#2e7d32}
-.rev-count em.green{color:#2e7d32}
-.rev-rows{background:#fff;border:1px solid #e5e5ea;border-radius:0 0 10px 10px;
-  margin-bottom:12px;overflow:hidden}
-.rev-row{display:flex;align-items:center;gap:10px;padding:9px 14px;
-  border-top:1px solid #f0f0f5;font-size:13px}
-.rev-row:hover{background:#fafafc}
-.rev-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
-.rev-dot.red{background:#ff3b30}
-.rev-dot.orange{background:#ff9500}
-.rev-dot.green{background:#34c759}
-.rev-ep{flex:0 0 auto;color:#0071e3;font-weight:500;min-width:64px}
-.rev-issue{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rev-tag{font-size:11px;padding:1px 8px;border-radius:9px;flex:0 0 auto}
-.rev-tag.open,.rev-tag.rework{background:#ffe5e5;color:#c62828}
-.rev-tag.submitted{background:#fff3e0;color:#e65100}
-.rev-tag.verified{background:#e8f5e9;color:#2e7d32}
-.rev-dl{font-size:11px;color:#86868b;flex:0 0 auto}
-.rev-dl.over{color:#c62828;font-weight:600}
-.rev-acts{display:flex;gap:5px;flex:0 0 auto}
-.rev-meta{font-size:12px;color:#86868b;flex:0 0 auto}
-.rev-btn{padding:3px 10px;font-size:12px;border:1px solid #d2d2d7;background:#fff;
-  border-radius:7px;cursor:pointer;color:#1d1d1f}
-.rev-btn.ok{background:#0071e3;color:#fff;border-color:#0071e3}
-.rev-btn.del{color:#c62828;border-color:#f0c8c8}
-.rev-proj{background:#fff;border:1px solid #e5e5ea;border-radius:10px;margin-bottom:12px;overflow:hidden}
-.rev-proj-hd{display:flex;align-items:center;padding:11px 14px;background:#f8f8fa}
-.rev-proj-hd b{font-size:14px}
-.rev-empty{background:#fff;border:1px solid #e5e5ea;border-radius:12px;
-  padding:50px 20px;text-align:center;color:#86868b;font-size:13px;line-height:1.8}
-.rev-modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.32);z-index:9999;
-  display:flex;align-items:center;justify-content:center}
-.rev-modal{background:#fff;border-radius:14px;width:min(440px,92vw);max-height:88vh;
-  overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.24)}
-.rev-modal-hd{display:flex;align-items:center;justify-content:space-between;
-  padding:15px 18px;border-bottom:1px solid #e5e5ea;font-weight:600;font-size:15px}
-.rev-x{border:0;background:none;font-size:20px;cursor:pointer;color:#86868b;line-height:1}
-.rev-form{padding:16px 18px;display:flex;flex-direction:column;gap:7px}
-.rev-form label{font-size:12px;color:#86868b;margin-top:5px}
-.rev-form input,.rev-form textarea{padding:8px 11px;border:1px solid #d2d2d7;border-radius:8px;
-  font-size:13px;font-family:inherit;outline:none}
-.rev-form input:focus,.rev-form textarea:focus{border-color:#0071e3}
-.rev-modal-ft{display:flex;justify-content:flex-end;gap:8px;padding:13px 18px;
-  border-top:1px solid #e5e5ea}
+/* 仅补充反馈、窄屏和分集可读性，沿用原看板布局。 */
+#boardNotice{margin:0 0 12px;padding:10px 15px;border-radius:8px;background:#fff2da;color:#94520c}
+#projectGrid .sr-val.failed{color:#c5221f}
+#projectGrid .card-ep-cell{flex-direction:column;min-height:39px}
+#projectGrid .card-ep-creator{max-width:100%;color:inherit;line-height:12px}
+.episode-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.episode-actions [data-action=ep-deliverables]{background:#0071e3;color:white}
+.episode-actions [data-action=ep-revising]{background:#ff9500;color:white}
+.episode-actions [data-action=ep-delivery]{background:#34c759;color:white}
+.stat-card:focus-visible,.editable-badge:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+@media(max-width:900px){
+  body:not(.mobile-mode) .header,body:not(.mobile-mode) .header-right{flex-wrap:wrap;height:auto}
+  body:not(.mobile-mode) .tabs{overflow-x:auto}
+  body:not(.mobile-mode) #overviewCharts{grid-template-columns:1fr!important}
+  body:not(.mobile-mode) #projectGrid .grid{grid-template-columns:minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -1527,7 +1360,7 @@ a{color:var(--blue);text-decoration:none}
     <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)">🔍</button>
     <div class="h-search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input id="globalSearch" type="text" placeholder="搜索项目...">
+      <input id="globalSearch" type="text" placeholder="搜索项目..." aria-label="搜索项目">
     </div>
     <button class="btn btn-icon" onclick="toggleBulkMode()" title="批量选择模式">☑️</button>
     <button class="btn btn-icon" onclick="scanProjects()" title="扫描项目">🔄</button>
@@ -1544,7 +1377,6 @@ a{color:var(--blue);text-decoration:none}
 <div class="tabs">
   <div class="tab active" data-tab="dashboard" onclick="switchTab('dashboard')">📋 项目看板</div>
   <div class="tab" data-tab="fenji" onclick="switchTab('fenji')">📑 分集管理</div>
-  <div class="tab" data-tab="revision" onclick="switchTab('revision');if(window.revLoad)revLoad()">🔧 修改</div>
   <div class="tab" data-tab="qa" onclick="switchTab('qa')">🔍 质检中心</div>
   <div class="tab" data-tab="report" onclick="switchTab('report');loadReportTab()">📊 月度报告</div>
   <div class="tab" data-tab="editor" onclick="switchTab('editor');if(window.WB&&WB.editor)WB.editor.load()">✂️ 剪辑师</div>
@@ -1557,6 +1389,7 @@ a{color:var(--blue);text-decoration:none}
 <div class="tab-panel active" id="tab-dashboard">
   <!-- 整页骨架遮罩：加载中盖住仪表板，显示完整框架轮廓 + 扫光，加载完揭开 -->
   <div id="dashSkeleton" class="dash-sk"></div>
+  <div id="boardNotice" role="status" hidden></div>
   <div class="stats-row" id="statsRow"><div class="loading-wrap"><div class="spinner"></div><div>加载统计数据...</div></div></div>
   <div id="overviewCharts" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px"></div>
   <div class="filter-bar" id="filterBar">
@@ -1572,8 +1405,16 @@ a{color:var(--blue);text-decoration:none}
       <label>🏷️ 状态</label>
       <select id="filterStatus">
         <option value="">全部状态</option>
+        <option value="@active">制作中（所有阶段）</option>
+        <option value="@left">遗留未交</option>
+        <option value="@all">有制作记录</option>
+        <option value="@month">当月有制作记录</option>
+        <option value="分集中">分集中</option>
+        <option value="待提交审核">待提交审核</option>
+        <option value="待交付">待交付</option>
+        <option value="交付中">交付中</option>
         <option value="剪辑中">剪辑中</option>
-        <option value="审核中">审核中</option>
+        <option value="审核中">审核中（含复审）</option>
         <option value="修改中">修改中</option>
         <option value="待同步">待同步</option>
         <option value="已交付">已交付</option>
@@ -1720,35 +1561,6 @@ a{color:var(--blue);text-decoration:none}
     </div>
   </div>
 </div>
-<div class="tab-panel" id="tab-revision">
-  <div class="rev-bar">
-    <div class="rev-stat"><b id="revStatOpen">0</b><span>待改</span></div>
-    <div class="rev-stat orange"><b id="revStatSub">0</b><span>已修改</span></div>
-    <div class="rev-stat warn"><b id="revStatOver">0</b><span>逾期</span></div>
-    <div class="rev-stat ok"><b id="revStatDone">0</b><span>今日已修改</span></div>
-    <div style="flex:1"></div>
-    <span id="revHost" class="rev-host" title="点一下复制，发给剪辑师"
-          onclick="revCopyHost()">剪辑师访问地址加载中…</span>
-    <select id="revDept" onchange="revFilter()"
-            style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px;max-width:190px">
-      <option value="">全部制作部</option>
-    </select>
-    <select id="revMonth" onchange="revFilter()"
-            style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px">
-      <option value="">全部月份</option>
-    </select>
-    <select id="revSort" onchange="revLoad()"
-            style="padding:6px 10px;border:1px solid #d2d2d7;border-radius:8px;font-size:12px">
-      <option value="status">按项目状态</option>
-      <option value="time">按时间（新→旧）</option>
-      <option value="name">按项目名称</option>
-    </select>
-    <button class="btn btn-sm" onclick="revChangePasscode()" title="修改剪辑师登录口令">🔑 口令</button>
-    <button class="btn btn-sm" onclick="revLoad()">↻ 刷新</button>
-  </div>
-  <div id="revBody"><div class="rev-empty">加载中…</div></div>
-</div>
-
 <div class="tab-panel" id="tab-qa">
   <!-- 质检概览统计条 -->
   <div id="qaSummaryBar" style="margin:0 0 12px"></div>
@@ -2438,22 +2250,21 @@ window.__API_KEY__ = "{{ api_key|default('','safe') }}";
 window.onerror = function(msg, url, line, col, err){
 };
 </script>
-<script src="/static/js/wb-shared.js?v=20260822wb"></script>
+<script src="/static/js/wb-shared.js?v=20261218perf5"></script>
 <script src="/static/js/wb-features.js?v=20260822wb"></script>
 <script src="/static/js/fenji-core.js?v=20260822fc"></script>
-<script src="/static/js/wb-mobile.js?v=20260822mob"></script>
-<script src="/static/js/core.js?v=20261212noRefresh"></script>
-<script src="/static/js/project.js?v=20261209proj"></script>
+<script src="/static/js/wb-mobile.js?v=20261218perf5"></script>
+<script src="/static/js/core.js?v=20261218perf5"></script>
+<script src="/static/js/project.js?v=20261218perf5"></script>
 <script src="/static/js/tabs.js?v=20260820a"></script>
-<script src="/static/js/episode.js?v=20261211brk"></script>
+<script src="/static/js/episode.js?v=20261218perf5"></script>
 <script src="/static/js/fenji-init.js?v=20260927team"></script>
 <script src="/static/js/fenji-assign.js?v=20260927team"></script>
 <script src="/static/js/qa.js?v=20260815d"></script>
 <script src="/static/js/team.js?v=20261013b"></script>
-<script src="/static/js/revision.js?v=20261211res"></script>
-<script src="/static/js/deliverables.js?v=20261207b"></script>
-<script src="/static/js/deliver-events.js?v=20261218safe"></script>
-<script src="/static/js/deliver-batch.js?v=20261211note"></script>
+<script src="/static/js/deliverables.js?v=20261218perf5"></script>
+<script src="/static/js/deliver-events.js?v=20261218perf5"></script>
+<script src="/static/js/deliver-batch.js?v=20261218perf5"></script>
 <script src="/static/js/preview.js?v=20260815m"></script>
 <script src="/static/js/nameplate.js?v=20260816"></script>
 <script src="/static/js/fenmiaozhen.js?v=20261124fm"></script>
@@ -2461,13 +2272,13 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/delivery-template-picker.js?v=20261130dt"></script>
 <script src="/static/js/custom-projects.js?v=20261130cp"></script>
 <script src="/static/js/command-palette.js?v=20260816"></script>
-<script src="/static/js/backup.js?v=20261218safe"></script>
+<script src="/static/js/backup.js?v=20261218perf5"></script>
 <script src="/static/js/thumbnail.js?v=20260816"></script>
 <script src="/static/js/insights.js?v=20260819a"></script>
 <script src="/static/js/data-center.js?v=20260819e"></script>
 <script src="/static/js/notifications.js?v=20260819d"></script>
 <script src="/static/js/risk.js?v=20260823risk"></script>
-<script src="/static/js/app.js?v=20260815p"></script>
+<script src="/static/js/app.js?v=20261218perf5"></script>
 <script>
 window.__IS_DESKTOP__ = {{ 'true' if is_desktop else 'false' }};
 if(window.__IS_DESKTOP__){

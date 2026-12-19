@@ -50,6 +50,7 @@ class SyncEngine(ScanMixin, SyncMixin, DeliverMixin, PreviewMixin):
         # /api/projects 结果缓存：短 TTL + 写操作主动失效，兼顾性能与实时性
         self._projects_cache = {"data": None, "mtime": 0.0}
         self._projects_cache_lock = threading.RLock()
+        self._projects_build_lock = threading.Lock()
         # 注册项目数据变更钩子：任何写操作后失效缓存
         try:
             from db import register_projects_changed_hook

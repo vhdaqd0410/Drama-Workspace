@@ -7,6 +7,7 @@ import subprocess
 import subprocess as _sp
 import logging
 import threading
+from uuid import uuid4
 import json
 from pathlib import PureWindowsPath
 from datetime import datetime
@@ -35,13 +36,47 @@ class DeliverMixin:
         else:
             self._publish_file(src, target, info)
 
-    def _run_selected(self, project_name, items, folders=False):
+    def reserve_batch(self, project_name, total, mode, subpath):
+        """先登记本次请求，避免客户端把上次的成功当作本次完成。"""
+        with self._lock:
+            if self._deliver_task_active(project_name)[0]:
+                return None
+            job = dict(batch_id=uuid4().hex, task_type="batch_files", status="starting",
+                       current=0, total=total, pct=0, started_at=time.time(),
+                       mode=mode, subpath=subpath, message="正在核对文件")
+            self._deliver_tasks[project_name] = job
+            return job
+
+    def fail_reserved_batch(self, job, message):
+        with self._lock:
+            if job["status"] in ("starting", "running"):
+                job.update(status="error", message=message, finished_at=time.time())
+
+    def run_reserved_batch(self, name, files, job):
+        try:
+            if job.get("folders"):
+                rows = self.deliver_revision_folders_batch(name, files, job=job)
+            elif job["mode"] == "revising":
+                rows = self.deliver_revision_batch(name, files, job["subpath"] or None, job=job)
+            else:
+                rows = self.deliver_files_batch(name, files, job=job)
+            # 核对源或目标时可能在进入复制循环前提前返回。
+            self.fail_reserved_batch(job, rows[0]["message"] if rows else "未找到可回传文件")
+        except Exception as exc:
+            logger.exception("批量回传失败")
+            self.fail_reserved_batch(job, str(exc))
+
+    def _run_selected(self, project_name, items, folders=False, job=None):
         """仅回传实际选中的文件或修改目录。缺失或冲突逐条反馈。"""
         import task_registry as tr
         with self._lock:
-            if self._deliver_task_active(project_name)[0]:
+            if job is not None:
+                if self._deliver_tasks.get(project_name) is not job or job["status"] != "starting":
+                    raise RuntimeError("回传任务已重置")
+            elif self._deliver_task_active(project_name)[0]:
                 return [dict(name=n, ok=False, message="已有回传任务在进行中") for n, _, _ in items]
-            task = dict(task_type="revision_folders_batch" if folders else "batch_files",
+            task = job if job is not None else {}
+            task.update(task_type="revision_folders_batch" if folders else "batch_files",
                         status="running", current=0, total=len(items), pct=0,
                         started_at=time.time(), message="准备回传")
             self._deliver_tasks[project_name] = task
@@ -92,7 +127,9 @@ class DeliverMixin:
                 if status == "done":
                     task["pct"] = 100
             tr.finish(tid, status, message=detail)
-            self._sse_publish(dict(type="deliver", status=status, project=project_name, message=detail))
+            self._sse_publish(dict(type="deliver", status=status, project=project_name, message=detail,
+                                   mode=task.get("mode", "revising" if folders else "editing"),
+                                   subpath=task.get("subpath", "")))
             self._notify_desktop(detail, project_name, error=status != "done")
 
     def deliver_file(self, project_name, file_path):
@@ -152,7 +189,7 @@ class DeliverMixin:
                 "error", str(e))
             return False, str(e)
 
-    def deliver_files_batch(self, project_name, file_names):
+    def deliver_files_batch(self, project_name, file_names, job=None):
         """批量回传成片，逐项校验。"""
         proj = self.db.get_project(project_name)
         if not proj:
@@ -198,7 +235,7 @@ class DeliverMixin:
             return [{"name": n, "ok": False, "message": "制作部目标目录不可用: %s" % (dst_err or ""), "index": i + 1, "total": len(file_names)} for i, n in enumerate(file_names)]
 
         lookup = {name: src for src, name in file_map}
-        return self._run_selected(project_name, [(n, lookup.get(n), dst_dir) for n in file_names])
+        return self._run_selected(project_name, [(n, lookup.get(n), dst_dir) for n in file_names], job=job)
 
     def _deliver_beat(self, project_name, **fields):
         """刷新交付任务心跳并更新字段。
@@ -757,7 +794,7 @@ class DeliverMixin:
                     message="shutil: %s | robocopy: %s" % (e1, e2))
                 return False, "复制失败: shutil=%s, robocopy=%s" % (e1, e2)
 
-    def deliver_to_production(self, project_name):
+    def deliver_to_production(self, project_name, batch_id=None):
         """一键交付：把组内NAS项目下的 000交付 整个复制到制作部NAS对应项目的 000交付 目录。
         异步执行，进度通过 get_deliver_status 查询。
         """
@@ -814,7 +851,7 @@ class DeliverMixin:
                     finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 return False, "已有交付任务在进行中"
             self._deliver_tasks[project_name] = {
-                "run_id": run_id, "verified_copy": True,
+                "run_id": run_id, "verified_copy": True, "batch_id": batch_id or uuid4().hex,
                 "status": "starting",
                 "total": total_files,
                 "current": 0,
@@ -860,19 +897,20 @@ class DeliverMixin:
         if (not isinstance(folder_names, list) or not folder_names or not self._delivery_leaf(root)
                 or not all(self._delivery_leaf(n) for n in folder_names)):
             return fail("交付目录名无效")
+        batch_id = uuid4().hex
         names = list(dict.fromkeys(folder_names))
         if root in names:
             if len(names) != 1:
                 return fail("请单独选择整目录交付或子文件夹")
-            ok, msg = self.deliver_to_production(project_name)
-            return [dict(name=root, ok=ok, message=msg)]
+            ok, msg = self.deliver_to_production(project_name, batch_id=batch_id)
+            return [dict(name=root, ok=ok, message=msg, batch_id=batch_id)]
         src = os.path.join(proj["group_path"], root)
         dst = os.path.join(proj["production_path"], root)
         with self._lock:
             if self._deliver_task_active(project_name)[0]:
                 return fail("已有回传任务在进行中")
             self._deliver_tasks[project_name] = dict(
-                task_type="delivery_folders", status="starting", total=len(names), current=0,
+                task_type="delivery_folders", batch_id=batch_id, status="starting", total=len(names), current=0,
                 pct=0, message="正在准备交付", started_at=time.time(), dst=dst)
         try:
             threading.Thread(target=self._run_delivery_folders_batch,
@@ -881,7 +919,7 @@ class DeliverMixin:
             with self._lock:
                 self._deliver_tasks[project_name].update(status="error", message=str(exc))
             return fail(str(exc))
-        return [dict(name=n, ok=True, message="已加入回传队列") for n in names]
+        return [dict(name=n, ok=True, message="已加入回传队列", batch_id=batch_id) for n in names]
 
     def _run_delivery_folders_batch(self, project_name, folder_names, src_parent, dst_parent):
         import task_registry as tr
@@ -952,7 +990,7 @@ class DeliverMixin:
                 tr.finish(tid, status, message=detail)
             self.db.update_project_status(project_name, sync_progress=detail)
             self._sse_publish(dict(type="deliver", project=project_name, status=status,
-                                   message=detail, path=dst_parent))
+                                   message=detail, path=dst_parent, mode="delivery"))
             self._notify_desktop("批量交付" + ("完成" if status == "done" else "失败"),
                                  project_name + " " + detail, error=status != "done")
 
@@ -1737,7 +1775,7 @@ class DeliverMixin:
                 "error", str(e))
             return False, str(e)
 
-    def deliver_revision_batch(self, project_name, file_names, rev_folder_name=None):
+    def deliver_revision_batch(self, project_name, file_names, rev_folder_name=None, job=None):
         """批量回传修改文件，逐项校验"""
         proj = self.db.get_project(project_name)
         if not proj:
@@ -1767,7 +1805,7 @@ class DeliverMixin:
 
         return self._run_selected(project_name, [
             (n, os.path.join(rev_path, n) if self._delivery_leaf(n) else None, dst_dir)
-            for n in file_names])
+            for n in file_names], job=job)
 
     def deliver_revision_folder(self, project_name, rev_folder_name):
         """把整个修改文件夹回传到制作部对应目录。
@@ -1806,7 +1844,7 @@ class DeliverMixin:
                          daemon=True).start()
         return True, "修改文件夹回传已启动"
 
-    def deliver_revision_folders_batch(self, project_name, folder_names):
+    def deliver_revision_folders_batch(self, project_name, folder_names, job=None):
         """批量回传多个修改文件夹。"""
         proj = self.db.get_project(project_name)
         if not proj:
@@ -1828,4 +1866,4 @@ class DeliverMixin:
         folders = {f["name"]: f["path"] for f in self.list_all_revision_folders(project_name)}
         return self._run_selected(project_name, [
             (n, folders.get(n) if self._delivery_leaf(n) else None, _get_dst_dir(n))
-            for n in folder_names], folders=True)
+            for n in folder_names], folders=True, job=job)

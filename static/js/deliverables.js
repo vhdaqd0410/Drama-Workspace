@@ -31,6 +31,8 @@ function _clearDelivPoll(key){
 }
 // 关闭成片详情 modal，并清理所有活跃轮询（防止后台每 2s 持续请求 /api/projects）
 function closeDeliverablesModal(){
+    _deliverablesState.request = null;
+    _deliverablesState.session = null;
     var polls = _deliverablesState && _deliverablesState._polls;
     if(polls){
         Object.keys(polls).forEach(function(k){
@@ -44,7 +46,9 @@ function closeDeliverablesModal(){
     if(modal){ modal.classList.remove('active'); }
 }
 
-function openDeliverablesModal(projectName, forceMode){
+function openDeliverablesModal(projectName, forceMode, autoReview=false){
+    closeDeliverablesModal();
+    _deliverablesState.session = {};
     _deliverablesState.projectName = projectName;
     _deliverablesState.mode = forceMode || 'auto';
     _deliverablesState.subpath = '';
@@ -52,10 +56,11 @@ function openDeliverablesModal(projectName, forceMode){
     _deliverablesState.selectedFolders = {};
     var modal = document.getElementById('detailModal');
     if(modal){ modal.classList.add('active'); }
-    refreshDeliverablesList();
+    refreshDeliverablesList(autoReview);
 }
 
-async function refreshDeliverablesList(){
+async function refreshDeliverablesList(autoReview=false){
+    const request = _deliverablesState.request = {};
     var name = _deliverablesState.projectName;
     var content = document.getElementById('detailContent');
     if(content){
@@ -71,12 +76,14 @@ async function refreshDeliverablesList(){
                 mode = (st === '修改中') ? 'revising' : 'editing';
             }catch(_){ mode = 'editing'; }
         }
+        if(_deliverablesState.request!==request)return;
         _deliverablesState.mode = mode;
 
         var url = '/api/output_files/' + encodeURIComponent(name) + '?mode=' + encodeURIComponent(mode);
         if(_deliverablesState.subpath) url += '&subpath=' + encodeURIComponent(_deliverablesState.subpath);
 
         var resp = await api('GET', url);
+        if(_deliverablesState.request!==request)return;
 
         if(Array.isArray(resp)){
             _deliverablesState.files = resp;
@@ -91,46 +98,45 @@ async function refreshDeliverablesList(){
         renderDeliverablesModal();
 
         // 自动全选 + 批量回传（审核流程：二部项目待提交审核/修改回传）
-        if(window._autoDeliverAfterLoad){
-          var auto = window._autoDeliverAfterLoad;
-          if(auto.name === _deliverablesState.projectName && _deliverablesState.files && _deliverablesState.files.length){
-            window._autoDeliverAfterLoad = null;
-            // 全选所有文件
-            _deliverablesState.selected = {};
-            _deliverablesState.files.forEach(function(f){ _deliverablesState.selected[f.name] = true; });
-            renderDeliverablesModal();
-            // 自动触发批量回传，完成后改状态
-            if(typeof deliverBatch === 'function'){
-              // 挂一个回调：回传完成改状态
-              window._afterDeliverBatch = auto;
-              deliverBatch();
-            }
-          }
+        if(autoReview===true && _deliverablesState.files.length){
+          _deliverablesState.selected = Object.fromEntries(_deliverablesState.files.map(f=>[f.name,true]));
+          renderDeliverablesModal();
+          deliverBatch();
+        }else if(autoReview===true && mode==='revising'){
+          toast('请选择本次修改目录，核对文件后再批量回传','info');
         }
     }catch(e){
+        if(_deliverablesState.request!==request)return;
         console.error("[deliverables]", e);
         var c2 = document.getElementById('detailContent');
         if(c2) c2.innerHTML = '<div style="padding:40px;text-align:center;color:#ff3b30">❌ 加载失败: ' + e.message + '</div>';
     }
 }
 
-// === 进入修改子文件夹 ===
+// 目录或模式切换后，同名文件对应的源和目标都会变化。
+function changeDeliverLocation(mode,subpath){
+  const state=_deliverablesState;
+  if(state.mode!==mode || state.subpath!==subpath){
+    state.selected={};
+    state.selectedFolders={};
+    state.files=[];
+    state.folders=[];
+    state.deliveryCheck=null;
+  }
+  state.mode=mode;
+  state.subpath=subpath;
+  return refreshDeliverablesList();
+}
+
 function navDelivFolder(subpath){
-  var cur = _deliverablesState.subpath ? _deliverablesState.subpath + '/' + subpath : subpath;
-  _deliverablesState.subpath = cur;
-  refreshDeliverablesList();
+  const state=_deliverablesState;
+  return changeDeliverLocation(state.mode,state.subpath ? state.subpath+'/'+subpath : subpath);
 }
-
-// === 导航到指定面包屑层级 ===
 function navDelivTo(subpath){
-  _deliverablesState.subpath = subpath || '';
-  refreshDeliverablesList();
+  return changeDeliverLocation(_deliverablesState.mode,subpath||'');
 }
-
-function switchDelivMode(projectName, newMode){
-  _deliverablesState.mode = newMode;
-  _deliverablesState.subpath = '';
-  refreshDeliverablesList();
+function switchDelivMode(projectName,newMode){
+  if(projectName===_deliverablesState.projectName)return changeDeliverLocation(newMode,'');
 }
 
 function _fmtSize(bytes){

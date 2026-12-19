@@ -1,8 +1,8 @@
 // 分集面板 + 粘贴分集
 // === 分集面板展开/收起 ===
 function toggleEpisodesPanel(projectName, btn){
-  const id = 'ep-panel-' + projectName.replace(/[^a-zA-Z0-9_]/g,'_');
-  const panel = document.getElementById(id);
+  const id = 'ep-panel-' + WB.projectKey(projectName);
+  const panel = btn?.closest('.card')?.querySelector('.card-episodes-panel') || document.getElementById(id);
   if (!panel) return;
   
   if (panel.classList.contains('open')) {
@@ -12,26 +12,26 @@ function toggleEpisodesPanel(projectName, btn){
   }
   
   panel.classList.add('open');
-  btn.textContent = '📺 收起';
+  btn.textContent = '收起';
+  const cached=window._episodeStatusCache?.[projectName];
+  if(cached?.ok&&cached.total){panel.innerHTML=renderEpisodesGrid(projectName,cached);return;}
   
-  // 面板里如果还没内容，拉取并渲染
-  if (panel.innerHTML.trim().length < 20) {
-    panel.innerHTML = '<div style="text-align:center;padding:20px;color:#86868b;font-size:12px">加载分集数据中...</div>';
-    fetchEpisodeStatus(projectName).then(function(data){
-      if (data && data.total > 0) {
-        panel.innerHTML = renderEpisodesGrid(projectName, data);
-      } else {
-        panel.innerHTML = '<div style="text-align:center;padding:20px;color:#86868b;font-size:12px">暂无分集数据（未设置总集数）</div>';
-      }
-    }).catch(function(){
-      panel.innerHTML = '<div style="text-align:center;padding:20px;color:#ff3b30;font-size:12px">加载失败</div>';
-    });
-  }
+  // 失败或未设置集数时，再次展开可以直接重试。
+  panel.textContent='加载分集数据中…';
+  fetchEpisodeStatus(projectName).then(data=>{
+    if(!data?.ok){
+      panel.textContent='分集加载失败，请刷新进度或重新展开。';
+    }else if(!data.total){
+      panel.textContent='暂无分集数据（未设置总集数）';
+    }else if(!panel.querySelector('.card-episodes-grid')){
+      panel.innerHTML=renderEpisodesGrid(projectName,data);
+    }
+  }).catch(()=>{panel.textContent='分集加载失败，请重新展开。'});
 }
 
 // === 刷新已展开的分集面板（替换分集后调用）===
 function refreshEpisodesPanel(projectName){
-  const id = 'ep-panel-' + projectName.replace(/[^a-zA-Z0-9_]/g,'_');
+  const id = 'ep-panel-' + WB.projectKey(projectName);
   const panel = document.getElementById(id);
   if (!panel || !panel.classList.contains('open')) return;
   panel.innerHTML = '<div style="text-align:center;padding:20px;color:#86868b;font-size:12px">加载分集数据中...</div>';
@@ -83,15 +83,6 @@ function openPasteEpisodesModal(projectName, currentTotal){
   const existing = document.getElementById(modalId);
   if (existing) existing.remove();
 
-  const defaultText = `陈陆杰：1-3, 68-70
-陈春阳：4-8, 66-67
-张靖杰：9-15
-袁绍杰：16-25
-王傲雪：26-35
-张淯升：36-45
-李钊琦：46-55
-陈浩博：56-65`;
-
   const modal = document.createElement('div');
   modal.id = modalId;
   modal.className = 'modal-overlay active';
@@ -105,7 +96,7 @@ function openPasteEpisodesModal(projectName, currentTotal){
         <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">
           格式：<code>姓名：集数范围</code>，每行一个人。支持范围写法：<code>1-3</code>、<code>1,5</code>、<code>1-3, 6-8</code>
         </div>
-        <textarea id="pasteEpInput" rows="10" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:6px;font-family:monospace;font-size:13px;resize:vertical" placeholder="粘贴分集数据...">${defaultText}</textarea>
+        <textarea id="pasteEpInput" rows="10" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:6px;font-family:monospace;font-size:13px;resize:vertical" placeholder="例如 小夏：1-10，15-20"></textarea>
         <div id="pasteEpPreview" style="margin-top:10px;padding:10px;background:#f5f5f7;border-radius:6px;font-size:12px;color:#333;max-height:180px;overflow-y:auto"></div>
         <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
           <label style="font-size:12px;color:var(--text-sec)">总集数:</label>
@@ -175,18 +166,22 @@ async function pasteEpSave(projectName, modalId){
     } else { return; }
   }
 
+  const numbers=Object.keys(assign).map(Number);
+  if(numbers.some(n=>n<1 || n>total))return toast('分集范围超出总集数，请检查后再保存','error');
+  if(!confirm(`将用这 ${numbers.length} 集的分配替换「${projectName}」原有分集，共 ${total} 集。确认保存？`))return;
   try {
-    toast('⏳ 正在保存分集...', 'info');
-    await api('POST', '/api/bulk/import_episodes', {
+    const result=await api('POST', '/api/bulk/import_episodes', {
       project_name: projectName,
       total_episodes: total,
       assign: assign,
     });
-    toast(`✅ 已保存 ${Object.keys(assign).length} 集分集数据`, 'success');
+    if(!result?.ok)throw new Error(result?.message||'保存未完成');
+    toast('已保存 '+numbers.length+' 集分集数据'+(result.file_synced===false?'，提成项目文件未同步':''), result.file_synced===false?'warning':'success');
     document.getElementById(modalId).remove();
     // 刷新分集面板
     delete _episodeStatusCache[projectName];
-    refreshProjectStatus(projectName, null);
+    refreshProjectStatus(projectName, null, true);
+    loadProjects();
   } catch(e) {
     toast('❌ 保存失败: ' + (e.message || e), 'error');
   }
@@ -198,32 +193,7 @@ function renderEpisodesGrid(projectName, data){
   const missing = data.missing || [];
   const editorPlan = data.editor_plan || {};
 
-  // 修改单状态（来自 /api/revisions/by_project，可能还没加载完，paintRevBadges 会补）
-  let revSt = {};
-  try{
-    const m = (window._revSumCache && window._revSumCache.data) || null;
-    if(m && m[projectName]) revSt = m[projectName].episodes || {};
-  }catch(_){}
-
   const presentSet = new Set(present);
-
-  // 每个剪辑师手上有哪些集要改（供格子里括号标注）
-  const editorRevMap = {};
-  try{
-    for(const k in revSt){
-      const s = revSt[k];
-      if(s !== 'open' && s !== 'rework' && s !== 'submitted' && s !== 'verified') continue;
-      var ed2 = editorPlan[String(k)] || editorPlan[k] || '';
-      if(!ed2) continue;
-      (editorRevMap[ed2] = editorRevMap[ed2] || { open: [], done: [] });
-      if(s === 'open' || s === 'rework') editorRevMap[ed2].open.push(Number(k));
-      else editorRevMap[ed2].done.push(Number(k));
-    }
-    for(const k in editorRevMap){
-      editorRevMap[k].open.sort((a,b)=>a-b);
-      editorRevMap[k].done.sort((a,b)=>a-b);
-    }
-  }catch(_){}
 
   const cells = [];
 
@@ -231,35 +201,13 @@ function renderEpisodesGrid(projectName, data){
     const isPresent = presentSet.has(i);
     const creator = editorPlan[String(i)] || editorPlan[i] || '';
     let cls = isPresent ? 'card-ep-cell present' : 'card-ep-cell missing';
-    const rs = revSt[String(i)] || '';
-    let revLabel = '';
-    if(rs === 'open' || rs === 'rework'){ cls += ' rev-open'; revLabel = ' · 待改'; }
-    else if(rs === 'submitted' || rs === 'verified'){ cls += ' rev-done'; revLabel = ' · 已修改'; }
     const title = (isPresent ? '已输出' : '未输出')
-      + (creator ? ' · ' + creator : '') + revLabel
-      + ' ｜ 单击勾选要改的集，双击打开文件';
-    let revNote = '';
-    if(creator && editorRevMap[creator]){
-      const info = editorRevMap[creator];
-      const fmt = arr => {
-        const out = []; let st = arr[0], prev = arr[0];
-        for(let m = 1; m < arr.length; m++){
-          if(arr[m] === prev + 1){ prev = arr[m]; continue; }
-          out.push(st === prev ? String(st) : (st + '-' + prev));
-          st = prev = arr[m];
-        }
-        out.push(st === prev ? String(st) : (st + '-' + prev));
-        return out.join(',');
-      };
-      if(info.open.length) revNote = `<span class="ep-rev-note open">(${fmt(info.open)})</span>`;
-      else if(info.done.length) revNote = `<span class="ep-rev-note done">(${fmt(info.done)})</span>`;
-    }
+      + (creator ? ' · ' + creator : '') + ' ｜ 双击打开文件或文件夹';
     const creatorHtml = creator
-      ? `<div class="card-ep-creator" title="${htm(creator)}">${htm(creator)}${revNote}</div>`
+      ? `<div class="card-ep-creator" title="${htm(creator)}">${htm(creator)}</div>`
       : '';
     cells.push(`
       <div class="${cls}" data-ep="${i}" data-proj="${htm(projectName)}" title="${htm(title)}"
-           onclick="toggleCardEp(this, '${jsq(projectName)}', ${i})"
            ondblclick="openEpisodeFile('${jsq(projectName)}', ${i}, '${isPresent ? 'present' : 'missing'}')">
         ${i}${creatorHtml}
       </div>`);
@@ -267,42 +215,9 @@ function renderEpisodesGrid(projectName, data){
 
   const missingCount = missing.length;
 
-  // 需要修改的集汇总（连续集号压成区间）
-  let revBar = '';
-  try{
-    const openEps = [], doneEps = [];
-    for(const k in revSt){
-      const s = revSt[k];
-      if(s === 'open' || s === 'rework') openEps.push(Number(k));
-      else if(s === 'submitted' || s === 'verified') doneEps.push(Number(k));
-    }
-    openEps.sort((a,b)=>a-b); doneEps.sort((a,b)=>a-b);
-    const range = arr => {
-      if(!arr.length) return '';
-      const out = []; let st = arr[0], prev = arr[0];
-      for(let i=1;i<arr.length;i++){
-        if(arr[i] === prev + 1){ prev = arr[i]; continue; }
-        out.push(st === prev ? String(st) : (st + '-' + prev));
-        st = prev = arr[i];
-      }
-      out.push(st === prev ? String(st) : (st + '-' + prev));
-      return out.join(',');
-    };
-    if(openEps.length || doneEps.length){
-      revBar = '<div class="card-rev-summary" style="font-size:11px;margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">'
-        + (openEps.length ? ('<span style="color:#c62828">🔧 待改 ' + openEps.length + ' 集：<b>' + range(openEps) + '</b></span>') : '')
-        + (doneEps.length ? ('<span style="color:#e65100">✅ 已修改 ' + doneEps.length + ' 集：<b>' + range(doneEps) + '</b></span>') : '')
-        + '</div>';
-    }
-  }catch(_){}
-
-  const header = revBar + `<div style="font-size:11px;color:#86868b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+  const header = `<div style="font-size:11px;color:#86868b;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
     <span>📺 ${total} 集 · 已输出 <b style="color:#34c759">${present.length}</b> · 缺 <b style="color:#ff3b30">${missingCount}</b></span>
     <span style="display:flex;gap:6px;align-items:center">
-      <span class="card-rev-picked" data-proj="${htm(projectName)}" style="display:none;color:#c62828;font-size:11px">已选 <b>0</b> 集</span>
-      <button class="btn btn-sm card-rev-submit" data-proj="${htm(projectName)}" disabled
-              style="padding:2px 8px;font-size:11px;background:#ffe5e5;border:1px solid #ffb3b3;color:#c62828;border-radius:4px;cursor:pointer"
-              onclick="submitCardRevisions('${jsq(projectName)}')">✅ 登记为待改</button>
       <button class="btn btn-sm" style="padding:2px 8px;font-size:11px;background:#fff7e6;border:1px solid #d97706;color:#b45309;border-radius:4px;cursor:pointer" onclick="adjustEpisodesFromCard('${jsq(projectName)}')" title="进入分集页编辑该项目分集，完成后可替换并同步到工作台">✏️ 调整分集</button>
       <button class="btn btn-sm" style="padding:2px 8px;font-size:11px;background:#f0f7ff;border:1px solid #007aff;color:#007aff;border-radius:4px;cursor:pointer" onclick="openPasteEpisodesModal('${jsq(projectName)}', ${total})">📋 粘贴分集</button>
       <span style="cursor:pointer;color:#007aff" onclick="refreshProjectStatus('${jsq(projectName)}', null)">🔄 刷新进度</span>
@@ -310,47 +225,6 @@ function renderEpisodesGrid(projectName, data){
   </div>`;
 
   return header + '<div class="card-episodes-grid">' + cells.join('') + '</div>';
-}
-
-// ===== 卡片分集网格：勾选 / 登记 =====
-window.__cardPick = {};
-
-function toggleCardEp(node, projectName, ep){
-  const st = window.__cardPick[projectName] = window.__cardPick[projectName] || {};
-  if(st[ep]) delete st[ep];
-  else st[ep] = true;
-  node.classList.toggle('picked', !!st[ep]);
-  const n = Object.keys(st).length;
-  const grid = node.closest('.card-episodes-grid');
-  const card = node.closest('.card');
-  if(card){
-    const cnt = card.querySelector('.card-rev-picked');
-    if(cnt){ cnt.style.display = n ? '' : 'none'; const b = cnt.querySelector('b'); if(b) b.textContent = n; }
-    const btn = card.querySelector('.card-rev-submit');
-    if(btn) btn.disabled = !n;
-  }
-}
-
-async function submitCardRevisions(projectName){
-  const st = window.__cardPick[projectName] || {};
-  const eps = Object.keys(st).map(Number);
-  if(!eps.length){ toast('先点选要修改的集', 'warning'); return; }
-  const card = document.querySelector('.card-episodes-grid [data-proj="' + projectName.replace(/"/g, '\\"') + '"]');
-  try{
-    const r = await api('POST', '/api/revisions/batch', {
-      project: projectName, episodes: eps, editors: {}, issue: ''
-    });
-    if(r && r.ok){
-      toast('已登记 ' + (r.created || 0) + ' 集为待改' + (r.skipped ? ('，跳过重复 ' + r.skipped + ' 集') : ''), 'success', 2600);
-      window.__cardPick[projectName] = {};
-      if(window.loadRevBadges) await window.loadRevBadges(true);
-      if(typeof refreshProjectStatus === 'function') refreshProjectStatus(projectName, null);
-    } else {
-      toast((r && r.message) || '登记失败', 'error');
-    }
-  }catch(e){
-    toast('登记失败：' + (e.message || e), 'error');
-  }
 }
 
 // === 点击单集 → 打开文件或文件夹 ===

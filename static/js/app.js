@@ -10,43 +10,57 @@ document.addEventListener('DOMContentLoaded',async ()=>{
       window._keyRecording = null;
     }catch(_){}
 
-    // 加载用户设置（快捷键配置等），失败不阻塞
-    try{
-      const _set = await fetch('/api/settings').then(r=>r.json());
-      if(_set && _set.ok && _set.settings){
-        if(_set.settings.search_shortcut) window._shortcutConfig = { search: _set.settings.search_shortcut };
-      }
-    }catch(_){}
-
-    // ===== 分秒帧配置初始化 =====
-    try { window._fmConfig = await fetch('/api/fenmiaozhen/config').then(r => r.json()); } catch(_) { window._fmConfig = null; }
+    // 看板加载与偏好设置并行；分秒帧规则就绪后再绘制对应操作。
+    fetch('/api/settings').then(r=>r.json()).then(d=>{
+      if(d?.settings?.search_shortcut)window._shortcutConfig={search:d.settings.search_shortcut};
+    }).catch(()=>{});
+    const fmReady = fetch('/api/fenmiaozhen/config').then(r=>r.json())
+      .then(d=>{window._fmConfig=d}).catch(()=>{window._fmConfig=null});
+    window.boardConfigReady = Promise.all([fmReady,loadWatchedSet()]);
 
     // 0. 先显示页面框架（statsRow 去掉 spinner）
     $('statsRow').innerHTML = '<div class="stat-card"><div class="stat-icon blue">📁</div><div><div class="stat-num">...</div><div class="stat-label">加载中</div></div></div>';
 
     // 1. 绑定筛选器
     const fd=$('filterDept');const fs=$('filterStatus');const fm=$('filterMonth');const sb=$('sortBy');const so=$('sortOrder');
-    if(fd)fd.addEventListener('change',renderDashboard);
-    if(fs)fs.addEventListener('change',renderDashboard);
-    if(fm)fm.addEventListener('change',renderDashboard);
-    if(sb)sb.addEventListener('change',renderDashboard);
-    if(so)so.addEventListener('change',renderDashboard);
-    const gs=$('globalSearch');if(gs)gs.addEventListener('input',renderDashboard);
+    for(const control of [fd,fs,fm,sb,so])control?.addEventListener('change',()=>renderDashboard(true));
+    const gs=$('globalSearch');
+    let searchTimer;
+    if(gs){
+      gs.addEventListener('input',e=>{
+        clearTimeout(searchTimer);
+        if(!e.isComposing) searchTimer=setTimeout(()=>renderDashboard(true),130);
+      });
+      gs.addEventListener('keydown',e=>{
+        if(e.isComposing || !['Enter','Escape'].includes(e.key)) return;
+        clearTimeout(searchTimer);
+        if(e.key==='Escape')gs.value='';
+        renderDashboard(true);
+      });
+    }
 
     // 2. 分集管理 tab 的默认行（可选，失败不阻塞）
     try{
       addAssignRow('张大强','1-10');addAssignRow('李小明','11-20');addAssignRow('王芳','21-40');addAssignRow('赵磊','41-60');addAssignRow('陈思','61-80');
     }catch(e){;}
 
+    // 手机已有精简列表，切回桌面时再初始化完整看板。
+    if(window.WB?.mobile?.isMobile()){
+      await new Promise(resolve=>{
+        function enterDesktop(){
+          if(WB.mobile.isMobile())return;
+          window.removeEventListener('resize',enterDesktop);
+          resolve();
+        }
+        window.addEventListener('resize',enterDesktop);
+      });
+    }
     // 3. 加载项目数据 — 用 try/catch 包裹每步
     try{
       await loadProjects();
     }catch(e){
       $('statsRow').innerHTML = '<div style="color:#ff3b30;padding:20px;">❌ 加载失败: ' + e.message + '<br><small>' + (e.stack||'') + '</small></div>';
     }
-
-    // 3.5 自动扫描所有项目的成片进度（后台执行）
-    try{ loadAllEpisodeSummary(); } catch(e){}
 
     // 3.6 桌面版：建立 SSE 实时事件连接（任务完成通知）
     if(window.__IS_DESKTOP__){

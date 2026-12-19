@@ -3,7 +3,7 @@
 async function batchRefreshSection(sectionKey, btn){
   const sec = (allSections || []).find(s => s.key === sectionKey);
   if (!sec) return;
-  const names = (sec.projects || []).map(p => p.name);
+  const names = [...new Set((sec.projects || []).map(p => p.name))];
   if (names.length === 0) { toast('没有可刷新的项目', 'warning'); return; }
 
   const oldText = btn.textContent;
@@ -23,8 +23,7 @@ async function batchRefreshSection(sectionKey, btn){
     if (i >= names.length) return;
     const name = names[i];
     try {
-      const data = await fetchEpisodeStatus(name);
-      updateCardEpisodeSummary(name, data);
+      const data = await fetchEpisodeStatus(name, true);
       if (data && data.ok) success++;
     } catch(e) {}
     done++;
@@ -39,10 +38,23 @@ async function batchRefreshSection(sectionKey, btn){
   toast(`✅ 批量刷新完成：${success}/${names.length} 个项目成功`, success === names.length ? 'success' : 'info');
 }
 
-let _projectsLoading = false;
+let _projectsLoading = false, _projectReloadRequested = false;
 async function loadProjects(){
-  if(_projectsLoading) return;
-  _projectsLoading = true;
+  // 保存、手动刷新与实时推送可能重叠，合并成一轮尾随请求。
+  if (_projectsLoading) {
+    _projectReloadRequested = true;
+    return _projectsLoading;
+  }
+  _projectsLoading = (async () => {
+    do {
+      _projectReloadRequested = false;
+      await readProjectBoard();
+    } while (_projectReloadRequested);
+  })();
+  try { await _projectsLoading; }
+  finally { _projectsLoading = null; }
+}
+async function readProjectBoard(){
   // 冷启动时 /api/projects 要全量扫盘（几秒），先出骨架屏+扫光，避免空白转圈。
   // 只在首次加载（还没有数据）时显示；延迟 200ms 触发，避免快加载时闪一下。
   try{
@@ -55,98 +67,58 @@ async function loadProjects(){
     }
   }catch(_){}
   try{
-    const d = await api('GET','/api/projects');
-    allSections=d.sections||[];
-    // 按项目名称去重：同一项目出现在多个section时只保留一条（优先保留有实际状态的那条）
-    let _nameMap = {};
-    if(d.sections)d.sections.forEach(s=>(s.projects||[]).forEach(p=>{
-      var ex = _nameMap[p.name];
-      if(!ex){ _nameMap[p.name]=p; return; }
-      // 已有记录时，优先保留"有实际制作痕迹"的那条
-      var _isSh = function(x){var _s=String(x.custom_status||'').trim(),_d=String(x.delivery_status||'').trim(),_t=Number(x.total_episodes||0);return !_s&&(!_d||_d==='pending')&&_t===0;};
-      if(_isSh(ex) && !_isSh(p)) _nameMap[p.name]=p;
-    }));
-    let flat = Object.values(_nameMap);
-    if(flat.length===0&&Array.isArray(d))flat=d;
-    if(flat.length===0&&d.projects)flat=d.projects;
-    if(flat.length===0&&d.data)flat=d.data;
-    projects=flat;
-    allSections=d.sections||[];
-    allProjects={production:d.production||[],group_all:d.group_all||[],group_completed:d.group_completed||[]};
-    // 后端统一计算的概览统计（总/本月/已完成/制作中），供首页统计卡片使用
-    window._overviewStats = (d && d.overview_stats) || null;
-    // 月份合并：等专门接口回来再 merge（绕开 scan.py dict 缺失，也避免 localStorage 脏数据）
-    function _isShell(p){var s=String(p.custom_status||'').trim(),d=String(p.delivery_status||'').trim(),t=Number(p.total_episodes||0);return !s&&(!d||d==='pending')&&t===0;}
-    try{
-      // await 等 API 回来，不用 localStorage 做初始 merge（localStorage 里可能留着清理前的脏数据）
-      var monthsMap = await api('GET','/api/project_months');
-      if(monthsMap && typeof monthsMap==='object'){
-        localStorage.setItem('wb_project_months', JSON.stringify(monthsMap));
-        (allSections||[]).forEach(function(sec){(sec.projects||[]).forEach(function(p){if(!_isShell(p)&&monthsMap[p.name])p.project_month=monthsMap[p.name];});});
-        (projects||[]).forEach(function(p){if(!_isShell(p)&&monthsMap[p.name])p.project_month=monthsMap[p.name];});
+    const [d] = await Promise.all([api('GET','/api/projects'), window.boardConfigReady]);
+    if(!d || d.ok===false || !Array.isArray(d.sections))
+      throw new Error(d?.message || '项目列表响应异常');
+    if(d.group_unavailable && projects.length) throw new Error('组内 NAS 暂时无法访问');
+    const byName = new Map();
+    for(const sec of d.sections){
+      for(const p of sec.projects || []){
+        const prev = byName.get(p.name);
+        if(!prev || (!hasProjectActivity(prev) && hasProjectActivity(p))) byName.set(p.name,p);
       }
-    }catch(e){
-      // API 挂了才回退到 localStorage
-      try{
-        var saved = JSON.parse(localStorage.getItem('wb_project_months')||'{}');
-        (allSections||[]).forEach(function(sec){(sec.projects||[]).forEach(function(p){if(!_isShell(p)&&saved[p.name])p.project_month=saved[p.name];});});
-        (projects||[]).forEach(function(p){if(!_isShell(p)&&saved[p.name])p.project_month=saved[p.name];});
-      }catch(e2){}
     }
-    updateDepartmentFilter();
-    // 先渲染真实数据，再揭开骨架遮罩，避免中间闪一下空白
+    projects=Array.from(byName.values());
+    allSections=d.sections;
+    allProjects={production:d.production||[],group_all:d.group_all||[],group_completed:d.group_completed||[]};
+    window._overviewStats=d.overview_stats || null;
+    window.__projectsCache=projects;
+    const notice = $('boardNotice');
+    if(notice){
+      notice.hidden = !d.group_unavailable;
+      notice.textContent = d.group_unavailable ? '组内 NAS 暂时无法访问，仅显示可用项目。' : '';
+    }
     renderDashboard();
     hideProjectsSkeleton();
     updateLightLists();
-    // 预填查剪辑缓存（searchEpisodeEditor 复用，避免每次点击都重复请求 /api/projects）
-    window.__projectsCache = flat;
     await loadAllEpisodeSummary();
   }catch(e){
     hideProjectsSkeleton();
-    $('statsRow').innerHTML='<div style="color:var(--red);padding:20px;">加载失败: '+e.message+'</div>';
-  }finally{ _projectsLoading = false; }
-}
-async function scanProjects(){try{toast('正在扫描...','info');const r=await api('POST','/api/scan');toast((r&&r.message)||'扫描完成','success');await loadProjects()}catch(e){toast('扫描失败: '+e.message,'error')}}
-
-// 模拟点一下卡片上的「刷新进度」按钮（按项目名定位卡片，再找那个按钮）
-// 返回 true 表示真的点到了；找不到时调用方回退到直接调函数。
-function simulateRefreshButton(projectName){
-  try{
-    var cards = document.querySelectorAll('.card');
-    for(var i=0;i<cards.length;i++){
-      var tn = cards[i].querySelector('.card-title-name');
-      if(!tn) continue;
-      var nm = tn.getAttribute('data-project-name') || tn.textContent;
-      if(nm !== projectName) continue;
-      var btns = cards[i].querySelectorAll('button');
-      for(var j=0;j<btns.length;j++){
-        var oc = btns[j].getAttribute('onclick') || '';
-        if(oc.indexOf('refreshProjectStatus') >= 0){
-          btns[j].click();
-          return true;
-        }
-      }
+    const notice=$('boardNotice');
+    if(notice){
+      notice.hidden=false;
+      notice.textContent=(projects.length?'保留上次项目列表。':'暂时无法加载项目。') + e.message + '。请点击顶部刷新重试。';
     }
-  }catch(_){}
-  return false;
+    if(!projects.length) $('statsRow').textContent='';
+  }
 }
+let scanBusy=false;
+async function scanProjects(){
+  if(scanBusy) return;
+  scanBusy=true;
+  try{
+    toast('正在扫描...','info');
+    const r=await api('POST','/api/scan');
+    if(!r || r.ok===false)throw new Error(r?.message || '扫描未完成');
+    toast(r.message||'扫描完成','success');
+    await loadProjects();
+  }catch(e){toast('扫描失败: '+e.message,'error')}
+  finally{scanBusy=false;}
+}
+
 async function onStatusChange(pname, sel){
   const newStatus = sel.value;
-  const pnameEsc = pname.replace(/'/g,"\\'");
   const _oldStatus = sel.getAttribute('data-prev') || '';
-
-  // 改成「修改中」：弹出集数选择 + 修改链接，取消则不改状态
-  if(newStatus === '修改中' && typeof window.revOpenRevisionPicker === 'function'){
-    sel.disabled = true;
-    var _okPick = false;
-    try{ _okPick = await window.revOpenRevisionPicker(pname); }catch(_e){ _okPick = false; }
-    sel.disabled = false;
-    if(!_okPick){
-      try{ sel.value = _oldStatus; }catch(_e2){}
-      toast('已取消，状态未修改', 'info');
-      return;
-    }
-  }
 
   // 改为「待交付」：先让用户选交付模板（不同部门/项目模板不一样），
   // 用户取消则不改状态（回退下拉选中值）。
@@ -172,43 +144,25 @@ async function onStatusChange(pname, sel){
     if(_deliveryTpl) _body.delivery_template = _deliveryTpl;
     const r = await api('POST', `/api/project/${encodeURIComponent(pname)}/custom_status`, _body);
     if(r.ok){
-      toast('✅ 状态已更新为: ' + (newStatus||'未设置'), 'success');
+      showStatusResult(r, newStatus);
+      sel.setAttribute('data-prev',newStatus);
       const newCls = getBadge(newStatus).cls;
       sel.className = 'badge editable-badge ' + newCls;
       sel.disabled = (newStatus === '已完成') ? true : false;
       sel.title = '点击修改项目状态';
-      // 改成"已完成"时，后端会把项目移动到 00已完成 目录并归入已完成分组，
-      // 前端必须重新拉取全量数据才能让项目出现在"已完成"分组（而不是停留在原分组）
-      if(newStatus === '已完成'){
-        window._lastStatusChanged = pname;   // 重排后高亮该项目
+      window._lastStatusChanged=pname;
+      if(newStatus==='已完成'){
         await loadProjects();
-        // 已完成项目也刷一次（确认最终集数），同样用模拟点按钮
-        setTimeout(function(){
-          try{
-            if(!simulateRefreshButton(pname)){
-              if(typeof refreshProjectStatus === 'function') refreshProjectStatus(pname, null, true);
-            }
-          }catch(_){}
-        }, 420);
+        refreshProjectStatus(pname, null, true);
         return;
       }
-      // 其它状态：同步更新内存中的状态值，然后重渲染（自动排序）
-      window._lastStatusChanged = pname;   // 重排后高亮该项目
-      const target = (projects||[]).find(x => x.name === pname);
-      if(target) target.custom_status = newStatus;
-      (allSections||[]).forEach(sec => (sec.projects||[]).forEach(p => { if(p.name===pname) p.custom_status=newStatus; }));
+      // 立即更新可见项目，同时从后端获取新的统计口径和变更后的实际审核轮次。
+      (allSections||[]).forEach(sec=>(sec.projects||[]).forEach(p=>{
+        if(p.name===pname)p.custom_status=newStatus;
+      }));
       renderDashboard();
-      // 手动改完状态：模拟点一下卡片上的「🔄 刷新进度」按钮
-      // 为什么不直接调 refreshProjectStatus：那张卡片的分集摘要重绘依赖按钮点击后的完整链路，
-      // 直接调函数偶尔会出现“修改预览按钮没出来”的情况（用户实际遇到）。
-      // 点真实按钮走完全相同的代码路径，行为最一致。
-      setTimeout(function(){
-        try{
-          if(!simulateRefreshButton(pname)){
-            if(typeof refreshProjectStatus === 'function') refreshProjectStatus(pname, null, true);
-          }
-        }catch(_){}
-      }, 420);
+      refreshProjectStatus(pname, null, true);
+      loadProjects();
       // 状态变为"待提交审核"：自动进入审核流程（二部批量回传 / 其他部门打开成片目录+分秒帧）
       if(newStatus === '待提交审核' && typeof submitReview === 'function'){
         setTimeout(function(){ submitReview(pname); }, 300);
@@ -233,28 +187,48 @@ async function onStatusChange(pname, sel){
       }
     }else{
       toast('❌ 更新失败: ' + (r.message||''), 'error');
-      // 失败回滚
-      sel.value = (sel.querySelectorAll('option')[0].value);
+      sel.value = _oldStatus;
     }
   }catch(e){
-    toast('❌ 网络错误: ' + e.message, 'error');
+    sel.value = sel.getAttribute('data-prev') || _oldStatus;
+    toast('❌ 更新失败: ' + e.message, 'error');
+  }finally{
     sel.disabled = false;
-    sel.title = '点击修改项目状态';
+    sel.title = '左键改状态，右键定位文件';
   }
 }
-async function updateStatus(name,status){try{await api('POST',`/api/project/${encodeURIComponent(name)}/custom_status`,{custom_status:status});toast(`已更新 ${name} → ${status}`,'success');window._lastStatusChanged = name;await loadProjects();if(status==='待提交审核'&&typeof submitReview==='function')submitReview(name)}catch(e){toast('更新失败: '+e.message,'error')}}
+function showStatusResult(r,status){
+  const warning = /失败|异常|未能/.test(r.message||'');
+  toast(r.message || ('状态已更新为 ' + (status||'未设置')), warning?'warning':'success');
+}
+async function updateStatus(name,status){
+  try{
+    const r=await api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status',{custom_status:status});
+    if(!r?.ok)throw new Error(r?.message || '保存未完成');
+    showStatusResult(r,status);
+    window._lastStatusChanged=name;
+    await loadProjects();
+    if(status==='待提交审核'&&typeof submitReview==='function')submitReview(name);
+    return true;
+  }catch(e){toast('更新失败: '+e.message,'error');return false}
+}
 async function syncMaterial(name){
-  // 已在组盘上 → 只刷新状态，不重复同步
+  // 目录存在不等于同步成功。中断残留只能在确认后继续补齐。
   try{
     const check = await api('POST', `/api/project/${encodeURIComponent(name)}/check_on_group`);
-    if (check && check.on_group) {
-      toast(`✅ "${name}" 已在组盘上，状态已刷新`, 'success');
+    if(check.active){toast('该项目正在同步中','info');return;}
+    if(check.on_group && !check.retry){
+      toast('组盘已有同名项目，已跳过复制，请核对素材','info');
       await loadProjects();
       return;
     }
-  }catch(e){}
-
-  if(!confirm(`确认要将 "${name}" 从制作部NAS同步到组内NAS吗？\n（首次同步可能耗时较长）`)) return;
+    const question=check.retry?'上次同步未完成。确认保留原文件并补齐「'+name+'」缺少的素材？':
+      '确认将「'+name+'」从制作部 NAS 同步到组内 NAS？';
+    if(!confirm(question))return;
+  }catch(e){
+    toast('无法核对组盘目录，未启动同步。'+e.message,'error');
+    return;
+  }
 
   // 防重：同一项目已有轮询在跑则不重复启动
   window._syncPolling = window._syncPolling || {};
@@ -270,7 +244,7 @@ async function syncMaterial(name){
   }
 
   toast(`正在同步: ${name}...`,'info');
-  window._syncPolling[name] = true;
+  const ticket=window._syncPolling[name]={};
   window._syncPollingAt[name] = Date.now();
 
   try{
@@ -283,7 +257,7 @@ async function syncMaterial(name){
     toast('同步已启动，请关注进度','success');
     await loadProjects();
 
-    const syncProgId = 'sync-prog-' + name.replace(/[^a-zA-Z0-9_]/g,'_');
+    const syncProgId = 'sync-prog-' + WB.projectKey(name);
     let _syncDone = false;
     const _syncStart = Date.now();
 
@@ -297,79 +271,37 @@ async function syncMaterial(name){
     };
 
     const _pollOnce = async () => {
-      if(_syncDone) return;
+      if(_syncDone || window._syncPolling[name]!==ticket)return;
       try {
-        const d = await api('GET', '/api/projects');
-        if(_syncDone) return;
-        const flat = (d.production || []).concat(d.group_all || []).concat(d.group_completed || []);
-        const target = flat.find(x => x.name === name);
-        if(target){
-          const sp = target.sync_progress || '';
-          const m = sp.match(/^(\d+)%\s*(.*)$/);
-          const pct = m ? parseInt(m[1]) : 0;
-          const label = m ? m[2] : sp;
-          const bar = document.getElementById(syncProgId);
-          if (bar) {
-            const fill = bar.querySelector('.sync-fill');
-            const pctEl = bar.querySelector('.sync-pct');
-            const lblEl = bar.querySelector('.card-progress-text span');
-            if (fill) fill.style.width = pct + '%';
-            if (pctEl) pctEl.textContent = pct + '%';
-            if (lblEl) lblEl.textContent = '📦 ' + (label || '同步中...');
-          }
-          // 只有真正 synced 才算完成（避免首次同步前 pending 被误判）
-          if(target.sync_status === 'synced'){
-            await _finish();
-            return;
-          }
-          // 同步失败/中断 → 停止轮询并提示，不再空等
-          if(target.sync_status === 'pending' && sp && sp.indexOf('失败') >= 0){
-            _syncDone = true;
-            delete window._syncPolling[name];
-            toast('❌ 同步未完成: ' + sp, 'error');
-            return;
-          }
-          // 项目还在列表里但一直 syncing：靠 /api/sync_status 的 alive 判断任务是否已死
-          if(target.sync_status === 'syncing'){
-            try{
-              const st = await api('GET', '/api/sync_status/' + encodeURIComponent(name));
-              if(st && st.ok){
-                if(st.sync_status === 'synced'){ await _finish(); return; }
-                if(st.alive === false){
-                  _syncDone = true;
-                  delete window._syncPolling[name];
-                  toast('⚠️ 同步已中断（任务已停止），请重新点同步', 'warning');
-                  try{ await loadProjects(); }catch(_){}
-                  return;
-                }
-              }
-            }catch(_){}
-          }
-        } else {
-          // 项目不在列表里：直接问同步任务状态，避免列表口径变化导致永远不跳转
-          try{
-            const st = await api('GET', '/api/sync_status/' + encodeURIComponent(name));
-            if(st && st.ok){
-              if(st.sync_status === 'synced' || st.status === 'done'){
-                await _finish();
-                return;
-              }
-              // 状态还是 syncing 但后端已无活跃任务 → 同步静默死亡，立即停止
-              if(st.sync_status === 'pending' && st.sync_progress && st.sync_progress.indexOf('中断') >= 0){
-                _syncDone = true;
-                delete window._syncPolling[name];
-                toast('⚠️ 上次同步已中断，请重新点同步', 'warning');
-                return;
-              }
-            }
-          }catch(_){}
+        const st=await api('GET','/api/sync_status/'+encodeURIComponent(name));
+        if(_syncDone || window._syncPolling[name]!==ticket)return;
+        if(!st?.ok)throw new Error(st?.message||'读取进度失败');
+        const sp=st.sync_progress||'';
+        if(st.sync_status==='synced'){
+          await _finish();
+          return;
         }
-      } catch(e){}
+        if(st.alive === false || st.sync_status==='error'){
+          _syncDone=true;
+          delete window._syncPolling[name];
+          toast('同步未完成。'+(sp||'任务中断，请检查组盘。'),'error');
+          await loadProjects();
+          return;
+        }
+        const m=sp.match(/^(\d+)%\s*(.*)$/);
+        const pct=m?Number(m[1]):0;
+        const bar=document.getElementById(syncProgId);
+        if(bar){
+          bar.querySelector('.sync-fill').style.width=pct+'%';
+          bar.querySelector('.sync-pct').textContent=pct+'%';
+          bar.querySelector('.card-progress-text span').textContent='📦 '+(m?m[2]:sp);
+        }
+      } catch(e){ /* 短暂掉线时保留进度，下一轮再查。 */ }
       if(_syncDone) return;
       // 超 10 分钟停止（首次同步大项目可能很久）
       if(Date.now() - _syncStart > 600000){
         delete window._syncPolling[name];
-        toast('同步仍在进行中，可稍后手动刷新查看','warning');
+        toast('暂时无法确认同步结果，请稍后刷新查看','warning');
         return;
       }
       setTimeout(_pollOnce, 2000);
@@ -508,10 +440,14 @@ async function editFenmiaozhenLink(name){
 }
 
 function updateLightLists(){
-  const fj=$('fjProject'),qa=$('qaProject');
-  const opts='<option value="">— 选择项目 —</option>'+projects.map(p=>`<option value="${p.name}">${p.name}</option>`).join('');
-  if(fj)fj.innerHTML=opts;
-  if(qa)qa.innerHTML=opts;
+  // 刷新看板时保留分集页正在编辑的选择和带标签的选项。
+  const selects=[$('fjProject'),$('qaProject')].filter(s=>s && !s.value);
+  if(!selects.length)return;
+  const opts='<option value="">— 选择项目 —</option>'+projects.map(p=>{
+    const name=WB.escHtml(p.name);
+    return `<option value="${name}">${name}</option>`;
+  }).join('');
+  for(const select of selects)select.innerHTML=opts;
 }
 
 /* ============ Project Detail Modal ============ */

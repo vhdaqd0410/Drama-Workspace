@@ -55,6 +55,7 @@ function setProjectMonth(name){
         (projects||[]).forEach(function(p){ if(p.name===name) p.project_month=val; });
         Object.values(allProjects||{}).forEach(function(list){ (list||[]).forEach(function(p){ if(p.name===name) p.project_month=val; }); });
         renderDashboard();
+        loadProjects();
       }else{ toast(d.message || '更新失败', 'error'); }
     }).catch(function(e){ toast('更新失败: '+e.message, 'error'); });
   });
@@ -500,8 +501,8 @@ function openFolderByPath(name, path){
 }
 
 /* ============ Episode Alert Banner ============ */
-var _episodeStatusCache = {};
-var _episodeStatusPending = {};
+var _episodeStatusCache = Object.create(null);
+var _episodeStatusPending = Object.create(null);
 
 function htm(s){ return window.WB && WB.escHtml ? WB.escHtml(s) : String(s==null?'':s); }
 
@@ -543,31 +544,10 @@ function _epGroupByEditor(eps, plan) {
 /* 渲染一组「人名 + 集号区间」行
    有修改任务的话，在区间后面用括号标出这个人要改的集号 */
 function _epPersonRowsHtml(byEditor, rowClass, unassignedClass, projectName) {
-    // 该项目每个剪辑师要改的集（来自修改单缓存）
-    var revByEditor = {};
-    try {
-      var cache = window._revSumCache && window._revSumCache.data;
-      var pk = (cache && projectName) ? cache[projectName] : null;
-      var epsMap = pk ? (pk.episodes || {}) : {};
-      for (var nm in byEditor.groups) {
-        if (!byEditor.groups.hasOwnProperty(nm)) continue;
-        var arr = byEditor.groups[nm];
-        var hit = [];
-        for (var i2 = 0; i2 < arr.length; i2++) {
-          var s2 = epsMap[String(arr[i2])];
-          if (s2 === 'open' || s2 === 'rework') hit.push(arr[i2]);
-        }
-        if (hit.length) revByEditor[nm] = hit;
-      }
-    } catch (_) {}
     var rows = [];
     for (var name in byEditor.groups) {
       if (!byEditor.groups.hasOwnProperty(name)) continue;
-      var note = '';
-      if (revByEditor[name] && revByEditor[name].length) {
-        note = '<span class="ep-rev-bracket open" title="需要修改 ' + revByEditor[name].length + ' 集">(' + _compactRange(revByEditor[name]) + ')</span>';
-      }
-      rows.push('<div class="ep-person-row ' + (rowClass || '') + '" data-ed="' + htm(name) + '" data-proj="' + htm(projectName || '') + '" data-eps="' + byEditor.groups[name].join(',') + '"><span class="ep-person-name">' + htm(name) + '</span><span class="ep-person-range">' + _compactRange(byEditor.groups[name]) + note + '</span></div>');
+      rows.push('<div class="ep-person-row ' + (rowClass || '') + '" data-ed="' + htm(name) + '" data-proj="' + htm(projectName || '') + '" data-eps="' + byEditor.groups[name].join(',') + '"><span class="ep-person-name">' + htm(name) + '</span><span class="ep-person-range">' + _compactRange(byEditor.groups[name]) + '</span></div>');
     }
     if (byEditor.unassigned.length > 0) {
       rows.push('<div class="ep-person-row ' + (unassignedClass || 'ep-person-unassigned') + '"><span class="ep-person-name">未分配</span><span class="ep-person-range">' + _compactRange(byEditor.unassigned) + '</span></div>');
@@ -596,6 +576,15 @@ function _epDetailBlocksHtml(present, missing, plan, unnamed, projectName) {
     return html;
   }
 
+function episodeActions(name,status,tip=''){
+  const actions=[['ep-refresh','🔄 刷新进度'],['ep-deliverables','🎬 成片']];
+  if(status==='修改中')actions.push(['ep-revising','📝 修改预览']);
+  if(['待交付','交付中','已交付','已完成'].includes(status))actions.push(['ep-delivery','📦 交付预览']);
+  return '<div class="episode-actions">'+actions.map(([id,label])=>
+    `<button class="ep-detail-btn ${id==='ep-refresh'?'':'ep-deliv-btn'}" data-action="${id}" data-project="${htm(name)}" title="${htm(id==='ep-deliverables' && tip || label)}">${label}</button>`
+  ).join('')+'</div>';
+}
+
 function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     if (!data || !data.ok) {
       if (dbFallback) {
@@ -623,11 +612,11 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
           }
           var html = '<b>' + cur + '/' + total + ' 集</b> · 正在扫描文件确认输出情况...';
           if (personRows.length > 0) html += '<div class="ep-person-grid">' + personRows.join('') + '</div>';
-          html += '<div style="margin-top:8px"><button class="ep-detail-btn" data-action="ep-refresh" data-project="' + htm(projectName) + '" data-btn="null">🔄 刷新进度</button><button class="ep-detail-btn ep-deliv-btn" data-action="ep-deliverables" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#0071e3;color:#fff">🎬 成片</button>' + (customStatus === '修改中' ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-revising" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#ff9500;color:#fff">📝 修改预览</button>' : '') + ((customStatus === '待交付' || customStatus === '交付中' || customStatus === '已交付' || customStatus === '已完成') ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-delivery" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#34c759;color:#fff">📦 交付预览</button>' : '') + '</div>';
+          html += episodeActions(projectName,customStatus);
           return { className: 'ep-missing-summary', html: html };
         }
       }
-      return { className: 'ep-missing-summary', html: '' };
+      return { className: 'ep-missing-summary', html: '进度暂不可用'+episodeActions(projectName,customStatus) };
     }
     var total = data.total || 0;
     var missing = data.missing || [];
@@ -640,8 +629,8 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
       return { className: 'ep-missing-summary', html: '请先设置「总集数」，再点「统计」识别文件' };
     }
     if (missing.length === 0) {
-      var detailHint = ' <div style="margin-top:8px"><button class="ep-detail-btn" data-action="ep-refresh" data-project="' + htm(projectName) + '" data-btn="null">🔄 刷新进度</button><button class="ep-detail-btn ep-deliv-btn" data-action="ep-deliverables" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#0071e3;color:#fff">🎬 成片</button>' + (customStatus === '修改中' ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-revising" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#ff9500;color:#fff">📝 修改预览</button>' : '') + ((customStatus === '待交付' || customStatus === '交付中' || customStatus === '已交付' || customStatus === '已完成') ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-delivery" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#34c759;color:#fff">📦 交付预览</button>' : '') + '</div>';
-      var okDetailId = 'ep-missing-detail-' + projectName.replace(/[^a-zA-Z0-9_]/g, '_');
+      var detailHint=episodeActions(projectName,customStatus);
+      var okDetailId = 'ep-missing-detail-' + WB.projectKey(projectName);
       var okFoldLabel = '▼ 展开明细';
       return {
         className: 'ep-missing-summary ok',
@@ -680,12 +669,12 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     if (personLines.length) tipDetail += '：' + personLines.join('；');
     if (unnamed && unnamed.length) tipDetail += '。另有 ' + unnamed.length + ' 个文件未识别集号';
 
-    var detailBtn = '<div style="margin-top:8px"><button class="ep-detail-btn" data-action="ep-refresh" data-project="' + htm(projectName) + '" data-btn="null">🔄 刷新进度</button><button class="ep-detail-btn ep-deliv-btn" data-action="ep-deliverables" data-project="' + htm(projectName) + '" title="' + htm(tipDetail) + '" style="margin-left:6px;background:#0071e3;color:#fff">🎬 成片</button>' + (customStatus === '修改中' ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-revising" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#ff9500;color:#fff">📝 修改预览</button>' : '') + ((customStatus === '待交付' || customStatus === '交付中' || customStatus === '已交付' || customStatus === '已完成') ? '<button class="ep-detail-btn ep-deliv-btn" data-action="ep-delivery" data-project="' + htm(projectName) + '" style="margin-left:6px;background:#34c759;color:#fff">📦 交付预览</button>' : '') + '</div>';
+    var detailBtn=episodeActions(projectName,customStatus,tipDetail);
 
     // 明细：先已完成（绿），后缺集（红）
     var personDetailHtml = _epDetailBlocksHtml(present, missing, plan, unnamed, projectName);
     // 折叠：仅折叠明细，成片/刷新等按钮始终显示在折叠区域外，方便直接操作
-    var detailId = 'ep-missing-detail-' + projectName.replace(/[^a-zA-Z0-9_]/g, '_');
+    var detailId = 'ep-missing-detail-' + WB.projectKey(projectName);
     var foldBtnId = detailId + '-btn';
     var foldLabel = '▼ 展开明细';
     return {
@@ -699,7 +688,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
 
 // 明细展开/收起切换（defaultLabel 缺省为「▼ 展开明细」）
 function toggleEpMissingDetail(detailId, btn, defaultLabel){
-  var el = document.getElementById(detailId);
+  var el = btn?.closest('.card')?.querySelector('#'+detailId) || document.getElementById(detailId);
   if(!el) return;
   var show = el.style.display === 'none';
   el.style.display = show ? '' : 'none';
@@ -710,22 +699,22 @@ function toggleEpMissingDetail(detailId, btn, defaultLabel){
 
 function fetchEpisodeStatus(projectName, force) {
     var _url = '/api/project/' + encodeURIComponent(projectName) + '/episodes_status' + (force ? '?force=1' : '');
-    // 手动刷新必须绕过 pending 去重，否则可能复用旧请求
     if (!force && _episodeStatusPending[projectName]) return _episodeStatusPending[projectName];
-    var _p = api('GET', _url)
-      .then(function(data) {
-        if (data && data.ok) _episodeStatusCache[projectName] = data;
-        updateCardEpisodeSummary(projectName, data);
-        return data;
-      }).catch(function() {
-        updateCardEpisodeSummary(projectName, { ok: false });
-      }).then(function(data) {
-        if (!force) delete _episodeStatusPending[projectName];
-        return data;
-      });
-    if (!force) _episodeStatusPending[projectName] = _p;
-    return _p;
-  }
+    const request=api('GET',_url).catch(e=>({ok:false,message:e.message})).then(data=>{
+      if(_episodeStatusPending[projectName]!==request) return _episodeStatusPending[projectName] || {ok:false,message:'已发起新扫描'};
+      if(data?.ok){
+        _episodeStatusCache[projectName]=data;
+        updateCardEpisodeSummary(projectName,data);
+      }else if(!_episodeStatusCache[projectName]){
+        updateCardEpisodeSummary(projectName,{ok:false});
+      }
+      return data;
+    }).finally(()=>{
+      if(_episodeStatusPending[projectName]===request)delete _episodeStatusPending[projectName];
+    });
+    _episodeStatusPending[projectName]=request;
+    return request;
+}
 
 function updateCardEpisodeSummary(projectName, data) {
     var present = (data && data.present) ? data.present : [];
@@ -735,20 +724,24 @@ function updateCardEpisodeSummary(projectName, data) {
     var pending = (data && data.pending_count) || 0;   // 正在输出、还没写完的文件数
     
     // 1. 更新文字摘要
-    var selector = document.querySelector('.ep-missing-summary[data-ep-summary="' + projectName.replace(/"/g,'&quot;') + '"]');
+    const cards=document.querySelectorAll('.ep-missing-summary[data-ep-summary="'+CSS.escape(projectName)+'"]');
+    for (const selector of cards) {
+    var card = selector.closest('.card');
     if (selector) {
         var _p = (projects||[]).find(function(x){ return x.name===projectName; });
         var _cs = _p ? (_p.custom_status||'') : '';
         var result = buildEpSummaryHtml(data, projectName, null, _cs);
         if (result) {
+            const wasOpen=selector.querySelector('.ep-fold-btn')?.textContent.includes('收起');
             selector.className = result.className || selector.className;
             selector.innerHTML = result.html || '';
+            if(wasOpen)selector.querySelector('.ep-fold-btn')?.click();
         }
     }
     
     // 2. 更新进度条（用磁盘扫描的真实数据）
-    var progId = 'prog-' + projectName.replace(/[^a-zA-Z0-9_]/g,'_');
-    var progEl = document.getElementById(progId);
+    var progId = 'prog-' + WB.projectKey(projectName);
+    var progEl = card.querySelector('#'+progId);
     if (progEl && total > 0) {
         var pct = Math.round(current / total * 100);
         var fill = progEl.querySelector('.card-progress-fill');
@@ -765,10 +758,11 @@ function updateCardEpisodeSummary(projectName, data) {
     }
     
     // 3. 更新分集展开面板（如果已展开）
-    var panelId = 'ep-panel-' + projectName.replace(/[^a-zA-Z0-9_]/g,'_');
-    var panelEl = document.getElementById(panelId);
+    var panelId = 'ep-panel-' + WB.projectKey(projectName);
+    var panelEl = card.querySelector('#'+panelId);
     if (panelEl && panelEl.classList.contains('open')) {
-        panelEl.innerHTML = renderEpisodesGrid(projectName, data);
+        if(data?.ok) panelEl.innerHTML = renderEpisodesGrid(projectName, data);
+    }
     }
 }
 
@@ -989,15 +983,16 @@ async function loadAllEpisodeSummary(){
 
 // === 手动刷新单个项目 ===
 function refreshProjectStatus(name, btn, silent){
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ 扫描中...'; }
+  const originalLabel = btn && btn.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = '扫描中…'; }
   return fetchEpisodeStatus(name, true).then(function(data){
-    updateCardEpisodeSummary(name, data);
+    if(!data?.ok) throw new Error(data?.message || '未能获取分集进度');
     if (!silent) toast('✅ ' + name + ' 进度已刷新', 'success');
     return data;
   }).catch(function(err){
     if (!silent) toast('❌ 刷新失败: ' + err.message, 'error');
   }).finally(function(){
-    if (btn) { btn.disabled = false; btn.textContent = '🔄 刷新'; }
+    if (btn) { btn.disabled = false; btn.textContent = originalLabel; }
   });
 }
 
@@ -1017,61 +1012,40 @@ function _isGroupActiveSection(sec){
 // === 页面首次加载：只扫描"组内NAS进行中"的项目，其余按需加载 ===
 // 优化：视口懒加载——只扫描滚动到屏幕内的卡片（且只扫有分集数的进行中项目），
 // 滚动时增量补扫，避免一次并发扫描全部导致卡顿。可安全用于多次 re-render。
-let _episodeScanned = new Set();   // 已扫描/已排队的项目名
-let _episodeBusy = 0;
-let _episodeScanQueued = false;
-async function loadInitialEpisodeSummary(){
-  const targets = new Set();
-  if (allSections) {
-    for (const sec of allSections) {
-      if (!_isGroupActiveSection(sec)) continue;
-      for (const p of (sec.projects || [])) {
-        if (Number(p.total_episodes) > 0) targets.add(p.name);
-      }
+// 视口观察器只处理进入视区的卡片。折叠、分页、筛选时重绑，不逐帧遍历全部项目。
+let _episodeObserver, _episodeBusy=0;
+const _visibleEpisodes=new Set(), _episodeScanned=new Set();
+function drainEpisodeQueue(){
+  for(const node of _visibleEpisodes){
+    if(_episodeBusy>=3)break;
+    _visibleEpisodes.delete(node);
+    const name=node.dataset.projectName;
+    if(!node.isConnected || !node.getClientRects().length || _episodeScanned.has(name))continue;
+    _episodeScanned.add(name);
+    _episodeBusy++;
+    fetchEpisodeStatus(name).catch(()=>{}).finally(()=>{_episodeBusy--;drainEpisodeQueue()});
+  }
+}
+function observeEpisodeCards(){
+  if(!window._episodeTargets)return;
+  _visibleEpisodes.clear();
+  _episodeObserver?.disconnect();
+  _episodeObserver=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      if(entry.isIntersecting)_visibleEpisodes.add(entry.target);
+      else _visibleEpisodes.delete(entry.target);
     }
+    drainEpisodeQueue();
+  },{rootMargin:'140px 0px'});
+  for(const node of document.querySelectorAll('#projectGrid [data-project-name]')){
+    if(window._episodeTargets.has(node.dataset.projectName))_episodeObserver.observe(node);
   }
-  _episodeScanned = new Set(); // 重新扫描时清空
-  window._episodeTargets = targets;
-
-  const scanInView = function(){
-    if (_episodeScanQueued) return;
-    _episodeScanQueued = true;
-    setTimeout(function(){
-      _episodeScanQueued = false;
-      if (_episodeBusy >= 3) return;
-      let found = false;
-      document.querySelectorAll('.card').forEach(function(card){
-        if (_episodeBusy >= 3) return;
-        const el = card.querySelector('[data-project-name]');
-        const name = el ? el.getAttribute('data-project-name') : null;
-        if (!name) return;
-        const r = card.getBoundingClientRect();
-        if (r.bottom < -100 || r.top > window.innerHeight + 100) return; // 不在视口
-        if (!window._episodeTargets.has(name)) return;
-        if (_episodeScanned.has(name)) return;
-        _episodeScanned.add(name);
-        found = true;
-        _episodeBusy++;
-        fetchEpisodeStatus(name).then(function(d){
-          if (d && d.ok) updateCardEpisodeSummary(name, d);
-        }).catch(function(){}).finally(function(){
-          _episodeBusy--;
-          scanInView();
-        });
-      });
-    }, 60);
-  };
-
-  // 绑定滚动/尺寸变化触发（去重）
-  if (!window._episodeLazyBound) {
-    window._episodeLazyBound = true;
-    const onScroll = function(){ scanInView(); };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
-  }
-  scanInView();
-  setTimeout(scanInView, 800);
-  setTimeout(scanInView, 2000);
+}
+async function loadInitialEpisodeSummary(){
+  window._episodeTargets=new Set((allSections||[]).filter(_isGroupActiveSection)
+    .flatMap(s=>s.projects||[]).filter(p=>Number(p.total_episodes)>0).map(p=>p.name));
+  _episodeScanned.clear();
+  observeEpisodeCards();
 }
 
 // === 全项目进度刷新（自动 + 手动共用）===

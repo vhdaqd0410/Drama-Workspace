@@ -441,7 +441,7 @@ class Database:
 
     @staticmethod
     def extract_department(source_root):
-        """从 source_root 路径中提取部门名。
+        r"""从 source_root 路径中提取部门名。
         N:\AI漫剧二部中转              → AI漫剧二部
         N:\AI漫剧一部中转\AI漫剧一部海外 → AI漫剧一部海外
         N:\AI漫剧九部中转\海外          → AI漫剧九部海外
@@ -567,6 +567,28 @@ class Database:
                 f"UPDATE projects SET {fields} WHERE name=?", values
             )
         _notify_projects_changed()
+
+    def finish_material_sync(self, name, now):
+        """同步完成时只补尚未填写的工作流字段，避免用复制前的记录覆盖人工操作。"""
+        with self.get_conn() as conn:
+            conn.execute("""
+                UPDATE projects SET sync_status='synced', sync_progress='', last_synced_at=?,
+                  project_month=CASE WHEN TRIM(COALESCE(project_month,''))='' THEN ? ELSE project_month END,
+                  status_changed_at=CASE WHEN TRIM(COALESCE(custom_status,'')) IN ('','待同步')
+                                         THEN ? ELSE status_changed_at END,
+                  custom_status=CASE WHEN TRIM(COALESCE(custom_status,'')) IN ('','待同步')
+                                     THEN '分集中' ELSE custom_status END
+                WHERE name=?""", (now, now[:7], now, name))
+        _notify_projects_changed()
+
+    def fill_missing_episode_total(self, name, detected):
+        with self.get_conn() as conn:
+            changed = conn.execute(
+                "UPDATE projects SET total_episodes=? WHERE name=? AND COALESCE(total_episodes,0)=0",
+                (detected, name)).rowcount
+        if changed:
+            _notify_projects_changed()
+        return bool(changed)
 
     def set_episodes(self, name, total, current):
         with self.get_conn() as conn:

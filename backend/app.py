@@ -104,22 +104,13 @@ if not _API_SECRET:
 
 # 免鉴权白名单：页面 + 静态资源 + 内部轮询 + 文件流式端点
 # video/img 原生请求不走 fetch，无法自动带 key；服务已绑 127.0.0.1，外部无法直连
-_PUBLIC_ROUTES = {"/", "/health", "/api/health", "/api/status", "/favicon.ico", "/me"}
-_PUBLIC_PREFIXES = ("/static/", "/api/_self/", "/api/preview/", "/api/thumbnail/", "/api/thumbnail", "/api/frame/", "/api/file_stream/", "/api/sse", "/api/revisions/my/", "/api/revisions/editors")
+_PUBLIC_ROUTES = {"/", "/health", "/api/health", "/api/status", "/favicon.ico"}
+_PUBLIC_PREFIXES = ("/static/", "/api/_self/", "/api/preview/", "/api/thumbnail/", "/api/thumbnail", "/api/frame/", "/api/file_stream/", "/api/sse")
 
 @app.before_request
 def _auth_gate():
     path = request.path
     if path in _PUBLIC_ROUTES or path.startswith(_PUBLIC_PREFIXES):
-        return None
-    # 剪辑师在 /me 页要能自己标记已改完，这些人没有 API key
-    if path.startswith("/api/revisions/") and (
-            path.endswith("/submit") or path.endswith("/rework")
-            or path.endswith("/reopen")):
-        return None
-    if path == "/api/revisions/host":
-        return None
-    if path == "/api/revisions/login":
         return None
     # 页面本身放行（index.html 直接访问）
     if request.endpoint == "index":
@@ -221,7 +212,7 @@ def api_projects():
             enriched = sync_engine.get_projects_enriched()
     except Exception as e:
         app.logger.error(f'get_projects_enriched failed: {e}')
-        enriched = {'production': [], 'group_all': [], 'group_completed': []}
+        return jsonify(ok=False, message="项目列表读取失败，请检查 NAS 连接后重试"), 503
 
     production = enriched.get('production', [])
     group_all = enriched.get('group_all', [])
@@ -290,6 +281,7 @@ def api_projects():
     })
 
     # Step 3: 同时放 flat 格式供 adapter 读取
+    result['group_unavailable'] = enriched.get('group_unavailable', False)
     result['production'] = production
     result['group_all'] = group_all
     result['group_completed'] = group_completed
@@ -321,6 +313,8 @@ def api_projects_mobile():
     """
     # 复用桌面端完整数据，再裁剪字段
     full = api_projects()
+    if isinstance(full, tuple):
+        return full
     if not full or not full.is_json:
         return jsonify({"ok": False, "message": "加载失败"}), 500
     d = full.get_json()
@@ -344,6 +338,7 @@ def api_projects_mobile():
         "ok": True,
         "sections": sections,
         "total": d.get("total"),
+        "group_unavailable": d.get("group_unavailable", False),
         "overview_stats": d.get("overview_stats"),
     })
 
@@ -351,8 +346,18 @@ def api_projects_mobile():
 
 @app.route("/api/sync/<path:project_name>", methods=["POST"])
 def api_sync(project_name):
-    _bg(sync_engine.sync_project, project_name)
-    return jsonify({"ok": True, "message": "同步已启动"})
+    if not sync_engine.db.get_project(project_name):
+        return jsonify(ok=False, message="项目不存在"), 404
+    beat = sync_engine.reserve_sync(project_name)
+    if not beat:
+        return jsonify(ok=True, message="同步已在进行中", active=True)
+    try:
+        _bg(sync_engine.sync_project, project_name, beat)
+    except RuntimeError:
+        with sync_engine._lock:
+            sync_engine._sync_heartbeat.pop(project_name, None)
+        return jsonify(ok=False, message="同步线程启动失败"), 503
+    return jsonify(ok=True, message="同步已启动")
 
 
 @app.route("/api/sync_status/<path:project_name>", methods=["GET"])
@@ -364,27 +369,24 @@ def api_sync_status(project_name):
     这里直接把它收回 pending，避免前端永远等下去。
     """
     try:
-        proj = sync_engine.db.get_project(project_name) or {}
-        st = (proj.get("sync_status") or "").strip()
-        hb = None
-        try:
-            hb = (sync_engine._sync_heartbeat or {}).get(project_name)
-        except Exception:
-            hb = None
-        alive = bool(hb)
-
-        # 幽灵 syncing：库里说在同步，但进程里根本没有这个任务
-        if st == "syncing" and not alive:
-            try:
+        # 在同一把锁下获取数据库状态和心跳，避免刚完成的任务被误判为中断。
+        with sync_engine._lock:
+            proj = sync_engine.db.get_project(project_name)
+            if not proj:
+                return jsonify(ok=False, message="项目不存在"), 404
+            st = (proj.get("sync_status") or "").strip()
+            hb = sync_engine._sync_heartbeat.get(project_name)
+            alive = bool(hb)
+            if hb and hb.get("starting"):
+                st, proj["sync_progress"] = "syncing", "准备同步…"
+            elif st == "syncing" and not alive:
+                proj["sync_progress"] = "上次同步被中断，请重新同步"
                 sync_engine.db.update_project_status(
-                    project_name, sync_status="pending",
-                    sync_progress="上次同步被中断，请重新同步")
+                    project_name, sync_status="pending", sync_progress=proj["sync_progress"])
                 sync_engine.db.add_sync_log(
                     project_name, "同步中断恢复", "production->group",
                     status="error", message="未发现活跃同步任务，状态已重置")
                 st = "pending"
-            except Exception:
-                pass
 
         return jsonify({
             "ok": True,
@@ -440,13 +442,24 @@ def api_deliver_batch(project_name):
     if not file_names:
         return jsonify({"ok": False, "message": "未选择文件"})
 
-    if mode == "revising":
-        rev_folder = subpath.replace("/", "\\") if subpath else None
-        _bg(sync_engine.deliver_revision_batch, project_name, file_names, rev_folder)
-        return jsonify({"ok": True, "message": "修改回传已启动 (" + str(len(file_names)) + " 个)", "total": len(file_names)})
-    else:
-        _bg(sync_engine.deliver_files_batch, project_name, file_names)
-        return jsonify({"ok": True, "message": "批量回传已启动", "total": len(file_names)})
+    if not isinstance(file_names, list) or not all(isinstance(n, str) and n for n in file_names):
+        return jsonify(ok=False, message="文件列表无效"), 400
+    if mode not in ("editing", "revising") or not isinstance(subpath, str):
+        return jsonify(ok=False, message="回传类型或目录无效"), 400
+    return _start_selected_batch(project_name, file_names, mode, subpath)
+
+
+def _start_selected_batch(project_name, file_names, mode, subpath, folders=False):
+    job = sync_engine.reserve_batch(project_name, len(file_names), mode, subpath)
+    if job is None:
+        return jsonify(ok=False, message="已有回传任务在进行中")
+    job["folders"] = folders
+    try:
+        _bg(sync_engine.run_reserved_batch, project_name, file_names, job)
+    except RuntimeError as exc:
+        sync_engine.fail_reserved_batch(job, str(exc))
+        return jsonify(ok=False, message="回传线程启动失败"), 503
+    return jsonify(ok=True, message="批量回传已启动", total=len(file_names), batch_id=job["batch_id"])
 
 
 @app.route("/api/output_files/<path:project_name>")
@@ -476,15 +489,10 @@ def api_deliver_folder(project_name):
     if mode == "delivery":
         rows = sync_engine.deliver_delivery_folders_batch(project_name, folder_names)
         return jsonify(ok=all(r["ok"] for r in rows), message=rows[0]["message"],
-                       total=len(rows), results=rows)
-    else:
-        if len(folder_names) == 1:
-            ok, msg = sync_engine.deliver_revision_folder(project_name, folder_names[0])
-            return jsonify({"ok": ok, "message": msg})
-        else:
-            _bg(sync_engine.deliver_revision_folders_batch, project_name, folder_names)
-            return jsonify({"ok": True, "message": "文件夹回传已启动 (" + str(len(folder_names)) + " 个)", "total": len(folder_names)})
-
+                       total=len(rows), results=rows, batch_id=rows[0].get("batch_id"))
+    if mode != "revising":
+        return jsonify(ok=False, message="回传类型无效"), 400
+    return _start_selected_batch(project_name, folder_names, mode, "", folders=True)
 
 
 _VIDEO_EXTS = {'.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.flv', '.ts', '.m2ts', '.wmv', '.rmvb', '.rm', '.3gp'}
@@ -1555,26 +1563,14 @@ def api_check_on_group(project_name):
                 on_group = True
                 group_path = cand
                 break
-        if on_group and proj:
-            # 更新状态失败不影响“是否在组盘”的判定结果
-            try:
-                if hasattr(sync_engine.db, "update_project"):
-                    sync_engine.db.update_project(project_name, {
-                        "sync_status": "synced",
-                        "last_synced_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    })
-                else:
-                    sync_engine.db.update_project_status(
-                        project_name, sync_status="synced")
-            except Exception as _ue:
-                logger.warning("check_on_group 状态更新失败 %s: %s", project_name, _ue)
-        return jsonify({
-            "ok": True,
-            "name": project_name,
-            "on_group": on_group,
-            "group_path": group_path,
-            "was_updated": on_group,
-        })
+        # 仅检查目录是否存在。同步中的临时目录和中断残留都不能证明复制已完成。
+        with sync_engine._lock:
+            active = project_name in sync_engine._sync_heartbeat
+        retry = bool(proj and proj.get("sync_status") == "pending" and
+                     re.search(r"失败|中断", proj.get("sync_progress") or ""))
+        return jsonify(ok=True, name=project_name, on_group=on_group,
+                       group_path=group_path, was_updated=False, active=active,
+                       retry=retry and not active and group_path == candidates[0])
     except Exception as e:
         logger.exception("check_on_group 失败: %s", project_name)
         return jsonify({"ok": False, "message": str(e)}), 500
@@ -1907,7 +1903,7 @@ except ImportError as e:
 
 try:
     from bulk_api import register_routes as _register_bulk
-    _register_bulk(app, db)
+    _register_bulk(app, db, sync_engine)
     print("[OK] bulk_api 已注册")
 except ImportError as e:
     print("[WARN] bulk_api 未加载:", e)
@@ -1960,15 +1956,6 @@ try:
     print("[OK] schedule_api(排期/剪辑师/离线) 已注册")
 except ImportError as e:
     print("[WARN] schedule_api(排期/剪辑师/离线) 未加载:", e)
-
-try:
-    from revision_routes import register_routes as _register_revisions
-    _register_revisions(app, db)
-    print("[OK] revisions(修改追踪) 已注册")
-except ImportError as e:
-    print("[WARN] revisions(修改追踪) 未加载:", e)
-except Exception as e:
-    print("[WARN] revisions(修改追踪) 注册失败:", e)
 
 _isolated = os.path.isfile(os.path.join(_BASE, ".drama-dev"))
 if not _isolated:

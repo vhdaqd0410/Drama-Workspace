@@ -256,3 +256,32 @@ def test_archive_outside_root_blocked(engine, tmp_path):
     engine.db.upsert_project("demo", "", str(source))
     assert not engine._move_to_completed("demo")[0]
     assert source.exists()
+
+
+def test_publication_retries_busy_directory_without_overwrite(tmp_path, monkeypatch):
+    src, dst = tmp_path / "stage", tmp_path / "new.extra"
+    src.mkdir()
+    original = Path.rename
+    calls = []
+
+    def busy_once(path, target):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError("busy")
+        return original(path, target)
+    monkeypatch.setattr(Path, "rename", busy_once)
+    bs._publish_new(src, dst)
+    assert dst.is_dir() and len(calls) == 2
+    src.mkdir()
+    with pytest.raises(FileExistsError):
+        bs._publish_new(src, dst)
+    assert src.is_dir() and dst.is_dir() and len(calls) == 2
+
+
+def test_persistent_publication_failure_is_visible(tmp_path, monkeypatch):
+    def fail(path, target):
+        raise PermissionError("locked")
+    monkeypatch.setattr(Path, "rename", fail)
+    monkeypatch.setattr(bs.time, "sleep", lambda n: None)
+    with pytest.raises(PermissionError):
+        bs._publish_new(tmp_path / "stage", tmp_path / "new.db")

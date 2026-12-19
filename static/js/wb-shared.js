@@ -11,6 +11,36 @@
 (function(){
   var WB = window.WB || (window.WB = {});
 
+  // 每个 Unicode 字符对应唯一片段，避免同长度中文剧名共享 DOM 标识。
+  WB.projectKey = name => String(name).replace(/[^a-zA-Z0-9]/gu,
+    ch => '_' + ch.codePointAt(0).toString(16) + '_');
+
+  // 仅在同一批次的所有文件都已校验后通知成功。轮询不触发项目列表扫盘。
+  WB.watchBatch = function(name, id, progress, complete, fail){
+    let stopped=false, timer, failures=0;
+    const stop=()=>{stopped=true;clearTimeout(timer);};
+    async function poll(){
+      let task;
+      try{
+        const result=await api('GET','/api/deliver_status/'+encodeURIComponent(name));
+        task=result?.task;
+        failures=0;
+      }catch(e){
+        if(stopped)return;
+        if(++failures<5){timer=setTimeout(poll,2000);return;}
+        return fail('无法确认回传结果，请在任务中心核对');
+      }
+      if(stopped)return;
+      if(!id || task?.batch_id!==id)return fail('本次回传状态已不可用，请核对任务记录');
+      progress(task);
+      if(task.status==='done' && task.current===task.total && task.total>0)return complete(task);
+      if(!['starting','running'].includes(task.status))return fail(task.message||'回传未完成');
+      timer=setTimeout(poll,1200);
+    }
+    timer=setTimeout(poll,300);
+    return stop;
+  };
+
   // ===== 转义工具（统一口径，最安全：含反引号） =====
   function escHtml(s){
     if(s === undefined || s === null) return '';
