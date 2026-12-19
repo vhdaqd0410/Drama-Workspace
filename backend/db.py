@@ -542,6 +542,32 @@ class Database:
                 "UPDATE projects SET %s WHERE name=?" % ", ".join(sets), vals)
         _notify_projects_changed()
 
+    # 不覆盖 Excel 交期。保留首次送审证据，支持回退、复审和旧版的状态日志。
+    _REVIEW_EVENT = """(action='初版交付' OR
+        (action='状态变更' AND REPLACE(detail,' ','')='剪辑中->审核中'))"""
+
+    def record_first_review(self, conn, names):
+        """与状态 UPDATE 在同一事务中执行，仅剪辑中首次进入审核中时插入。"""
+        if not names:
+            return
+        slots = ",".join("?" for _ in names)
+        conn.execute(f"""INSERT INTO audit_logs(project_name,action,detail)
+            SELECT p.name,'初版交付','首次送审' FROM projects p
+            WHERE p.name IN ({slots}) AND p.custom_status='剪辑中'
+            AND NOT EXISTS (SELECT 1 FROM audit_logs
+                WHERE project_name=p.name AND created_at>=p.created_at AND {self._REVIEW_EVENT})""", names)
+
+    def first_review_dates(self):
+        """一次查全部项目的首次送审日期，含旧版手动提审及成功的自动初版回传。"""
+        with self.get_conn() as conn:
+            rows = conn.execute(f"""SELECT e.project_name, substr(min(e.created_at),1,10)
+                FROM (SELECT project_name,created_at FROM audit_logs WHERE {self._REVIEW_EVENT}
+                      UNION ALL SELECT project_name,created_at FROM sync_logs
+                      WHERE action='初版交付完成' AND status='success') e
+                JOIN projects p ON p.name=e.project_name AND e.created_at>=p.created_at
+                GROUP BY e.project_name""").fetchall()
+        return dict(rows)
+
     def update_project_status(self, name, **kwargs):
         if not kwargs:
             return
@@ -563,6 +589,8 @@ class Database:
         fields = ", ".join(f"{k}=?" for k in kwargs)
         values = list(kwargs.values()) + [name]
         with self.get_conn() as conn:
+            if kwargs.get("custom_status") == "审核中":
+                self.record_first_review(conn, [name])
             conn.execute(
                 f"UPDATE projects SET {fields} WHERE name=?", values
             )
@@ -1155,8 +1183,11 @@ class Database:
             with self.get_conn() as conn:
                 for t in tables:
                     try:
+                        keep = {"audit_logs": self._REVIEW_EVENT,
+                                "sync_logs": "(action='初版交付完成' AND status='success')"}.get(t)
+                        condition = " AND NOT COALESCE(" + keep + ",0)" if keep else ""
                         cur = conn.execute(
-                            "DELETE FROM %s WHERE created_at < ?" % t, (cutoff,))
+                            "DELETE FROM %s WHERE created_at < ?" % t + condition, (cutoff,))
                         total += cur.rowcount
                     except Exception:
                         pass

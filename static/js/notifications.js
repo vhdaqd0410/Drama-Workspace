@@ -120,16 +120,16 @@ function renderNotifBody(body){
     history=html+'</div>'; html=banner;
   }
 
-  html += notifGroup('⚠️ 逾期交付 ('+ (d.today||'') +')', '#c5221f', d.overdue, function(p){
+  html += notifGroup('⚠️ 初版逾期 ('+ (d.today||'') +')', '#c5221f', d.overdue, function(p){
     return notifRow('<b>'+escHtml(p.name)+'</b> <span style="color:#c5221f;font-size:11px;margin-left:6px">逾期 '+escHtml(p.date)+'</span>'+(p.department?'<div style="font-size:11px;color:#86868b">'+escHtml(p.department)+'</div>':''), p.name,
       '<button class="btn btn-sm" onclick="notifReschedule(\''+jsq(p.name||'')+'\',\''+jsq(p.date)+'\')">🗓 改期</button>'
       +'<button class="btn btn-sm" onclick="notifDismiss(\'overdue:'+jsq(p.name||'')+'\')">今天忽略</button>');
   });
-  html += notifGroup('✅ 今日交付', '#137333', d.today_deliver, function(p){
+  html += notifGroup('今日待交初版', '#137333', d.today_deliver, function(p){
     return notifRow('<b>'+escHtml(p.name)+'</b>'+(p.department?'<div style="font-size:11px;color:#86868b">'+escHtml(p.department)+'</div>':''), p.name,
       '<button class="btn btn-sm" onclick="notifDismiss(\'today_deliver:'+jsq(p.name||'')+'\')">今天忽略</button>');
   });
-  html += notifGroup('⏳ 即将交付 (3天内)', '#ff9f0a', d.upcoming, function(p){
+  html += notifGroup('初版待交 (3天内)', '#ff9f0a', d.upcoming, function(p){
     return notifRow('<b>'+escHtml(p.name)+'</b> <span style="font-size:11px;color:#ff9f0a;margin-left:6px">'+escHtml(p.date)+'</span>'+(p.department?'<div style="font-size:11px;color:#86868b">'+escHtml(p.department)+'</div>':''), p.name,
       '<button class="btn btn-sm" onclick="notifReschedule(\''+jsq(p.name||'')+'\',\''+jsq(p.date)+'\')">🗓 改期</button>'
       +'<button class="btn btn-sm" onclick="notifDismiss(\'upcoming:'+jsq(p.name||'')+'\')">今天忽略</button>');

@@ -80,8 +80,10 @@ def register_routes(app, db, engine=None, qa_engine=None):
         try:
             with db.get_conn() as conn:
                 placeholders = ",".join(["?"] * len(names))
+                if status == "审核中":
+                    db.record_first_review(conn, names)
                 cursor = conn.execute(
-                    f"UPDATE projects SET custom_status=? WHERE name IN ({placeholders})",
+                    f"UPDATE projects SET custom_status=?, status_changed_at=datetime('now','localtime') WHERE name IN ({placeholders})",
                     [status] + list(names),
                 )
             # 审计：批量改状态

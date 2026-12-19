@@ -3,7 +3,7 @@ let activityVersion=0;
 async function loadActivityTab(silent=false){
   const el = $('activityContent'), id=++activityVersion;
   if(!el) return;
-  if(!el.querySelector('#actSearch')) el.innerHTML='<p class="wb-empty">读取任务中…</p>';
+  if(!el.querySelector('#actSearch')) el.innerHTML=reportSkeleton('activity');
   try{
     const [data,notices]=await Promise.all([api('GET','/api/activity_log?limit=200'),loadNotifications()]);
     if(id!==activityVersion || !el.isConnected) return;
@@ -13,8 +13,10 @@ async function loadActivityTab(silent=false){
     el.innerHTML=renderTaskSummary(data,notices||{})+_renderActivityHTML(data);
     for(const [key,val] of saved) if($(key)) $(key).value=val;
     _bindActivityFilters();_filterActivity();
+    return notices?.ok!==false;
   }catch(e){
     if(id===activityVersion && !silent) el.innerHTML='<p class="wb-empty">'+escHtml(e.message)+' <button class="btn" onclick="loadActivityTab()">重试</button></p>';
+    return false;
   }
 }
 function wbProjectLink(name){
@@ -129,12 +131,12 @@ function _filterActivity(){
 }
 
 /* ============ 月度报告 Tab ============ */
+let reportPage='overview', reportEpoch=0, commissionData=null;
+const reportViews={overview:'monthOverview',pay:'commissionBoard',people:'personCardsBoard'};
 async function loadReportTab(){
   const el = document.getElementById('reportContent');
   if(!el) return;
   const previous=$('reportMonth')?.value;
-  const now = new Date();
-  const curMonth = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
   const html = `
   <div style="display:flex;gap:10px;margin-bottom:16px;align-items:center;flex-wrap:wrap">
     <label style="color:var(--text-sec)">📅 选择月份</label>
@@ -142,191 +144,167 @@ async function loadReportTab(){
       ${_monthOptions()}
     </select>
 
-    <button class="btn btn-sm" id="btnCommission" onclick="showCommissionReport()" style="background:#af52de;color:#fff" title="从分集数据计算本月每人绩效与提成">💰 提成/绩效</button>
-    <button class="btn btn-sm" id="btnPersonCards" onclick="showPersonCards()" style="background:#0071e3;color:#fff" title="年度每人工作量卡片与趋势">👥 个人卡片</button>
+    <div class="month-nav" role="group" aria-label="月报视图">
+      <button data-view="overview" onclick="showMonthView('overview')">月报概览</button>
+      <button data-view="pay" id="btnCommission" onclick="showCommissionReport()">提成 / 绩效</button>
+      <button data-view="people" id="btnPersonCards" onclick="showPersonCards()">个人卡片</button>
+    </div>
+    <button class="btn btn-sm" onclick="openInsightsDialog()" title="跨月统计和交付日历">数据洞察</button>
+    <button class="btn btn-sm" onclick="_downloadExcel()">下载 Excel</button>
+    <div class="month-actions wb-tools">
     <button class="btn btn-sm" onclick="exportCommissionReport()" style="background:#ff9500;color:#fff" title="按分集数据生成月度最终提成表（Excel）">📊 生成提成表</button>
     <button class="btn btn-sm" onclick="openCustomProjects()" style="background:#5e5ce6;color:#fff" title="给剪辑补录不在工作台的项目（只算个人提成，不计组长部数）">➕ 自定义项目</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-sec);cursor:pointer" title="仅当月卡前（一卡剪辑）规则有变动时勾选，勾选后卡前提成构成整格标黄">
       <input type="checkbox" id="chkCardRuleChanged" style="width:15px;height:15px"> 本月卡前规则变动（标黄）
     </label>
-    <button class="btn btn-sm" onclick="openInsightsDialog()" title="跨月统计、状态和交付日历">数据洞察</button>
-    <button class="btn btn-sm" onclick="_downloadExcel()" style="background:#34c759;color:#fff">📥 下载 Excel</button>
+    </div>
   </div>
-  <div id="monthSummary"></div>
-  <div id="reportWorkloadBoard" style="margin-bottom:20px"></div>
-  <div id="commissionBoard" style="margin-bottom:20px"></div>
-  <div id="personCardsBoard" style="margin-bottom:20px"></div>
-  <div id="reportBody">正在加载...</div>`;
+  <section id="monthOverview">
+    <div id="monthSummary"></div>
+    <div id="reportWorkloadBoard" style="margin-bottom:20px"></div>
+    <div id="reportBody"></div>
+  </section>
+  <section id="commissionBoard" hidden></section>
+  <section id="personCardsBoard" hidden></section>`;
   el.innerHTML = html;
   if(previous) $('reportMonth').value=previous;
-  reportChangeMonth();
+  return showMonthView('overview');
 }
-function reportChangeMonth(){
-  _loadReportData();
-  for(const id of ['commissionBoard','personCardsBoard']) if($(id)) $(id).replaceChildren();
-  _setActiveBtn('');
-  if($('reportWorkloadBoard')) $('reportWorkloadBoard').replaceChildren();
-  if(typeof renderWorkloadBoard==='function') renderWorkloadBoard('reportWorkloadBoard');
-}
+function reportChangeMonth(){return showMonthView(reportPage);}
+function showCommissionReport(){return showMonthView('pay');}
+function showPersonCards(){return showMonthView('people');}
 
-// 按钮反馈：高亮当前视图按钮 + 显示加载态
-function _setActiveBtn(activeId){
-  ['btnCommission','btnPersonCards'].forEach(function(id){
-    const b = document.getElementById(id);
-    if(!b) return;
-    if(id === activeId){ b.style.outline = '2px solid #fff'; b.style.boxShadow = '0 0 0 3px rgba(0,0,0,.25)'; b.style.transform='scale(1.04)'; }
-    else { b.style.outline = ''; b.style.boxShadow = ''; b.style.transform=''; }
-  });
-}
-function _btnLoading(id, on){
-  const b = document.getElementById(id);
-  if(!b) return;
-  const txt = id === 'btnCommission' ? '💰 提成/绩效' : '👥 个人卡片';
-  if(on){ b.dataset.orig = b.innerHTML; b.innerHTML = txt + ' ⏳'; b.disabled = true; }
-  else { b.innerHTML = b.dataset.orig || txt; b.disabled = false; b.dataset.orig=''; }
-}
-
-// 个人工作量卡片（功能2）：年度逐月集数 + 角色 + 汇总 + 趋势
-async function showPersonCards(){
-  _setActiveBtn('btnPersonCards');
-  _btnLoading('btnPersonCards', true);
-  await _loadPersonCards();
-  _btnLoading('btnPersonCards', false);
-}
 async function _loadPersonCards(){
-  const el = document.getElementById('personCardsBoard');
-  if(!el) return;
-  el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-sec)">👥 正在加载个人卡片...</div>';
+  const month=$('reportMonth').value;
+  const params=new URLSearchParams({month,year:month.slice(0,4)});
+  return api('GET','/api/commission/person_cards?'+params);
+}
+
+function reportSkeleton(view){
+  const line=wbSkeletonLine;
+  if(view==='people') return '<div class="person-grid">'+
+    `<div class="wb-sheet wb-sk-row">${line('43%',18)}${line('68%')}${line('100%',6)}</div>`.repeat(6)+'</div>';
+  return wbSkeletonMetrics(4)+'<div class="wb-sheet">'+
+    `<div class="wb-sk-row wb-tools">${line('18%')}${line('32%')}${line('13%')}${line('16%')}</div>`.repeat(5)+'</div>';
+}
+
+async function showMonthView(page){
+  const seq=++reportEpoch, month=$('reportMonth').value;
+  reportPage=page;
+  commissionData=null;
+  const panel=$(reportViews[page]);
+  for(const [key,id] of Object.entries(reportViews)) $(id).hidden=key!==page;
+  for(const b of document.querySelectorAll('.month-nav [data-view]')){
+    b.setAttribute('aria-pressed',String(b.dataset.view===page));
+    b.removeAttribute('aria-busy');
+  }
+  const selected=document.querySelector('.month-nav [aria-pressed=true]');
+  selected.setAttribute('aria-busy','true');
+  panel.setAttribute('aria-busy','true');
+  const valid=()=>seq===reportEpoch && panel.isConnected && $('reportMonth')?.value===month;
   try{
-    // 跟随月度报告页选中的月份（默认当前月）
-    const monthSel = document.getElementById('reportMonth');
-    const month = monthSel ? (monthSel.value || '') : '';
-    let url = '/api/commission/person_cards';
-    const qs = [];
-    if(month){ qs.push('month=' + encodeURIComponent(month)); qs.push('year=' + encodeURIComponent(month.slice(0,4))); }
-    if(qs.length) url += '?' + qs.join('&');
-    const d = await api('GET', url);
-    if($('reportMonth')?.value!==month) return;
-    if(!d || !d.ok){ el.innerHTML = '<div style="color:var(--red);padding:12px">'+escHtml(d?.message||'加载失败')+'</div>'; return; }
-    const cards = d.cards || [];
-    const focusMonth = d.month || month || '';
-    if(!cards.length){ el.innerHTML = '<div style="color:var(--text-sec);padding:20px;text-align:center">'+(focusMonth?escHtml(focusMonth):escHtml(d.year))+' 暂无分集数据</div>'; return; }
-    // 若指定了月份，就只展示该月；否则展示全年 12 个月
-    const months = focusMonth ? [focusMonth] : ['01','02','03','04','05','06','07','08','09','10','11','12'].map(m=>d.year+'-'+m);
-    const maxTotal = Math.max(...cards.map(c=>c.annual_total), 1);
-    let html = '<div style="background:#fff;border:1px solid var(--border,#e5e5ea);border-radius:12px;padding:14px">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
-      + '<h4 style="margin:0;font-size:14px">👥 个人工作量卡片（'+(focusMonth?escHtml(focusMonth)+' 月 · ':escHtml(d.year)+' 年 · ')+cards.length+' 人）</h4>'
-      + '<span style="font-size:11px;color:var(--text-sec)">点击上方按钮即可刷新 · 数据实时来自分集</span>'
-      + '</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px">';
-    cards.forEach(c => {
-      const barW = Math.round(c.annual_total/maxTotal*100);
-      const monthCells = months.map(m => {
-        const v = c.monthly[m] || 0;
-        return '<div style="flex:1;text-align:center"><div style="font-size:10px;color:var(--text-sec)">'+m.slice(5)+'</div>'
-          + '<div style="font-size:11px;font-weight:600">'+(v||'·')+'</div></div>';
-      }).join('');
-      html += '<div style="border:1px solid var(--border,#e5e5ea);border-radius:10px;padding:10px">'
-        + '<div style="display:flex;justify-content:space-between;align-items:center">'
-        + '<span style="font-weight:700;font-size:14px">'+escHtml(c.name)+'</span>'
-        + '<span style="font-size:11px;color:var(--text-sec)">'+escHtml(c.role)+'</span></div>'
-        + '<div style="font-size:11px;color:var(--text-sec);margin:6px 0">'+(focusMonth?'本月 <b style="color:#0071e3">'+c.annual_total+'</b> 集':'年度 <b style="color:#0071e3">'+c.annual_total+'</b> 集 · 参与 '+c.month_count+' 个月 · 峰值 <b>'+c.best_eps+'</b> 集('+escHtml(c.best_month||'—')+')')+'</div>'
-        + '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'
-        + '<div style="flex:1;height:8px;background:#f0f2f5;border-radius:4px;overflow:hidden"><div style="width:'+barW+'%;height:100%;background:linear-gradient(90deg,#5ac8fa,#0071e3);border-radius:4px"></div></div>'
-        + '</div>'
-        + '<div style="display:flex;gap:2px;margin-top:6px">'+monthCells+'</div>'
-        + '</div>';
-    });
-    html += '</div></div>';
-    el.innerHTML = html;
-  }catch(e){
-    el.innerHTML = '<div style="color:var(--red);padding:12px">加载失败: '+escHtml(e.message)+'</div>';
+    if(page==='overview'){
+      $('reportWorkloadBoard').replaceChildren();
+      const results=await Promise.all([_loadReportData(),renderWorkloadBoard('reportWorkloadBoard',month)]);
+      return results.every(x=>x!==false);
+    }
+    panel.innerHTML=reportSkeleton(page);
+    const data=await (page==='people'?_loadPersonCards():
+      api('GET','/api/commission/monthly?month='+encodeURIComponent(month)));
+    if(!valid())return;
+    if(!data?.ok)throw new Error(data?.message||'数据未就绪');
+    if(page==='people') renderPersonCards(panel,data,month);
+    else{
+      commissionData=data;
+      renderPay(panel,data);
+    }
+    return true;
+  }catch(error){
+    if(valid())panel.innerHTML=`<p class="wb-empty">${escHtml(error.message)} <button class="btn" onclick="reportChangeMonth()">重试</button></p>`;
+    return false;
+  }finally{
+    if(valid()){
+      panel.removeAttribute('aria-busy');
+      selected.removeAttribute('aria-busy');
+    }
   }
 }
 
-// 提成/绩效全链路报表（功能1）：从分集数据计算每人绩效+提成，支持各维度排序
-let _commissionSort = {key:'commission', dir:-1};
-async function showCommissionReport(){
-  _setActiveBtn('btnCommission');
-  _btnLoading('btnCommission', true);
-  await _loadCommissionReport();
-  _btnLoading('btnCommission', false);
+function renderPersonCards(panel,data,month){
+  const cards=data.cards||[], max=Math.max(0,...cards.map(c=>Number(c.annual_total)||0));
+  panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 按本月分集统计</span></div>
+    <div class="person-grid">`+cards.map((c,i)=>{
+      const eps=Number(c.annual_total)||0;
+      return `<article class="wb-sheet wb-person-card" style="--i:${Math.min(i,7)}">
+        <div class="wb-tools"><b>${escHtml(c.name)}</b>${_roleBadge(c.role)}</div>
+        <div class="wb-person-value"><strong>${eps}</strong> 集</div>
+        <div class="wb-meter"><i style="width:${Math.max(0,eps/(max||1)*100)}%"></i></div>
+        <small class="wb-muted">本月最高 ${max} 集</small>
+      </article>`;
+    }).join('')+'</div>'+(cards.length?'':'<p class="wb-empty">本月暂无分集记录</p>');
 }
-async function _loadCommissionReport(){
-  const el = document.getElementById('commissionBoard');
-  if(!el) return;
-  const month = document.getElementById('reportMonth')?.value || '';
-  el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-sec)">💰 正在计算提成/绩效...</div>';
-  try{
-    const d = await api('GET','/api/commission/monthly?month=' + encodeURIComponent(month));
-    if($('reportMonth')?.value!==month) return;
-    if(!d || !d.ok){ el.innerHTML = '<div style="color:var(--red);padding:12px">' + escHtml(d?.message||'加载失败') + '</div>'; return; }
-    const s = d.summary || {};
-    let rows = d.rows || [];
-    // 排序：按当前 key + dir
-    const {key, dir} = _commissionSort;
-    rows = rows.slice().sort(function(a,b){
-      let va=a[key], vb=b[key];
-      // 角色列按 组长 → 卡前 → 卡后 的业务顺序排，不是按字面串排
-      if(key==='role'){
-        const _rk = {'组长':0, '卡前':1, '卡后':2};
-        let ra = _rk[_dispRole(va)], rb = _rk[_dispRole(vb)];
-        ra = (ra===undefined ? 9 : ra); rb = (rb===undefined ? 9 : rb);
-        if(ra !== rb) return dir*(ra-rb);
-        return String(a.name||'').localeCompare(String(b.name||''));
-      }
-      if(key==='name'){ va=String(va||''); vb=String(vb||''); return dir*(va<vb?-1:va>vb?1:0); }
-      va=Number(va||0); vb=Number(vb||0);
-      return dir*(va-vb);
-    });
-    // 可排序列定义
-    const cols = [
-      {k:'name', label:'姓名'},
-      {k:'role', label:'角色'},
-      {k:'episodes', label:'集数', right:true},
-      {k:'quota', label:'基准', right:true},
-      {k:'is_complete', label:'达标', center:true},
-      {k:'overtime_bonus', label:'超额', right:true},
-      {k:'shortage_penalty', label:'缺集扣', right:true},
-      {k:'group_bonus', label:'组奖', right:true},
-      {k:'commission', label:'提成', right:true},
-    ];
-    let html = '<div style="background:#fff;border:1px solid var(--border,#e5e5ea);border-radius:12px;padding:14px">';
-    html += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px">'
-      + '<h4 style="margin:0;font-size:14px">💰 提成 / 绩效（' + escHtml(month) + ' · 分集数据）</h4>'
-      + '<span style="font-size:12px;color:var(--text-sec)">总提成 <b style="color:#af52de">'+ (s.total_commission||0) +'</b> 元 · 达标 '+s.met_quota+'/'+s.total_people+' · 集数 '+s.total_episodes+' · 点击表头排序</span>'
-      + '</div>';
-    html += '<table style="width:100%;border-collapse:collapse;font-size:12px">'
-      + '<thead><tr style="background:#f5f5f7;border-bottom:2px solid #e5e5ea">'
-      + cols.map(function(c){
-        const align = c.right ? 'text-align:right' : (c.center ? 'text-align:center' : 'text-align:left');
-        const arrow = key===c.k ? (dir>0?' ▲':' ▼') : '';
-        const sortable = c.k !== 'is_complete';
-        return '<th style="padding:8px;'+align+';cursor:'+(sortable?'pointer':'default')+';user-select:none" '
-          + (sortable ? 'onclick="commissionSort(\''+c.k+'\')" title="'+(c.k==='role'?'按 组长→卡前→卡后 排序':'点击排序')+'"' : '')
-          + '>'+c.label+arrow+'</th>';
-      }).join('')
-      + '</tr></thead><tbody>';
-    rows.forEach(r => {
-      html += '<tr style="border-bottom:1px solid #f0f0f0">'
-        + '<td style="padding:6px 8px">'+escHtml(r.name)+'</td>'
-        + '<td style="padding:6px 8px;color:var(--text-sec)">'+_roleBadge(r.role)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right">'+r.episodes+'</td>'
-        + '<td style="padding:6px 8px;text-align:right">'+(r.quota||'—')+'</td>'
-        + '<td style="padding:6px 8px;text-align:center;color:'+(r.is_complete?'#34c759':'#ff3b30')+'">'+(r.is_complete?'✔':'✘')+'</td>'
-        + '<td style="padding:6px 8px;text-align:right;color:#34c759">'+(r.overtime_bonus||0)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right;color:#ff3b30">'+(r.shortage_penalty||0)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right">'+(r.group_bonus||0)+'</td>'
-        + '<td style="padding:6px 8px;text-align:right;font-weight:700;color:'+(r.commission>=0?'#0071e3':'#c5221f')+'">'+(r.commission||0)+'</td>'
-        + '</tr>';
-    });
-    html += '</tbody></table></div>';
-    el.innerHTML = html;
-  }catch(e){
-    el.innerHTML = '<div style="color:var(--red);padding:12px">加载失败: '+escHtml(e.message)+'</div>';
-  }
+
+let _commissionSort = {key:'commission',dir:-1};
+const wbMoney=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
+function payAmount(n,positive=false){
+  const v=Number(n)||0;
+  return (v<0?'−':v>0&&positive?'+':'')+'¥'+wbMoney.format(Math.abs(v));
 }
-// 角色显示名：统一为三种（组长 / 卡前 / 卡后）
+function renderPay(panel,data){
+  const s=data.summary||{};
+  panel.innerHTML=`<div class="wb-metrics pay-metrics">
+      <div><span>本月总提成</span><b class="pay-net${s.total_commission<0?' pay-minus':''}">${payAmount(s.total_commission)}</b></div>
+      <div><span>已达标</span><b class="wb-ok">${Number(s.met_quota)||0} <small>/ ${Number(s.total_people)||0} 人</small></b></div>
+      <div><span>未达标</span><b class="wb-attn">${Number(s.unmet_quota)||0} 人</b></div>
+      <div><span>合计集数</span><b>${Number(s.total_episodes)||0} 集</b></div>
+    </div>
+    <div class="wb-sheet">
+      <div class="wb-tools wb-pay-tools"><h3>提成明细</h3>
+        <span class="wb-muted">按计提集数核对基准，单击列名排序</span>
+        <input type="search" id="paySearch" placeholder="搜索姓名或角色" aria-label="搜索姓名或角色" oninput="paintPayRows()">
+        <select id="payScope" aria-label="达标筛选" onchange="paintPayRows()">
+          <option value="all">全部人员</option><option value="short">只看未达标</option><option value="met">只看达标</option>
+        </select>
+      </div>
+      <div id="payTable"></div>
+    </div>`;
+  paintPayRows();
+}
+
+function paintPayRows(){
+  if(!commissionData || !$('payTable'))return;
+  const q=$('paySearch').value.trim().toLowerCase(), scope=$('payScope').value;
+  const {key,dir}=_commissionSort;
+  const rows=(commissionData.rows||[]).filter(r=>
+    (scope==='all'||!!r.is_complete===(scope==='met')) &&
+    [r.name,r.role,_dispRole(r.role)].join(' ').toLowerCase().includes(q));
+  rows.sort((a,b)=>{
+    if(key==='name')return dir*String(a.name).localeCompare(b.name,'zh-CN');
+    if(key==='role'){
+      const ranks={'组长':0,'卡前':1,'卡后':2};
+      const rank=r=>ranks[_dispRole(r)]??3;
+      return dir*(rank(a.role)-rank(b.role))||String(a.name).localeCompare(b.name,'zh-CN');
+    }
+    return dir*(Number(a[key]||0)-Number(b[key]||0));
+  });
+  const cols=[['name','姓名'],['role','角色'],['episodes','集数'],['quota','计提 / 基准'],['overtime_bonus','超额奖'],['shortage_penalty','缺集扣款'],['group_bonus','组奖'],['custom_bonus','额外提成'],['commission','提成合计']];
+  const th=cols.map(([k,label])=>`<th aria-sort="${key===k?dir>0?'ascending':'descending':'none'}"><button onclick="commissionSort('${k}')">${label}${key===k?(dir>0?' ↑':' ↓'):''}</button></th>`).join('');
+  const cell=(value,cls='')=>`<td class="${cls}">${Number(value)?payAmount(value,true):'—'}</td>`;
+  const body=rows.map(r=>{
+    const n=Number(r.billable_episodes??r.episodes)||0, quota=Number(r.quota)||0;
+    const label=!quota?'按集计提':r.is_complete?(n===quota?'达标':'超 '+(n-quota)+' 集'):'差 '+(quota-n)+' 集';
+    const status=quota&&!r.is_complete?'short':'met';
+    return `<tr>
+      <td><strong>${escHtml(r.name)}</strong></td><td>${_roleBadge(r.role)}</td><td>${Number(r.episodes)||0}</td>
+      <td class="quota ${status}"><div class="wb-tools">${n} / ${quota||'—'} <small>${label}</small></div>
+        ${quota?`<div class="wb-meter"><i style="width:${Math.max(0,Math.min(100,n*100/quota))}%"></i></div>`:''}</td>
+      ${cell(r.overtime_bonus,'wb-ok')}${cell(-Math.abs(r.shortage_penalty||0),'pay-minus')}${cell(r.group_bonus)}${cell(r.custom_bonus)}
+      <td class="pay-net ${r.commission<0?'pay-minus':''}"><strong>${payAmount(r.commission)}</strong>
+      ${!quota?`<small>含按集 ${payAmount((Number(r.commission)||0)-(Number(r.group_bonus)||0)-(Number(r.custom_bonus)||0))}</small>`:''}</td>
+    </tr>`;
+  }).join('');
+  $('payTable').innerHTML=rows.length?`<table><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table>`:'<p class="wb-empty">没有符合条件的提成记录</p>';
+}
 function _dispRole(role){
   var s = String(role||'');
   if(s.indexOf('组长') >= 0) return '组长';
@@ -351,7 +329,7 @@ function _roleBadge(role){
 function commissionSort(key){
   if(_commissionSort.key === key) _commissionSort.dir = -_commissionSort.dir;
   else _commissionSort = {key:key, dir:key==='name'||key==='role'?1:-1};
-  _loadCommissionReport();
+  paintPayRows();
 }
 
 function _monthOptions(){
@@ -373,23 +351,22 @@ async function _loadReportData(){
   if(!el) return;
   const monthSel = document.getElementById('reportMonth');
   const month = monthSel ? monthSel.value : '';
-  el.innerHTML = '<div style="text-align:center;padding:30px;color:#86868b">🔍 正在加载 ' + (month||'') + ' 报告...</div>';
+  el.innerHTML=reportSkeleton('overview');
   try{
     const d = await api('GET','/api/report/monthly?month=' + encodeURIComponent(month));
     if(id!==monthRequestId || !el.isConnected) return;
-    if(!d.ok){ el.innerHTML = '<div style="color:#ff3b30;padding:20px">加载失败</div>'; return; }
+    if(!d?.ok) throw new Error(d?.message || '月报读取失败');
     el.innerHTML = _renderReportHTML(d);
     const metrics = el.querySelector('.wb-metrics');
     if(metrics && $('monthSummary')) $('monthSummary').appendChild(metrics);
   }catch(e){
-    if(id!==monthRequestId) return;
-    el.innerHTML = '<div style="color:#ff3b30;padding:20px">加载失败: '+escHtml(e.message)+'</div>';
+    if(id!==monthRequestId || !el.isConnected) return;
+    el.innerHTML = '<div class="wb-empty">月报加载失败 · '+escHtml(e.message)+' <button class="btn" onclick="reportChangeMonth()">重试</button></div>';
+    return false;
   }
 }
 
 function _renderReportHTML(d){
-  const fmtSize = (b) => { b = Number(b)||0; if(b<1024) return b+'B'; if(b<1048576) return (b/1024).toFixed(1)+'KB'; if(b<1073741824) return (b/1048576).toFixed(1)+'MB'; return (b/1073741824).toFixed(2)+'GB'; };
-  const ds = d.delivery_stats || {};
   const summary = d.summary_by_department || [];
   const projects = d.projects || [];
 
@@ -402,7 +379,6 @@ function _renderReportHTML(d){
     <div><span>项目完成率</span><b class="wb-ok">${n?pct+'%':'—'}</b><small>已完成 ${completed} · 未完成 ${n-completed}</small></div>
     <div><span>已交付项目</span><b>${delivered} 部</b><small>按项目交付状态统计</small></div>
     <div><span>项目总集数</span><b>${total} 集</b><small>${projects.filter(p=>!Number(p.total_episodes)).length} 部未填总集数</small></div>
-    <div><span>当月回传量</span><b>${fmtSize(ds.total_bytes)}</b><small>按实际回传时间 · ${ds.file_count||0} 个文件</small></div>
   </div>`;
   if(!summary.length){
     html += '<div style="text-align:center;padding:60px;color:#86868b">📭 ' + d.month + ' 没有设置月份的项目</div>';

@@ -243,6 +243,7 @@ Drama-Workspace/
 │   ├── db.py                      # SQLite ORM + 建表 + 用户设置（916 行）
 │   ├── fenji.py                   # 分集分配逻辑
 │   ├── fenji_exporter.py          # Excel 模板导出 + 追加写入
+│   ├── notification_design.py     # 桌面气泡、堆叠布局与清响提示音
 │   ├── fenji_parser.py            # ⭐ 分集解析统一口径（三处共用）
 │   ├── qa_engine.py / qa_toolkits.py  # 视频质检引擎 + 质检工具（黑帧/花屏/PSNR）
 │   ├── detection.py               # OpenCV 黑帧/花屏/PSNR/SSIM（1256 行）

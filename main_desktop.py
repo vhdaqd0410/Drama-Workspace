@@ -1603,6 +1603,21 @@ _BUBBLE_STYLES = {
         "fg": (240, 241, 243, 255), "sub": (141, 147, 157, 255), "dim": (100, 106, 116, 255),
         "title": 13, "body": 10, "bar": 2, "dot": False, "side": True,
     },
+    "jade": {
+        "label": "青瓷", "layout": "jade", "w": 398, "h": 86, "radius": 14, "bar": 2,
+        "bg": (246, 253, 251), "border": "#b2d9cf", "tag": "#dfeeea",
+        "fg": "#112f2c", "sub": "#45625e", "accent": "#087862",
+    },
+    "midnight": {
+        "label": "深海", "layout": "midnight", "w": 416, "h": 96, "radius": 18, "bar": 2,
+        "bg": (19, 31, 52), "border": "#3c5378", "tag": "#263e5f",
+        "fg": "#f1f6ff", "sub": "#c2d4ed", "accent": "#88caff",
+    },
+    "sand": {
+        "label": "暖砂", "layout": "sand", "w": 400, "h": 105, "radius": 12, "bar": 2,
+        "bg": (255, 249, 238), "border": "#e9d2af", "tag": "#f1e6d6",
+        "fg": "#382812", "sub": "#675943", "accent": "#98591d",
+    },
 }
 
 _FONT_REG = r"C:\Windows\Fonts\msyh.ttc"
@@ -2949,7 +2964,10 @@ def _accent_for(title):
 
 
 # 音型库：[(频率Hz, 时长ms, 间隔ms), ...]
+from notification_design import TONES as _MIST_TONES
+
 _SOUND_PATTERNS = {
+    **_MIST_TONES,
     "up2":     [(784, 100, 24), (988, 180, 0)],
     "up3":     [(523, 90, 20), (659, 90, 20), (784, 170, 0)],
     "up3long": [(659, 110, 28), (880, 110, 28), (1047, 190, 0)],
@@ -2964,6 +2982,12 @@ _SOUND_PATTERNS = {
 }
 
 _PATTERN_LABELS = {
+    "mist_qa": "清响 · 质检",
+    "mist_deliver": "清响 · 回传",
+    "mist_delivery": "清响 · 交付",
+    "mist_sync": "清响 · 同步",
+    "mist_done": "清响 · 完成",
+    "mist_error": "清响 · 异常",
     "up2": "双音上行（轻）",
     "up3": "三音上行",
     "up3long": "三音上行 + 高音拖长",
@@ -3034,8 +3058,19 @@ def _save_sound_cfg(cfg):
         import json
         p = _sound_cfg_path()
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(p), encoding="utf-8",
+                                         suffix=".tmp", delete=False) as f:
+            try:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+                f.close()
+                os.replace(f.name, p)
+            finally:
+                if os.path.exists(f.name):
+                    f.close()
+                    os.unlink(f.name)
         return True
     except Exception as e:
         print(f"[sound] 保存失败: {e}")
@@ -3067,7 +3102,9 @@ def _ensure_sound(pattern, volume=0.7):
 
     root = os.path.dirname(os.path.abspath(__file__))
     sdir = os.path.join(root, "data", "sounds")
-    vpct = int(round(max(0.05, min(1.0, volume)) * 100))
+    if pattern not in _SOUND_PATTERNS:
+        pattern = "up2"
+    vpct = int(round(max(0.0, min(1.0, volume)) * 100))
     name = "p_%s_v%d.wav" % (pattern, vpct)
     path = os.path.join(sdir, name)
     if os.path.isfile(path) and os.path.getsize(path) > 1000:
@@ -3076,7 +3113,22 @@ def _ensure_sound(pattern, volume=0.7):
     spec = _SOUND_PATTERNS.get(pattern) or _SOUND_PATTERNS["up2"]
     os.makedirs(sdir, exist_ok=True)
     rate = 22050
-    amp = 15000 * max(0.05, min(1.0, volume))
+    if pattern in _MIST_TONES:
+        from notification_design import synthesize
+        import tempfile
+        pcm = synthesize(pattern, vpct / 100., rate)
+        with tempfile.NamedTemporaryFile(dir=sdir, suffix=".tmp", delete=False) as f:
+            tmp = f.name
+        try:
+            with wave.open(tmp, "w") as w:
+                w.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                w.writeframes(pcm)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        return path
+    amp = 15000 * vpct / 100
     frames = []
     for freq, dur_ms, gap_ms in spec:
         n = int(rate * dur_ms / 1000.0)
@@ -3105,6 +3157,8 @@ def _ensure_sound(pattern, volume=0.7):
 
 
 def _play_pattern(pattern, volume=0.7):
+    if volume <= 0:
+        return True
     try:
         import winsound
     except Exception:
@@ -3243,6 +3297,10 @@ def _paste_icon(img, x, y, size, radius, accent):
 def _accent_hex_for(title, st):
     """卡片强调色：浅色款跟主题色走，深色款跟通知类型走（保持视觉统一）。"""
     try:
+        if st and st.get("layout"):
+            if _theme_for(title) == "error":
+                return "#ff9999" if st["layout"] == "midnight" else "#bc3948"
+            return st["accent"]
         if st and st.get("theme_light"):
             th = _LIGHT_THEMES.get(_theme_for(title), _LIGHT_THEMES["info"])
             return th["accent"]
@@ -3374,7 +3432,7 @@ def _open_fm_upload(project):
 
 
 def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=None):
-    """统一渲染：浅色款用斜向渐变，其余款用其自身底色；五款都带应用图标 + 状态徽标。"""
+    """按样式生成图片和按钮热区，设置页与实际气泡使用同一渲染器。"""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     S = 3
@@ -3391,6 +3449,10 @@ def _render_bubble_image(st, accent_hex, title, message, tstr, project, actions=
             if _a[0]:
                 _norm_actions.append((_a[0], _a[1]))
     actions = _norm_actions
+    if st.get("layout"):
+        from notification_design import render_notice
+        return render_notice(st, _theme_for(title), _strip_emoji(title), _strip_emoji(message),
+                             tstr, str(project or ""), actions, _FONT_REG, _FONT_BOLD)
     W = st["w"]
     H = st["h"] + (50 if actions else 0)      # 有按钮时卡片加高
     w, h = W * S, H * S
@@ -3614,7 +3676,8 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     except Exception:
         pass
 
-    W, H = st["w"], st["h"]
+    actions = actions if actions is not None else _actions_for(title, chain_path, project)
+    W, H = st["w"], st["h"] + (50 if actions else 0)
     TR = "#0b0d0e"
     top = tk.Toplevel(root)
     top.overrideredirect(True)
@@ -3626,10 +3689,9 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         pass
 
     sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
-    slot = len(active)
-    x = sw - W - 22
-    y_final = sh - H - 72 - slot * (H + 12)
-    top.geometry("%dx%d+%d+%d" % (W, H, x, y_final + 28))
+    from notification_design import bubble_positions
+    x, y_final = sw - W - 22, sh - H - 72
+    top.geometry("%dx%d+%d+%d" % (W, H, x, max(0, y_final + 18)))
 
     cv = tk.Canvas(top, width=W, height=H, bg=TR, highlightthickness=0)
     cv.pack()
@@ -3638,13 +3700,11 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     bar_h = 0
     btn_rects = []
     # 事件自带 actions 优先；没带才回退到按标题推断（兼容旧调用）
-    actions = actions if actions is not None else _actions_for(title, chain_path, project)
     try:
         from PIL import ImageTk
         img, btn_rects = _render_bubble_image(st, accent, title, message,
                                               _t.strftime("%H:%M"), project, actions)
         H = img.height
-        top.geometry("%dx%d+%d+%d" % (W, H, x, y_final))
         photo = ImageTk.PhotoImage(img)
         cv.configure(width=W, height=H)
         cv.create_image(0, 0, anchor="nw", image=photo)
@@ -3669,10 +3729,26 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         track = None
 
     closed = [False]
+    top._bubble_size = (W, H)
+    def _position(px, py):
+        nonlocal x, y_final
+        x, y_final = px, py
+        top.geometry("%dx%d+%d+%d" % (W, H, x, y_final))
+    top._place_bubble = _position
+
+    def _arrange():
+        cards = list(active)
+        positions = bubble_positions(sw, sh, [a._bubble_size for a in cards])
+        for card, pos in zip(cards, positions):
+            if pos is None:
+                card._close_bubble(False, False)
+            else:
+                card._place_bubble(*pos)
+
     total = [max(1, duration_ms)]
     left = [max(1, duration_ms)]
 
-    def _close(animated=True):
+    def _close(animated=True, rearrange=True):
         if closed[0]:
             return
         closed[0] = True
@@ -3680,6 +3756,8 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
             active.remove(top)
         except ValueError:
             pass
+        if rearrange:
+            _arrange()
         if not animated:
             try:
                 top.destroy()
@@ -3702,6 +3780,8 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         _out()
 
     def _on_click(_e=None):
+        if closed[0]:
+            return 'break'
         # 1) 命中按钮 → 执行动作
         try:
             if _e is not None:
@@ -3715,7 +3795,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         # 2) 浅色款右上角关闭 ×：只关闭不跳转
         close_only = False
         try:
-            if _e is not None and st.get("theme_light"):
+            if _e is not None and (st.get("theme_light") or st.get("layout")):
                 if _e.x >= (W - 40) and _e.y <= 46:
                     close_only = True
         except Exception:
@@ -3725,8 +3805,16 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
             _jump_to_project(project)
 
     top.bind("<Button-1>", _on_click)
-    cv.bind("<Button-1>", _on_click)
+    top._close_bubble = _close
     active.append(top)
+    _arrange()
+    if closed[0]:
+        return
+    hovering = [False]
+    def _hover(event):
+        hovering[0] = event.type == tk.EventType.Enter
+    top.bind("<Enter>", _hover)
+    top.bind("<Leave>", _hover)
 
     steps = 9
 
@@ -3734,7 +3822,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
         if closed[0]:
             return
         try:
-            yy = y_final + int(28 * (1 - i / float(steps)))
+            yy = y_final + int(16 * (1 - i / float(steps)) ** 3)
             top.geometry("%dx%d+%d+%d" % (W, H, x, yy))
         except Exception:
             pass
@@ -3745,7 +3833,8 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     def _tick():
         if closed[0]:
             return
-        left[0] -= 60
+        if not hovering[0]:
+            left[0] -= 60
         p = max(0.0, left[0] / float(total[0]))
         if track is not None:
             try:
@@ -4511,6 +4600,12 @@ def _register_quit_api(flask_app):
                                           radius=_bh / 2.0, fill=_rgb + (255,))
                 except Exception as _e:
                     print(f"[bubble] 预览进度条绘制失败: {_e}")
+            if _rq.args.get("inline") == "1":
+                import io, base64
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                return jsonify(ok=True, style=st_name, image="data:image/png;base64," +
+                               base64.b64encode(buf.getvalue()).decode("ascii"))
             outp = os.path.join(BASE_DIR, "data", "bubble_preview_%s.png" % st_name)
             os.makedirs(os.path.dirname(outp), exist_ok=True)
             img.save(outp)
@@ -4571,12 +4666,14 @@ def _register_quit_api(flask_app):
                     _st = str(body["style"]).strip()
                     if _st in _BUBBLE_STYLES:
                         cfg["style"] = _st
-                _save_sound_cfg(cfg)
+                if not _save_sound_cfg(cfg):
+                    return jsonify(ok=False, message="写入提示音设置失败")
                 return jsonify({"ok": True, "config": cfg})
             cfg = _load_sound_cfg()
             return jsonify({
                 "ok": True,
                 "config": cfg,
+                "sound_sets": {"mist": {k: "mist_" + k for k in _SOUND_KINDS}, "classic": _DEFAULT_SOUND_MAP},
                 "patterns": [{"id": k, "label": v} for k, v in _PATTERN_LABELS.items()],
                 "kinds": [{"id": k, "label": v} for k, v in _SOUND_KINDS.items()],
                 "bubble_styles": [{"id": k, "label": v["label"]} for k, v in _BUBBLE_STYLES.items()],
@@ -4594,8 +4691,9 @@ def _register_quit_api(flask_app):
                 if pattern not in _SOUND_PATTERNS:
                     pattern = "up2"
                 cfg = _load_sound_cfg()
-                _play_pattern(pattern, cfg.get("volume", 0.7))
-                return jsonify({"ok": True, "pattern": pattern})
+                volume = _rq.args.get("volume", cfg.get("volume", 0.7), type=float)
+                volume = max(0., min(1., volume))
+                return jsonify(ok=_play_pattern(pattern, volume), pattern=pattern)
             kind = (_rq.args.get("kind") or "done").strip()
             if kind not in _SOUND_KINDS:
                 kind = "done"

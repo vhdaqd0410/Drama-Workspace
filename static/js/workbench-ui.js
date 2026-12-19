@@ -1,4 +1,10 @@
 // 工作台外观保存在当前浏览器，和组内配置、手机主题相互独立。
+function wbSetMotion(mode){
+  document.documentElement.dataset.wbMotion=mode;
+  try{localStorage.setItem('wbQuietMotion',mode==='quiet'?'1':'0');}catch(_){}
+}
+document.getElementById('wbMotion').value=document.documentElement.dataset.wbMotion||'full';
+
 function wbThemeLabel(){
   const dark=document.documentElement.dataset.wbTheme==='dark', button=document.getElementById('wbTheme');
   button.title=dark?'切换浅色模式':'切换深色模式';
@@ -12,24 +18,45 @@ function wbChangeTheme(){
   wbThemeLabel();
 }
 async function wbRefresh(button){
-  if(button.disabled) return;
+  if(!button || button.disabled) return;
+  clearTimeout(button._reset);
+  const label=button.querySelector('span');
   button.disabled=true;
+  button.dataset.result='';
+  button.setAttribute('aria-busy','true');
+  label.textContent='刷新中';
+  const current=document.querySelector('.tab.active')?.dataset.tab;
+  const minimum=new Promise(resolve=>setTimeout(resolve,380));
+  let ok=false;
   try{
-    await loadProjects();
-    const current=document.querySelector('.tab.active')?.dataset.tab;
-    if(current==='activity') await loadActivityTab();
-    if(current==='editor') await WB.editor.load();
-    if(current==='report') reportChangeMonth();
-    if(typeof loadNotifications==='function') await loadNotifications();
-  }finally{ button.disabled=false; }
+    const actions=[loadProjects(true)];
+    if(current==='activity') actions.push(loadActivityTab());
+    else{
+      actions.push(loadNotifications());
+      if(current==='editor') actions.push(WB.editor.load());
+      if(current==='report') actions.push(reportChangeMonth());
+      if(current==='qa') actions.push(loadQASummary());
+    }
+    const results=await Promise.allSettled(actions);
+    ok=results.every(r=>r.status==='fulfilled' && r.value!==false && r.value?.ok!==false);
+  }finally{
+    await minimum;
+    button.disabled=false;
+    button.removeAttribute('aria-busy');
+    button.dataset.result=ok?'ok':'fail';
+    label.textContent=ok?'已刷新':'重试';
+    if(!ok) toast('部分数据刷新失败，请检查连接后重试','warning');
+    button._reset=setTimeout(()=>{button.dataset.result='';label.textContent='刷新';},1900);
+  }
 }
-function wbScanMenu(button){
-  const menu=document.getElementById('wbScanMenu');
-  menu.hidden=!button || !menu.hidden;
-  menu.previousElementSibling.setAttribute('aria-expanded',String(!menu.hidden));
+
+function wbSkeletonLine(width='100%',height=12){
+  return `<i class="sk-bar wb-placeholder" style="width:${width};height:${height}px"></i>`;
 }
-document.addEventListener('click',e=>{ if(!e.target.closest('.wb-refresh') && !document.getElementById('wbScanMenu').hidden) wbScanMenu(); });
-document.addEventListener('keydown',e=>{ if(e.key==='Escape') wbScanMenu(); });
+function wbSkeletonMetrics(n){
+  return '<div class="wb-metrics" aria-hidden="true">'+
+    `<div>${wbSkeletonLine('58%')}${wbSkeletonLine('36%',24)}</div>`.repeat(n)+'</div>';
+}
 
 function wbSettingsFilter(text){
   const q=text.trim().toLowerCase();

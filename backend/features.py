@@ -93,13 +93,48 @@ def compute_audit_alerts(db, stale_days=3):
     return {"stale_days": stale_days, "alerts": alerts}
 
 
-def compute_delivery_stats(db, month=None):
-    """交付日历增强统计（功能8）：
-    - 当月项目交付情况：已交付/未交付
-    - 按时交付率：有 due_date 且 delivered_date <= due_date 视为按时
-    - 延迟预警：due_date 已过但未交付，或 delivered_date > due_date
-    纯函数，供 /api/insights/delivery_stats 调用，便于单测。
-    """
+def _review_context(db, engine):
+    first = db.first_review_dates() if hasattr(db, "first_review_dates") else {}
+    archived = getattr(engine, "_archived_read_paths", None)
+    # 首次进入通知页时看板可能还未加载。只读一次归档目录，此后复用看板的索引。
+    root = (getattr(engine, "nas", None) or {}).get("group_root")
+    if archived is None and root:
+        archived = getattr(engine, "_notification_archives", None)
+    if archived is None and root:
+        try:
+            with os.scandir(os.path.join(root, "00已完成")) as entries:
+                cold = {item.name: item.path for item in entries if item.is_dir()}
+            archived = engine.__dict__.setdefault("_notification_archives", cold)
+        except OSError:
+            pass
+    return first, archived or {}
+
+
+def _initial_delivery(p, first, archived):
+    """已送审或已归档即结束交期提醒。无依据时不推测首次送审日。"""
+    name = p.get("name") or ""
+    date = first.get(name, "")
+    if date:
+        return True, date
+    status = (p.get("custom_status") or "").strip()
+    parts = (p.get("group_path") or "").replace("\\", "/").rstrip("/").split("/")
+    if (name in archived or (len(parts) > 1 and parts[-2] == "00已完成")
+            or status in {"审核中", "修改中", "待交付", "交付中", "已交付", "待质检", "质检中", "已完成"}
+            or status.endswith("审中")):
+        # 老项目的明确实际交付日期可用于历史统计，不把表格同时写入两列的计划日当作实际。
+        old = (p.get("delivered_date") or "").strip()
+        known = status in {"已完成", "已交付"} and old != (p.get("due_date") or "").strip()
+        return True, old if known else ""
+    return False, ""
+
+
+def _planned_date(p):
+    # 通知改期和交付日历写入 delivered_date，兼容只设有 due_date 的项目。
+    return (p.get("delivered_date") or "").strip() or (p.get("due_date") or "").strip()
+
+
+def compute_delivery_stats(db, month=None, sync_engine=None):
+    """按初版送审统计，历史项目缺少实际日期时不纳入准时率。"""
     from datetime import datetime
     if not month:
         month = datetime.now().strftime("%Y-%m")
@@ -107,9 +142,10 @@ def compute_delivery_stats(db, month=None):
         projs = db.get_all_projects() or []
     except Exception:
         projs = []
+    first, archived = _review_context(db, sync_engine)
     month_projs = [p for p in projs
                    if (p.get("project_month") or "").startswith(month)
-                   or (p.get("delivered_date") or "").startswith(month)]
+                   or _planned_date(p).startswith(month)]
     delivered = []
     undelivered = []
     overdue = []       # due_date 已过且未交付
@@ -128,20 +164,22 @@ def compute_delivery_stats(db, month=None):
 
     for p in month_projs:
         name = p.get("name") or ""
-        dd = _d(p.get("delivered_date"))
-        due = _d(p.get("due_date"))
-        status = (p.get("custom_status") or "").strip()
+        done, actual = _initial_delivery(p, first, archived)
+        dd = _d(actual)
+        planned = _planned_date(p)
+        if done and name not in first and actual:
+            planned = p.get("due_date") or ""
+        due = _d(planned)
         rec = {
             "name": name, "department": p.get("department") or "",
-            "delivered_date": (p.get("delivered_date") or "").strip()[:10],
-            "due_date": (p.get("due_date") or "").strip()[:10],
-            "status": status,
+            "delivered_date": actual, "due_date": planned,
+            "status": (p.get("custom_status") or "").strip(),
         }
-        if dd is not None:
+        if done:
             delivered.append(rec)
-            if due is not None and dd <= due:
+            if dd and due and dd <= due:
                 ontime += 1
-            elif due is not None and dd > due:
+            elif dd and due and dd > due:
                 rec["late"] = True
                 late.append(rec)
         else:
@@ -150,7 +188,7 @@ def compute_delivery_stats(db, month=None):
                 rec["overdue"] = True
                 overdue.append(rec)
     total_delivered = len(delivered)
-    with_due = [r for r in delivered if _d(r.get("due_date"))]
+    with_due = [r for r in delivered if _d(r["due_date"]) and _d(r["delivered_date"])]
     on_time_rate = (ontime / len(with_due) * 100) if with_due else None
     return {
         "month": month,
@@ -906,13 +944,16 @@ def register_routes(app, db, sync_engine=None):
         days = {}
         try:
             projs = db.get_all_projects() or []
+            first, archived = _review_context(db, sync_engine)
             for p in projs:
                 if dept and (p.get("department") or "") != dept:
                     continue
-                dd = (p.get("delivered_date") or "").strip()
+                dd = _planned_date(p)
                 if dd.startswith(prefix):
                     d = dd[:10]
+                    done, actual = _initial_delivery(p, first, archived)
                     days.setdefault(d, []).append({
+                        "submitted": done, "first_review_date": actual,
                         "name": p.get("name") or "",
                         "department": p.get("department") or "",
                     })
@@ -928,7 +969,7 @@ def register_routes(app, db, sync_engine=None):
         try:
             from datetime import datetime
             month = request.args.get("month", "") or datetime.now().strftime("%Y-%m")
-            data = compute_delivery_stats(db, month=month)
+            data = compute_delivery_stats(db, month=month, sync_engine=sync_engine)
             return jsonify({"ok": True, **data})
         except Exception as e:
             import traceback; traceback.print_exc()
@@ -1164,7 +1205,7 @@ def register_routes(app, db, sync_engine=None):
     @app.route("/api/notifications", methods=["GET"])
     def features_notifications():
         """通知中心：交付提醒 + 待办提醒。
-        交付：逾期(已到交付日未完成) / 今日交付 / 未来3天内交付。
+        交期提醒只看尚未送审的初版，已归档和复审项目不再提醒。
         待办：未完成待办按项目分组。
         """
         from datetime import datetime as _dt, timedelta as _td
@@ -1177,13 +1218,10 @@ def register_routes(app, db, sync_engine=None):
         overdue = []
         today_deliver = []
         upcoming = []
+        first, archived = _review_context(db, sync_engine)
         for p in projs:
-            dd = (p.get("delivered_date") or "").strip()
-            st = str(p.get("custom_status") or "").strip()
-            if not dd or len(dd) != 10:
-                continue
-            done = (st == "已完成")
-            if done:
+            dd = _planned_date(p)
+            if len(dd) != 10 or _initial_delivery(p, first, archived)[0]:
                 continue
             try:
                 _dt.strptime(dd, "%Y-%m-%d")
@@ -1191,9 +1229,9 @@ def register_routes(app, db, sync_engine=None):
                 continue
             if dd == today:
                 today_deliver.append({"name": p.get("name") or "", "department": p.get("department") or "", "date": dd})
-            elif dd < today and not done:
+            elif dd < today:
                 overdue.append({"name": p.get("name") or "", "department": p.get("department") or "", "date": dd})
-            elif today < dd <= day3 and not done:
+            elif today < dd <= day3:
                 upcoming.append({"name": p.get("name") or "", "department": p.get("department") or "", "date": dd})
         # 待办提醒：未完成待办按项目聚合
         try:

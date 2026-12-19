@@ -944,12 +944,17 @@ async function testSound(kind){
 var _sndPatterns = [];
 var _bubbleStyles = [];
 var _pickedBubbleStyle = '';
+let soundPresets={}, previewGeneration=0, soundLoadId=0, soundReady=false;
 
 async function loadSoundConfig(){
+  const load=++soundLoadId;
+  soundReady=false;
   var box = document.getElementById('sndRows');
   try{
     var d = await api('GET', '/api/_self/notify_sound');
+    if(load!==soundLoadId)return;
     if(!d || !d.ok){ if(box) box.textContent = '提示音配置加载失败'; return; }
+    soundPresets=d.sound_sets||{};
     _sndPatterns = d.patterns || [];
     _bubbleStyles = d.bubble_styles || [];
     var cfg = d.config || {};
@@ -977,69 +982,83 @@ async function loadSoundConfig(){
         + '</div>';
     }).join('');
     if(box) box.innerHTML = rows || '无可用音型';
+    soundReady=true;
     renderBubbleStyles();
+    if($('bubblePreview'))$('bubblePreview').hidden=true;
+    ++previewGeneration;
+    if($('soundDraft'))$('soundDraft').textContent='选择后点保存生效';
   }catch(e){
+    if(load!==soundLoadId)return;
     if(box) box.textContent = '提示音配置加载失败: ' + (e.message || e);
   }
 }
 
 function renderBubbleStyles(){
-  var box = document.getElementById('bubbleStyleRows');
+  const box=$('bubbleStyleRows');
   if(!box) return;
-  if(!_bubbleStyles.length){ box.textContent = '无可用样式'; return; }
-  var SWATCH = {
-    light:     'linear-gradient(135deg,#f4f8ff,#dfe9ff)',
-    luminous:  'linear-gradient(135deg,#3b4a9c,#1a1b22)',
-    porcelain: 'linear-gradient(135deg,#ffffff,#e9ecf2)',
-    onyx:      'linear-gradient(135deg,#2b2b36,#0b0b0f)',
-    slate:     'linear-gradient(135deg,#44474f,#2c2e35)'
-  };
-  box.innerHTML = _bubbleStyles.map(function(s){
-    var on = (s.id === _pickedBubbleStyle);
-    var bg = SWATCH[s.id] || '#eee';
-    return '<div onclick="pickBubbleStyle(\'' + s.id + '\')" style="cursor:pointer;width:132px;border:2px solid ' + (on?'#0071e3':'#e5e5ea') + ';border-radius:10px;overflow:hidden;background:#fff">'
-      + '<div style="height:44px;background:' + bg + ';display:flex;align-items:center;justify-content:center">'
-      +   '<span style="font-size:10.5px;color:' + (s.id==='porcelain'||s.id==='light'?'#444':'#fff') + '">' + s.label + '</span>'
-      + '</div>'
-      + '<div style="padding:5px 6px;display:flex;align-items:center;justify-content:space-between">'
-      +   '<span style="font-size:11px;color:' + (on?'#0071e3':'#6b6b70') + ';font-weight:' + (on?700:400) + '">' + (on?'✓ 已选':'选择') + '</span>'
-      +   '<button class="btn btn-sm" onclick="event.stopPropagation();previewBubbleStyle(\'' + s.id + '\')" style="padding:1px 6px;font-size:10px">预览</button>'
-      + '</div></div>';
+  box.innerHTML=_bubbleStyles.map(style=>{
+    const key=escHtml(style.id);
+    return `<button type="button" class="bubble-option" data-style="${key}" aria-pressed="${style.id===_pickedBubbleStyle}" onclick="pickBubbleStyle(this.dataset.style)">
+      <span class="bubble-sample" aria-hidden="true"><i></i><b></b><b></b></span>
+      <span>${escHtml(style.label)}</span>
+    </button>`;
   }).join('');
 }
-
-function pickBubbleStyle(id){
-  _pickedBubbleStyle = id;
-  renderBubbleStyles();
-  // 点选即持久化。以前只改内存变量，切到别的页面再回来时
-  // loadConfig() 会重新拉后端配置把选中态覆盖回旧值。
-  try{
-    fetch('/api/_self/notify_sound', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ style: id })
-    }).catch(function(){});
-  }catch(e){}
-}
-
-function previewBubbleStyle(id){
-  // 依次展示 4 种典型状态，一次看清配色与按钮差异
-  var seq = ['qa', 'deliver', 'done', 'error'];
-  seq.forEach(function(k, i){
-    setTimeout(function(){
-      fetch('/api/_self/bubble_test?style=' + encodeURIComponent(id) + '&kind=' + k,
-            { method:'POST' }).catch(function(){});
-    }, i * 1100);
+function applySoundSet(id){
+  const set=soundPresets[id];
+  if(!soundReady || !set)return;
+  document.querySelectorAll('.snd-sel').forEach(s=>{
+    if(set[s.dataset.kind])s.value=set[s.dataset.kind];
   });
+  $('soundDraft').textContent='已选'+(id==='mist'?'清响':'经典')+' · 尚未保存';
 }
-
-function previewSound(btn){
-  var sel = btn.parentNode.querySelector('.snd-sel');
-  var p = sel ? sel.value : 'up2';
-  fetch('/api/_self/sound_test?pattern=' + encodeURIComponent(p), { method:'POST' }).catch(function(){});
+function pickBubbleStyle(id){
+  _pickedBubbleStyle=id;
+  for(const b of document.querySelectorAll('.bubble-option')){
+    b.setAttribute('aria-pressed',String(b.dataset.style===id));
+  }
+  $('soundDraft').textContent='已选择气泡 · 尚未保存';
+  previewBubbleStyle(id);
 }
-
+async function previewBubbleStyle(id){
+  const panel=$('bubblePreview'), image=$('bubblePreviewImg');
+  const seq=++previewGeneration;
+  const samples={
+    qa:['质检完成','《夏日来信》 · 共 68 集，全部通过','goto_qa'],
+    deliver:['回传完成','《夏日来信》 · 68 个文件','copy,open'],
+    done:['剪辑完成','《夏日来信》 · 成片 68 / 68 集','open_deliver,fm'],
+    error:['质检失败','第 19、27 集需要检查','goto_qa']
+  };
+  const [title,message,actions]=samples[$('bubblePreviewKind').value]||samples.qa;
+  panel.hidden=false;
+  image.hidden=true;
+  panel.setAttribute('aria-busy','true');
+  try{
+    const args=new URLSearchParams({style:id,inline:'1',progress:'0.72',project:'《夏日来信》',title,message,actions});
+    const d=await api('GET','/api/_self/bubble_render?'+args);
+    if(seq!==previewGeneration)return;
+    if(!d?.ok||!d.image?.startsWith('data:image/png;base64,'))throw new Error('请在桌面版预览');
+    image.src=d.image;image.hidden=false;
+  }catch(e){
+    if(seq===previewGeneration)toast('气泡预览未能加载 · '+e.message,'warning');
+  }finally{
+    if(seq===previewGeneration)panel.removeAttribute('aria-busy');
+  }
+}
+async function previewSound(btn){
+  const p=btn.parentNode.querySelector('.snd-sel')?.value;
+  const volume=Number($('sndVolume').value)/100;
+  if(!volume){toast('当前音量为零','info');return;}
+  btn.disabled=true;btn.textContent='试听中';
+  try{
+    const r=await api('POST','/api/_self/sound_test?'+new URLSearchParams({pattern:p,volume}));
+    if(!r?.ok) throw new Error('播放失败');
+    await new Promise(resolve=>setTimeout(resolve,550));
+  }catch(e){toast('无法试听 · '+e.message,'warning');}
+  finally{btn.disabled=false;btn.textContent='▶ 试听';}
+}
 async function saveSoundConfig(){
+  if(!soundReady || !document.querySelector('.snd-sel')){toast('请先重新载入提示音配置','warning');return;}
   var map = {};
   document.querySelectorAll('.snd-sel').forEach(function(s){
     map[s.getAttribute('data-kind')] = s.value;
@@ -1049,11 +1068,11 @@ async function saveSoundConfig(){
   try{
     var d = await api('POST', '/api/_self/notify_sound', {
       enabled: en ? !!en.checked : true,
-      volume: vol ? ((parseInt(vol.value, 10) || 70) / 100) : 0.7,
+      volume: vol ? Number(vol.value)/100 : 0.7,
       map: map,
       style: _pickedBubbleStyle || (_bubbleStyles[0] && _bubbleStyles[0].id) || 'light'
     });
-    if(d && d.ok && typeof toast === 'function') toast('✅ 提示音设置已保存', 'success');
+    if(d?.ok){$('soundDraft').textContent='已保存';toast('气泡和提示音已保存','success');}
     else if(typeof toast === 'function') toast('保存失败', 'error');
   }catch(e){
     if(typeof toast === 'function') toast('保存失败: ' + e.message, 'error');

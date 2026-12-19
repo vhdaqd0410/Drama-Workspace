@@ -189,3 +189,122 @@ def test_view_archived_does_not_write_back(engine, tmp_path, monkeypatch):
     assert engine._collect_video_filenames(project) == ["02.mp4"]
     assert engine.get_episode_status(project)["present"] == [2]
     assert engine.db.get_project(project) == before
+
+
+def test_first_review_and_archives_finish_delivery_reminders(tmp_db, engine, tmp_path):
+    import features
+    import bulk_api
+    app = Flask(__name__)
+    features.register_routes(app, tmp_db, engine)
+    bulk_api.register_routes(app, tmp_db, engine)
+    client = app.test_client()
+    root = tmp_path / "group"
+    engine.nas["group_root"] = str(root)
+    (root / "00已完成" / "归档").mkdir(parents=True)
+    due = str(date.today() - timedelta(days=2))
+    for project in ("归档", "初版", "在剪", "老记录", "修改", "批量", "待提审"):
+        tmp_db.upsert_project(project, "", str(root / project))
+        tmp_db.update_project_status(project, delivered_date=due, due_date=due,
+            custom_status={"归档": "", "修改": "修改中", "待提审": "待提交审核"}.get(project, "剪辑中"))
+    tmp_db.add_audit_log("老记录", "状态变更", "剪辑中 -> 审核中")
+    tmp_db.update_project_status("初版", custom_status="审核中")
+    tmp_db.update_project_status("初版", custom_status="修改中")
+    tmp_db.update_project_status("初版", custom_status="剪辑中")
+    assert client.post("/api/bulk/update_status", json={"names": ["批量"], "custom_status": "审核中"}).get_json()["ok"]
+    tmp_db.update_project_status("批量", custom_status="剪辑中")
+    pending = client.get("/api/notifications").get_json()
+    assert {x["name"] for x in pending["overdue"]} == {"在剪", "待提审"}
+    assert tmp_db.get_project("归档")["custom_status"] == ""
+    assert tmp_db.get_project("初版")["delivered_date"] == due
+    stats = client.get("/api/insights/delivery_stats?month=" + due[:7]).get_json()
+    assert {x["name"] for x in stats["overdue"]} == {"在剪", "待提审"}
+    assert next(x for x in stats["delivered"] if x["name"] == "初版")["delivered_date"] == str(date.today())
+
+
+def test_first_review_is_immutable_across_reedit_and_log_prune(tmp_db):
+    tmp_db.upsert_project("P", "", "")
+    tmp_db.update_project_status("P", custom_status="剪辑中")
+    tmp_db.update_project_status("P", custom_status="审核中")
+    old = str(date.today() - timedelta(days=180))
+    with tmp_db.get_conn() as c:
+        c.execute("UPDATE projects SET created_at=? WHERE name='P'", (old,))
+        c.execute("UPDATE audit_logs SET created_at=? WHERE project_name='P'", (old + " 08:30:00",))
+    tmp_db.prune_logs()
+    for s in ["修改中","二审中","剪辑中","审核中"]:
+        tmp_db.update_project_status("P", custom_status=s)
+    assert tmp_db.first_review_dates()["P"] == old
+    with tmp_db.get_conn() as c:
+        assert c.execute("SELECT count(*) FROM audit_logs WHERE action='初版交付'").fetchone()[0] == 1
+
+
+def _notification_parts(tmp_path):
+    """只执行气泡与声音函数，避免启动正式实例、弹窗或扬声器。"""
+    import os
+    from notification_design import TONES
+    path = ROOT / "main_desktop.py"
+    tree = ast.parse(path.read_text("utf-8-sig"))
+    funcs = {"_strip_emoji", "_bubble_style", "_accent_for", "_theme_for", "_accent_hex_for",
+             "_render_bubble_image", "_api_self_bubble_render", "_api_notify_sound", "_load_sound_cfg",
+             "_sound_cfg_path", "_save_sound_cfg", "_ensure_sound", "_api_self_sound_test"}
+    constants = {"_BUBBLE_STYLES", "_FONT_REG", "_FONT_BOLD", "_EMOJI_RE", "_LIGHT_THEMES",
+                 "_DEFAULT_SOUND_MAP", "_SOUND_KINDS", "_PATTERN_LABELS", "_SOUND_PATTERNS"}
+    nodes = [n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0],"id","") in constants]
+    nodes += [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name in funcs]
+    app = Flask(__name__)
+    played = []
+    scope = dict(os=os, BASE_DIR=str(tmp_path), flask_app=app, __file__=str(tmp_path / "desk.py"),
+                 _MIST_TONES=TONES, _play_pattern=lambda p, v: not played.append((p, v)))
+    exec(compile(ast.Module(nodes, []), str(path), "exec"), scope)
+    return app.test_client(), scope, played
+
+
+def test_notice_preview_is_silent_and_never_saves(tmp_path):
+    import base64
+    import io
+    from PIL import Image
+    c, scope, played = _notification_parts(tmp_path)
+    for style in ("jade", "midnight", "sand"):
+        for title in ["质检完成", "回传失败"]:
+            params = dict(title=title, message="夏日来信" * 30, style=style, actions="copy,open",
+                          inline=1, progress=.72)
+            reply = c.get("/api/_self/bubble_render", query_string=params).get_json()
+            assert reply["ok"] and reply["style"] == style
+            img = Image.open(io.BytesIO(base64.b64decode(reply["image"].split(",")[1])))
+            settings = scope["_BUBBLE_STYLES"][style]
+            assert img.size == (settings["w"], settings["h"]+50)
+            assert img.getpixel((0, 0))[3] == 0
+    assert not played
+    assert not list(tmp_path.iterdir())
+
+
+def test_notice_sound_preset_and_volume(tmp_path):
+    import wave
+    import struct
+    c, scope, played = _notification_parts(tmp_path)
+    url = "/api/_self/notify_sound"
+    presets = c.get(url).get_json()["sound_sets"]
+    assert len(presets["mist"]) == 6
+    for kind, pattern in presets["mist"].items():
+        with wave.open(scope["_ensure_sound"](pattern, .5), "rb") as wav:
+            assert wav.getframerate() == 22050
+            n = wav.getnframes()
+            assert .2 < n / wav.getframerate() < 1
+            pcm = struct.unpack("<%dh" % n, wav.readframes(n))
+            assert pcm[0] == pcm[-1] == 0
+            assert max(map(abs, pcm)) == 6700
+    r = c.post("/api/_self/sound_test?pattern=mist_sync&volume=0.42").get_json()
+    assert r["ok"] and played == [("mist_sync", .42)]
+    assert c.get(url).get_json()["config"]["map"] == presets["classic"]
+    draft = dict(enabled=True, volume=0, style="jade", map=presets["mist"])
+    assert c.post(url, json=draft).get_json()["ok"]
+    assert c.get(url).get_json()["config"] == draft
+
+
+def test_notice_stack_handles_actions_and_overflow():
+    from notification_design import bubble_positions
+    sizes = [(420,158), (380,94), (416,146), (396,90)]
+    cards = bubble_positions(1200, 540, sizes)
+    assert cards[0] is None
+    for i in [1,2]:
+        assert cards[i][1]+sizes[i][1]+12 == cards[i+1][1]
+    assert cards[-1][1]+sizes[-1][1] == 540-72

@@ -207,6 +207,7 @@ function initDesktopSSE(){
             toast('📤 '+payload.project+' 开始回传','info');
           } else if(payload.status==='done'){
             if(!window.__IS_DESKTOP__) playNotifySound('ok');
+            if(typeof loadNotifications==='function') loadNotifications();
             toast('✅ '+payload.project+' 回传完成','success');
             // 回传完成一律弹窗（含整目录交付）：后台/托盘时也能知道
             setTimeout(function(){
@@ -474,15 +475,12 @@ function bindShortcuts(){
     if(isInput) return;
     if(e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r' && !e.shiftKey)){
       e.preventDefault();
-      toast('🔄 刷新中...','info');
-      try{ loadProjects(); }catch(_){}
+      wbRefresh(document.getElementById('wbRefresh'));
       return;
     }
     if((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r'){
       e.preventDefault();
-      toast('♻️  强制重新扫描...','info');
-      try{ localStorage.removeItem('wb_scan_cache'); }catch(_){}
-      api('POST','/api/scan').then(function(){ loadProjects(); }).catch(function(){});
+      scanProjects();
       return;
     }
     if(e.key === 'Escape'){
@@ -2420,6 +2418,7 @@ async function _bulkSetMonthGo(namesStr){
   document.getElementById('bulkMonth').closest('.modal-overlay').remove();
   try{
     const r = await api('POST','/api/bulk/update_month', {names, month});
+    if(typeof loadNotifications==='function') loadNotifications();
     const issue=r.warnings?.length ? '。请核对 '+r.warnings.join('，') : '';
     toast('已更新 '+r.updated+'/'+names.length+' 个项目'+issue,issue || r.updated!==names.length?'warning':'success');
     await loadProjects();

@@ -39,22 +39,28 @@ async function batchRefreshSection(sectionKey, btn){
 }
 
 let _projectsLoading = false, _projectReloadRequested = false;
-async function loadProjects(){
+let _nextBoardForce = false;
+async function loadProjects(force=false){
+  _nextBoardForce ||= force === true;
   // 保存、手动刷新与实时推送可能重叠，合并成一轮尾随请求。
   if (_projectsLoading) {
     _projectReloadRequested = true;
     return _projectsLoading;
   }
   _projectsLoading = (async () => {
+    let ok;
     do {
       _projectReloadRequested = false;
-      await readProjectBoard();
+      const latest = _nextBoardForce;
+      _nextBoardForce = false;
+      ok = await readProjectBoard(latest);
     } while (_projectReloadRequested);
+    return ok;
   })();
-  try { await _projectsLoading; }
+  try { return await _projectsLoading; }
   finally { _projectsLoading = null; }
 }
-async function readProjectBoard(){
+async function readProjectBoard(force=false){
   // 冷启动时 /api/projects 要全量扫盘（几秒），先出骨架屏+扫光，避免空白转圈。
   // 只在首次加载（还没有数据）时显示；延迟 200ms 触发，避免快加载时闪一下。
   try{
@@ -67,7 +73,7 @@ async function readProjectBoard(){
     }
   }catch(_){}
   try{
-    const [d] = await Promise.all([api('GET','/api/projects'), window.boardConfigReady]);
+    const [d] = await Promise.all([api('GET',force?'/api/projects?refresh=1':'/api/projects'), window.boardConfigReady]);
     if(!d || d.ok===false || !Array.isArray(d.sections))
       throw new Error(d?.message || '项目列表响应异常');
     if(d.group_unavailable && projects.length) throw new Error('组内 NAS 暂时无法访问');
@@ -92,6 +98,7 @@ async function readProjectBoard(){
     hideProjectsSkeleton();
     updateLightLists();
     await loadAllEpisodeSummary();
+    return !d.group_unavailable;
   }catch(e){
     hideProjectsSkeleton();
     const notice=$('boardNotice');
@@ -100,20 +107,27 @@ async function readProjectBoard(){
       notice.textContent=(projects.length?'保留上次项目列表。':'暂时无法加载项目。') + e.message + '。请点击顶部刷新重试。';
     }
     if(!projects.length) $('statsRow').textContent='';
+    return false;
   }
 }
 let scanBusy=false;
 async function scanProjects(){
   if(scanBusy) return;
   scanBusy=true;
+  const btn=document.getElementById('wbScan');
+  if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.querySelector('span').textContent='扫描中…';}
   try{
     toast('正在扫描制作部 NAS，查找新增项目…','info');
     const r=await api('POST','/api/scan');
     if(!r || r.ok===false)throw new Error(r?.message || '扫描未完成');
-    toast(r.message||'扫描完成','success');
-    await loadProjects();
+    const ok=await loadProjects(true);
+    if(ok) toast('扫描完成，项目清单已更新','success');
+    else toast('扫描完成，项目列表刷新失败，请重试','warning');
   }catch(e){toast('扫描失败: '+e.message,'error')}
-  finally{scanBusy=false;}
+  finally{
+    scanBusy=false;
+    if(btn){btn.disabled=false;btn.removeAttribute('aria-busy');btn.querySelector('span').textContent='扫描 NAS';}
+  }
 }
 
 async function onStatusChange(pname, sel){
@@ -198,6 +212,7 @@ async function onStatusChange(pname, sel){
   }
 }
 function showStatusResult(r,status){
+  if(typeof loadNotifications==='function') loadNotifications();
   const warning = /失败|异常|未能/.test(r.message||'');
   toast(r.message || ('状态已更新为 ' + (status||'未设置')), warning?'warning':'success');
 }

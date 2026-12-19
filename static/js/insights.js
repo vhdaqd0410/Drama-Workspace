@@ -138,9 +138,9 @@ async function loadDeliveryStats(){
       return '<span style="font-size:12px;background:#f5f5f7;border:1px solid var(--border,#e5e5ea);border-radius:8px;padding:4px 10px">'
         + label + ' <b style="color:' + color + '">' + val + '</b></span>';
     };
-    let html = pill('✅ 按时交付率', rate, '#34c759');
-    html += pill('📦 已交付', d.delivered_count || 0, '#0071e3');
-    html += pill('⏳ 未交付', d.undelivered_count || 0, '#86868b');
+    let html = pill('✅ 初版按时率', rate, '#34c759');
+    html += pill('📦 已送审或归档', d.delivered_count || 0, '#0071e3');
+    html += pill('⏳ 待送审', d.undelivered_count || 0, '#86868b');
     html += pill('🔴 迟交', d.late_count || 0, '#ff3b30');
     if(d.overdue_count){
       html += '<span style="font-size:12px;color:#c5221f;font-weight:600">⚠️ ' + d.overdue_count + ' 个逾期预警</span>';
@@ -287,7 +287,7 @@ function buildCalQuickChips(){
   Object.keys(_calData).forEach(k=>{
     if(k===t) todayCnt = _calData[k].length;
     if(k===tm && k.slice(0,7)===nowMonth) tomorrowCnt = _calData[k].length;
-    if(k<t) overdueCnt += _calData[k].length;
+    if(k<t) overdueCnt += _calData[k].filter(p=>!p.submitted).length;
   });
   return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
     <button class="btn btn-sm" style="${t.slice(0,7)===insightsCalMonth?'background:#0071e3;color:#fff;border-color:#0071e3':''}" onclick="gotoCalDate('${t}')">📌 今日 (${todayCnt})</button>
@@ -349,7 +349,7 @@ function calHover(el){
   tip.id = 'calTip';
   tip.style.cssText = 'position:fixed;z-index:41000;background:rgba(0,0,0,.85);color:#fff;border-radius:8px;padding:8px 12px;font-size:12px;max-width:320px;box-shadow:0 8px 24px rgba(0,0,0,.35);pointer-events:none';
   tip.innerHTML = projs.length
-    ? `<div style="font-weight:600;margin-bottom:4px">${el.dataset.calDay} 交付 ${projs.length} 部：</div>` + projs.map(n=>'• '+escHtml(n.name||n)).join('<br>')
+    ? `<div style="font-weight:600;margin-bottom:4px">${el.dataset.calDay} 交付 ${projs.length} 部：</div>` + projs.map(n=>'• '+escHtml(n.name||n)+(n.first_review_date?' · 初版 '+escHtml(n.first_review_date):n.submitted?' · 已送审或归档':'')).join('<br>')
     : '当日无交付';
   document.body.appendChild(tip);
   const r = el.getBoundingClientRect();

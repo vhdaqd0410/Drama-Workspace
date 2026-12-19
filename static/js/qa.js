@@ -1211,13 +1211,16 @@ async function loadQAHistory(p) { }
 async function loadQAHistoryRun(p, i) { }
 
 // ===== 质检概览统计条（质检中心顶部）=====
+let qaOverviewRequest=0;
 async function loadQASummary() {
+  const request=++qaOverviewRequest;
   const bar = document.getElementById('qaSummaryBar');
   if (!bar) return;
   bar.innerHTML = '<div style="padding:12px 16px;color:#86868b;font-size:13px;text-align:center">加载质检统计...</div>';
   try {
     const d = await api('GET', '/api/qa/summary');
-    if (!d || !d.ok) { bar.innerHTML = ''; return; }
+    if(request!==qaOverviewRequest)return;
+    if(!d?.ok) throw new Error('质检概览不可用');
     const s = d.summary || {};
     const bs = d.by_status || {};
     const passCount = (bs.pass || []).length;
@@ -1248,7 +1251,9 @@ async function loadQASummary() {
     </div>
     ${failHtml ? `<div style="margin-top:6px;font-size:12px;color:#c5221f;padding:0 4px">⚠️ 未通过质检的项目: ${failHtml}</div>` : ''}`;
   } catch (e) {
-    bar.innerHTML = '';
+    if(request!==qaOverviewRequest)return;
+    bar.innerHTML = '<div class="wb-muted">未能加载质检概览 <button class="btn btn-sm" onclick="loadQASummary()">重试</button></div>';
+    return false;
   }
 }
 

@@ -130,37 +130,38 @@
       var el = document.getElementById('editorContent');
       if(!el) return;
       // 先出轮廓骨架 + 扫光，再等数据（与首页加载项目卡片同一套 sk-* 效果）
-      var _sk = '';
-      for(var _i = 0; _i < 8; _i++){
-        _sk += '<div class="sk-card">'
-          + '<div class="sk-bar sk-l1"></div>'
-          + '<div class="sk-bar sk-l2"></div>'
-          + '<div class="sk-chips"><div class="sk-bar sk-chip"></div><div class="sk-bar sk-chip"></div><div class="sk-bar sk-chip"></div></div>'
-          + '<div class="sk-bar sk-line"></div>'
-          + '<div class="sk-bar sk-line short"></div>'
-          + '</div>';
-      }
-      el.innerHTML = '<div class="sk-wrap">'
-        + '<div style="display:flex;align-items:center;gap:10px;padding:4px 2px 14px">'
-        +   '<div class="sk-bar" style="height:18px;width:190px"></div>'
-        +   '<div class="sk-bar" style="height:12px;width:120px;margin-left:auto"></div>'
-        + '</div>'
-        + '<div class="sk-grid">' + _sk + '</div></div>';
+      const line=wbSkeletonLine;
+      const person=`<div class="ed-person"><div class="wb-tools">${line('30%',16)}${line('22%')}</div>
+        <div class="ed-track"></div>${line('78%')}</div>`;
+      const project=`<div class="ed-one">${line('46%',16)}<div class="ed-track"></div>
+        ${line('31%')}${line('38%')}${line('21%')}</div>`;
+      el.setAttribute('aria-busy','true');
+      el.innerHTML=`<div role="status" aria-label="正在读取剪辑进度" class="ed-sk">
+        <div class="wb-tools">${line('92px',20)}${line('285px',32)}</div>
+        ${wbSkeletonMetrics(5)}
+        <div class="wb-tools ed-tools">${line('215px',34)}${line('130px',34)}${line('240px')}</div>
+        <div class="ed-layout sk-grid">
+          <div class="sk-card">${person.repeat(6)}</div>
+          <div class="sk-card"><div class="ed-title">${line('24%',18)}</div>${project.repeat(4)}</div>
+        </div></div>`;
       try{
         var d = await api('GET','/api/editor/view?scope='+this._scope);
         if(seq!==this._seq) return;
-        if(!d || !d.ok){ el.innerHTML = '<div style="color:#ff3b30">加载失败</div>'; return; }
+        if(!d || !d.ok) throw new Error(d?.message||'进度不可用');
         this._data = (d.editors || []).map(ed=>{
           const count=(ed.projects||[]).reduce((sum,p)=>sum+(p.verified===false?p.total_count:0),0);
           return {...ed,unverified:count,remaining:Math.max(0,ed.episode_count-ed.done_count-count)};
         });
         this._render(el);
+        return true;
       }catch(e){
         if(seq!==this._seq) return;
-        el.innerHTML = '<div style="color:#ff3b30">加载失败: '+escHtml(e.message)+'</div>';
+        el.innerHTML = '<div style="color:var(--danger)">读取进度失败 · '+escHtml(e.message)+' <button class="btn" onclick="WB.editor.load()">重试</button></div>';
+        return false;
+      }finally{
+        if(seq===this._seq) el.removeAttribute('aria-busy');
       }
     },
-
     select(name){
       this._selected = name;
       this.drawPeople();

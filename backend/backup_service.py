@@ -89,7 +89,7 @@ def list_backups():
 def _files():
     for rel in ("backend/config.yaml", "data/config.json", "data/revision_auth.json",
                 "data/commission_custom.json", "data/fenmiaozhen_links.json",
-                "plugins/commission/config.json"):
+                "data/notify_sound.json", "plugins/commission/config.json"):
         yield rel, _BASE / rel
 
 
