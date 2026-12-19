@@ -56,14 +56,9 @@ python main_desktop.py          :: 桌面版（推荐）
 | 日志 | `desktop.log`（轮转 3 份） |
 | 单实例 | 命名互斥量 `DramaWorkspace.SingleInstance.Mutex` |
 
-**重启方式**（改完代码必须重启）：
+**正式版重启**
 
-```powershell
-Get-Process pythonw* -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep 6
-Start-Process -FilePath "C:\Users\Admin\AppData\Local\Programs\Python\Python310\pythonw.exe" `
-  -ArgumentList "main_desktop.py" -WorkingDirectory "C:\Users\Admin\Desktop\视频工作台"
-```
+先确认 8089 监听进程的完整启动路径与当前安装目录一致，检查有无进行中的同步、回传、质检或外部导出。通过已认证的本机 `POST /api/quit` 请求该实例退出。等待原进程及端口释放，用原工作目录、解释器和启动参数重启这一个实例。不要按进程名称批量强制关闭 Python。重启后检查 `/api/health`、首页资源和应用日志。
 
 > 用 `pythonw.exe` 起是为了不弹控制台窗口。调试时用 `python main_desktop.py` 能看到输出。
 
