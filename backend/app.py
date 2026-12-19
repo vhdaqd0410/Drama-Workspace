@@ -82,6 +82,7 @@ logger = logging.getLogger("nas-bridge")
 
 db = Database(config.get("database", "nas_bridge.db"))
 sync_engine = SyncEngine(config, db)
+qa_engine.event_sink = sync_engine._sse_publish
 watcher = Watcher(config, db)
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1903,7 +1904,7 @@ except ImportError as e:
 
 try:
     from bulk_api import register_routes as _register_bulk
-    _register_bulk(app, db, sync_engine)
+    _register_bulk(app, db, sync_engine, qa_engine=qa_engine)
     print("[OK] bulk_api 已注册")
 except ImportError as e:
     print("[WARN] bulk_api 未加载:", e)
@@ -1945,7 +1946,7 @@ except ImportError as e:
 
 try:
     from features import register_routes as _register_features
-    _register_features(app, db)
+    _register_features(app, db, sync_engine=sync_engine)
     print("[OK] features(待办/时间轴/备份/缩略图) 已注册")
 except ImportError as e:
     print("[WARN] features(待办/时间轴/备份/缩略图) 未加载:", e)
@@ -2032,6 +2033,9 @@ def create_app():
         sync_engine.start_nas_health_check()
     except Exception:
         pass
+    # 更新代码后首次启动跳过清理、状态修复和改写提成配置。
+    if os.environ.get("DRAMA_CODE_UPDATE") == "1":
+        return app
     # 清理超过 90 天的日志表（delivery_logs/sync_logs/audit_logs），防 DB 无限膨胀
     try:
         _n = db.prune_logs(keep_days=90)

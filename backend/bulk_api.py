@@ -18,7 +18,7 @@ def backfill_months(now, count=6):
     return out
 
 
-def register_routes(app, db, engine=None):
+def register_routes(app, db, engine=None, qa_engine=None):
     def updated(count):
         if engine is not None:
             engine.invalidate_projects_cache()
@@ -194,7 +194,26 @@ def register_routes(app, db, engine=None):
                 if r.get("status") in ("pending", "running", "syncing"):
                     active_list.append(dict(r))
 
-            return jsonify({"ok": True, "logs": all_logs, "active_runs": active_list})
+            # 只读当前任务内存快照，任务中心无需为监控列表重新遍历组盘。
+            import task_registry
+            live = {(r['project'], r['kind']): r for r in task_registry.active()}
+            if engine is not None and hasattr(engine, '_sync_heartbeat'):
+                with engine._lock:
+                    for name in engine._sync_heartbeat:
+                        live.setdefault((name, 'sync'), dict(project=name, kind='sync'))
+            if qa_engine is not None:
+                with qa_engine._progress_lock:
+                    latest = dict(qa_engine._latest_progress)
+                for name, progress in latest.items():
+                    if qa_engine.is_running(name):
+                        live[name, 'qa'] = dict(project=name, kind='qa', current=progress.get('done'),
+                                               total=progress.get('total'), message=progress.get('current_video'))
+            for run in active_list:
+                name = run.get('project_name')
+                if name and not any((name, k) in live for k in ('delivery', 'deliver')):
+                    live[name, 'deliver'] = dict(project=name, kind='deliver', message=run.get('message'))
+            return jsonify({"ok": True, "logs": all_logs, "active_runs": active_list,
+                            "active_tasks": list(live.values())})
         except Exception as e:
             import traceback; traceback.print_exc()
             return jsonify({"ok": False, "msg": str(e)}), 500

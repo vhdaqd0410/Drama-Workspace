@@ -1,5 +1,6 @@
 """Additional routes for workbench enhancements."""
 import os as _os
+import threading as _threading
 import re as _re
 import io as _io
 import base64 as _b64
@@ -30,6 +31,14 @@ def _yaml_cfg():
         return {}
 
 
+def _editable_config():
+    """禁止在读取失败时用空配置覆盖原文件。"""
+    conf = _yaml_cfg()
+    if not isinstance(conf, dict) or not conf:
+        raise ValueError('原设置读取失败，请检查配置文件，未进行覆盖')
+    return conf
+
+
 def _yaml_get(dotted, default=None):
     """按 a.b.c 点路径读取 yaml 配置。"""
     cur = _yaml_cfg()
@@ -43,7 +52,7 @@ def _yaml_get(dotted, default=None):
 
 def _yaml_save(new_cfg):
     """整体写回 config.yaml（保留未知键，仅更新给定结构）。"""
-    merged = _yaml_cfg()
+    merged = _editable_config()
     merged.update(new_cfg)
     tmp = _CONFIG_YAML + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -103,6 +112,34 @@ def _episode_summary_scan_tasks():
         o = _EPISODE_SCAN_OVERRIDES.get(label, {"skip": [], "depth": 0})
         tasks.append((root, o["skip"], o["depth"]))
     return tasks
+
+_workbook_lock = _threading.Lock()
+
+
+def _replace_workbook(path, contents, original):
+    # 同目录写完再替换。打开或等待确认期间若别人已保存，要求重新载入。
+    import tempfile
+    with tempfile.NamedTemporaryFile(dir=_os.path.dirname(_os.path.abspath(path)),
+                                     suffix='.tmp', delete=False) as temp:
+        stage = temp.name
+    try:
+        with open(stage, 'wb') as f:
+            f.write(contents)
+            f.flush()
+            _os.fsync(f.fileno())
+        with _workbook_lock:
+            if original is None:
+                if _os.path.exists(path):
+                    raise ValueError('目标文件刚刚被创建，请重新载入')
+            else:
+                with open(path, 'rb') as src:
+                    if src.read() != original:
+                        raise ValueError('目标文件已更新，请重新载入后再追加')
+            _os.replace(stage, path)
+    finally:
+        if _os.path.exists(stage):
+            _os.unlink(stage)
+
 
 def _parse_assign_line(plan, line):
     """解析一行 '剪辑师：1-3，44-45' 加入 plan（统一委托 fenji_parser，避免多份漂移）。"""
@@ -1000,7 +1037,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
     def api_config_get():
         """返回扁平化配置（yaml 视角）。前端设置页按此读取。"""
         try:
-            cfg = _yaml_cfg()
+            cfg = _editable_config()
             flat = {
                 "group_root": (cfg.get("nas", {}) or {}).get("group_root", ""),
                 "qa_workers": ((cfg.get("qa", {}) or {}).get("workers", 4)),
@@ -1059,7 +1096,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """把扁平设置写回 config.yaml 的嵌套结构，与 app.py 读取同源。"""
         data = request.get_json(silent=True) or {}
         try:
-            cfg = _yaml_cfg()
+            cfg = _editable_config()
             cfg.setdefault("nas", {})
             cfg.setdefault("qa", {})
             cfg.setdefault("paths", {})
@@ -1192,13 +1229,27 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """接收前端分集结果，保存到 DB（并同步写回提成工具的项目文件，保证口径一致）。"""
         body = request.get_json(silent=True) or {}
         project_name = body.get("project_name") or ""
-        total = int(body.get("total_episodes") or 0)
+        from fenji_parser import check_total
+        try:
+            total = check_total(body.get('total_episodes'))
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
         assign = body.get("assign") or {}
         if not project_name:
             return jsonify({"ok": False, "message": "缺少 project_name"}), 400
         if not isinstance(assign, dict) or len(assign) == 0:
             return jsonify({"ok": False, "message": "assign 为空"}), 400
         try:
+            upper = total or check_total((db.get_project(project_name) or {}).get('total_episodes')) or 100000
+            clean = {}
+            for key, person in assign.items():
+                if not key.isdecimal() or len(key) > 10 or not 1 <= int(key) <= upper:
+                    return jsonify(ok=False, message=f'第 {key} 集超出范围'), 400
+                ep = str(int(key))
+                if ep in clean or not isinstance(person, str) or not person.strip():
+                    return jsonify(ok=False, message=f'第 {ep} 集重复或未填写人员'), 400
+                clean[ep] = person.strip()
+            assign = clean
             db.set_episode_plan(project_name, assign)
             # 同步写回项目文件（提成工具的输入），保证两边分集一致
             _file_synced = False
@@ -1620,13 +1671,21 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     continue
                 proj_name = str(row[0] or '').strip() if row[0] else ''
                 assign_str = str(row[2] or '').strip() if len(row) > 2 else ''
+                if proj_name in ('项目', '项目名称', '项目名') and not _re.search(r'\d', assign_str):
+                    continue
                 if proj_name:
                     cur_project = proj_name
                     projects_plan.setdefault(cur_project, {})
                 elif not cur_project:
                     continue
                 if assign_str and cur_project:
-                    _parse_assign_line(projects_plan[cur_project], assign_str)
+                    from fenji_parser import add_checked_range
+                    parts = _re.split('[:：]', assign_str, maxsplit=1)
+                    if len(parts) == 2:
+                        try:
+                            add_checked_range(projects_plan[cur_project], *parts)
+                        except ValueError as conflict:
+                            return jsonify(ok=False, msg=f'{cur_project} 未导入，{conflict}'), 400
         except Exception as e:
             return jsonify(ok=False, msg='Excel 解析失败: ' + str(e)), 400
 
@@ -1881,6 +1940,17 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         if not assign:
             return jsonify(ok=False, msg='assign 为空'), 400
 
+        from fenji_parser import add_checked_range, check_total
+        try:
+            if not isinstance(assign, list) or not all(isinstance(row, dict) for row in assign):
+                raise ValueError('分集格式有误')
+            seen = {}
+            total = check_total(body.get('total_episodes'))
+            for row in assign:
+                row['range'] = add_checked_range(seen, row.get('person'), row.get('range'), total)
+        except ValueError as e:
+            return jsonify(ok=False, msg=str(e)), 400
+
         # 1. 获取基准 bytes
         target_path = (body.get('target_path') or '').strip()
         use_target = bool(target_path)
@@ -1939,7 +2009,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     actually_read_from = 'target'
                     _logger.info('从目标文件读取 (已有数据): %s', target_path)
                 except Exception as e:
-                    _logger.warning('读取目标文件失败, 回退到模板: %s', e)
+                    return jsonify(ok=False, msg=f'读取目标文件失败，已停止写入。{e}'), 409
             else:
                 _logger.info('目标文件不存在, 从模板启动: %s', target_path)
 
@@ -2008,8 +2078,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                             ok=False,
                             msg=f'目标文件正被占用，无法写入：{safe_tgt}\n（可能原因：目标表格正被 Excel/WPS 打开，请关闭后重试）',
                         ), 409
-                with open(safe_tgt, 'wb') as f:
-                    f.write(new_bytes)
+                _replace_workbook(safe_tgt, new_bytes, tpl_bytes if actually_read_from == 'target' else None)
                 actually_saved = safe_tgt
                 _logger.info('✅ 已追加到目标: %s (读取源=%s)', safe_tgt, actually_read_from)
             except Exception as e:
@@ -2034,8 +2103,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             # 只在没有 target_path 时才写回模板 (保持旧行为兼容)
             if tpl_name and not tpl_b64:
                 try:
-                    with open(tpl_path, 'wb') as f:
-                        f.write(new_bytes)
+                    _replace_workbook(tpl_path, new_bytes, tpl_bytes)
                     _logger.info('已写回模板 %s (大小 %d 字节)', tpl_name, len(new_bytes))
                 except Exception as e:
                     _logger.warning('写回模板失败: %s', e)

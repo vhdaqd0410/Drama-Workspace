@@ -1,28 +1,54 @@
 /* ============ 任务中心 Tab ============ */
-let _activityCache = null;
-async function loadActivityTab(){
-  const el = document.getElementById('activityContent');
+let activityVersion=0;
+async function loadActivityTab(silent=false){
+  const el = $('activityContent'), id=++activityVersion;
   if(!el) return;
-  if(_activityCache){
-    el.innerHTML = _activityCache;
-    _bindActivityFilters();
-    return;
-  }
-  el.innerHTML = '<div style="text-align:center;padding:40px;color:#86868b">加载中...</div>';
+  if(!el.querySelector('#actSearch')) el.innerHTML='<p class="wb-empty">读取任务中…</p>';
   try{
-    const d = await api('GET','/api/activity_log?limit=200');
-    if(!d.ok){ el.innerHTML = '<div style="color:#ff3b30">加载失败</div>'; return; }
-    _activityCache = _renderActivityHTML(d);
-    el.innerHTML = _activityCache;
-    _bindActivityFilters();
+    const [data,notices]=await Promise.all([api('GET','/api/activity_log?limit=200'),loadNotifications()]);
+    if(id!==activityVersion || !el.isConnected) return;
+    if(!data?.ok) throw new Error(data?.message || '任务列表不可用');
+    if(silent && el.contains(document.activeElement)) return;
+    const saved=['actSearch','actType','actStatus'].map(key=>[key,$(key)?.value||'']);
+    el.innerHTML=renderTaskSummary(data,notices||{})+_renderActivityHTML(data);
+    for(const [key,val] of saved) if($(key)) $(key).value=val;
+    _bindActivityFilters();_filterActivity();
   }catch(e){
-    el.innerHTML = '<div style="color:#ff3b30">加载失败: '+e.message+'</div>';
+    if(id===activityVersion && !silent) el.innerHTML='<p class="wb-empty">'+escHtml(e.message)+' <button class="btn" onclick="loadActivityTab()">重试</button></p>';
   }
 }
-
+function wbProjectLink(name){
+  return `<button class="wb-project-link" data-project="${escHtml(name||'')}" onclick="jumpToProject(this.dataset.project)">${escHtml(name||'未命名项目')}</button>`;
+}
+function renderTaskSummary(data,notices){
+  const active=data.active_tasks||[];
+  const pending=(notices.overdue||[]).map(p=>({...p,tag:'逾期'}))
+    .concat((notices.today_deliver||[]).map(p=>({...p,tag:'今天'})));
+  const todos=(notices.todos||[]).reduce((n,t)=>n+Number(t.count||0),0);
+  const failed=(data.logs||[]).filter(l=>['error','fail','failed'].includes(l.status));
+  const kinds={qa:'质检',sync:'素材同步',deliver:'回传',delivery:'交付'};
+  const live=active.map(t=>`<div class="wb-task-line"><strong>${kinds[t.kind]||'进行中'}</strong>
+    ${wbProjectLink(t.project)}<span class="wb-muted">${escHtml(t.message||'')}</span>
+    <b>${t.total? Number(t.current||0)+' / '+Number(t.total):'进行中'}</b></div>`).join('');
+  const soon=pending.slice(0,5).map(p=>`<div class="wb-task-line"><strong class="wb-attn">${p.tag}</strong>${wbProjectLink(p.name)}<span>${escHtml(p.date||'')}</span></div>`).join('');
+  return `<div class="wb-tools"><h3>任务中心</h3><span class="wb-muted">运行状态每 15 秒更新</span>
+    <button class="btn btn-sm" onclick="openTaskBoard()">全部待办</button>
+    <button class="btn btn-sm" onclick="openNotifications()">交期与通知</button></div>
+    <div class="wb-metrics">
+      <div><span>正在运行</span><b>${active.length}</b></div>
+      <button onclick="openNotifications()"><span>逾期及今日交付</span><b class="wb-attn">${notices.ok?pending.length:'—'}</b></button>
+      <button onclick="openTaskBoard()"><span>未完成待办</span><b>${notices.ok?todos:'—'}</b></button>
+      <button onclick="document.getElementById('actStatus').value='fail';_filterActivity()"><span>近期失败记录</span><b class="wb-attn">${failed.length}</b></button>
+    </div><div class="wb-activity">
+    ${live||'<span class="wb-muted">当前没有运行中的同步、质检或回传</span>'}
+    ${soon}${pending.length>5?'<button class="btn" onclick="openNotifications()">查看其余交期</button>':''}</div>
+    <div class="wb-tools" style="margin:20px 0 12px"><h3>操作记录</h3><span class="wb-muted">最近 ${data.logs.length} 条 · 失败记录可能已重试成功</span></div>`;
+}
+setInterval(()=>{
+  if(!document.hidden && $('tab-activity')?.classList.contains('active') && !$('wbNotifications')) loadActivityTab(true);
+},15000);
 function _renderActivityHTML(d){
   const logs = d.logs || [];
-  const active = d.active_runs || [];
   const fmtSize = (b) => { b = Number(b)||0; if(b<1024) return b+'B'; if(b<1048576) return (b/1024).toFixed(1)+'KB'; if(b<1073741824) return (b/1048576).toFixed(1)+'MB'; return (b/1073741824).toFixed(2)+'GB'; };
   const statusCls = (s) => {
     if(s==='success') return 'color:#34c759';
@@ -39,13 +65,6 @@ function _renderActivityHTML(d){
   </div>`;
 
   // 进行中的任务
-  if(active.length){
-    html += `<div style="margin-bottom:16px;padding:14px;background:#fff3cd;border-radius:8px;border:1px solid #ffe08a">
-      <b style="color:#856404">⏳ 进行中的回传任务</b><br>
-      ${active.map(r => `<span style="margin-right:12px">${r.project_name} (${r.status})</span>`).join('')}
-    </div>`;
-  }
-
   if(!logs.length){
     html += '<div style="text-align:center;padding:60px;color:#86868b">📭 暂无操作日志</div>';
   }else{
@@ -62,17 +81,17 @@ function _renderActivityHTML(d){
       </thead><tbody>`;
     logs.forEach(l => {
       const icon = l.type==='sync' ? '📦' : '📤';
-      const st = l.status || '';
+      const st = ['error','failed'].includes(l.status)?'fail':l.status || '';
       const label = st==='success'?'成功':st==='fail'?'失败':st==='info'?'信息':st;
       const detail = l.message || l.file_name || l.action || '';
       const time = (l.created_at||'').replace('T',' ').slice(0,19);
       html += `<tr style="border-bottom:1px solid #f0f0f0">
         <td style="padding:8px 10px;color:#86868b;font-size:12px">${time}</td>
-        <td style="padding:8px 10px">${icon}</td>
-        <td style="padding:8px 10px;font-weight:500">${l.project_name}</td>
-        <td style="padding:8px 10px;color:#555">${detail}</td>
+        <td style="padding:8px 10px">${icon} ${l.type==='sync'?'同步':'回传'}</td>
+        <td style="padding:8px 10px;font-weight:500">${wbProjectLink(l.project_name)}</td>
+        <td style="padding:8px 10px;color:#555">${escHtml(detail)}</td>
         <td style="padding:8px 10px;text-align:right;font-variant-numeric:tabular-nums">${fmtSize(l.file_size||0)}</td>
-        <td style="padding:8px 10px;text-align:center;font-weight:600;${statusCls(st)}">${label}</td>
+        <td style="padding:8px 10px;text-align:center;font-weight:600;${statusCls(st)}">${escHtml(label)}</td>
       </tr>`;
     });
     html += '</tbody></table>';
@@ -113,15 +132,16 @@ function _filterActivity(){
 async function loadReportTab(){
   const el = document.getElementById('reportContent');
   if(!el) return;
+  const previous=$('reportMonth')?.value;
   const now = new Date();
   const curMonth = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
   const html = `
-  <div style="display:flex;gap:10px;margin-bottom:16px;align-items:center">
-    <label style="color:#666">📅 选择月份：</label>
-    <select id="reportMonth" style="padding:8px;border:1px solid #e5e5ea;border-radius:8px">
+  <div style="display:flex;gap:10px;margin-bottom:16px;align-items:center;flex-wrap:wrap">
+    <label style="color:var(--text-sec)">📅 选择月份</label>
+    <select id="reportMonth" onchange="reportChangeMonth()" style="padding:8px;border:1px solid #e5e5ea;border-radius:8px">
       ${_monthOptions()}
     </select>
-    <button class="btn btn-sm btn-primary" onclick="_loadReportData();if(typeof renderWorkloadBoard==='function')renderWorkloadBoard('reportWorkloadBoard')">🔍 查看报告</button>
+
     <button class="btn btn-sm" id="btnCommission" onclick="showCommissionReport()" style="background:#af52de;color:#fff" title="从分集数据计算本月每人绩效与提成">💰 提成/绩效</button>
     <button class="btn btn-sm" id="btnPersonCards" onclick="showPersonCards()" style="background:#0071e3;color:#fff" title="年度每人工作量卡片与趋势">👥 个人卡片</button>
     <button class="btn btn-sm" onclick="exportCommissionReport()" style="background:#ff9500;color:#fff" title="按分集数据生成月度最终提成表（Excel）">📊 生成提成表</button>
@@ -129,16 +149,24 @@ async function loadReportTab(){
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-sec);cursor:pointer" title="仅当月卡前（一卡剪辑）规则有变动时勾选，勾选后卡前提成构成整格标黄">
       <input type="checkbox" id="chkCardRuleChanged" style="width:15px;height:15px"> 本月卡前规则变动（标黄）
     </label>
+    <button class="btn btn-sm" onclick="openInsightsDialog()" title="跨月统计、状态和交付日历">数据洞察</button>
     <button class="btn btn-sm" onclick="_downloadExcel()" style="background:#34c759;color:#fff">📥 下载 Excel</button>
   </div>
+  <div id="monthSummary"></div>
   <div id="reportWorkloadBoard" style="margin-bottom:20px"></div>
   <div id="commissionBoard" style="margin-bottom:20px"></div>
   <div id="personCardsBoard" style="margin-bottom:20px"></div>
   <div id="reportBody">正在加载...</div>`;
   el.innerHTML = html;
-  // 渲染工作量/数据看板
-  try{ if(typeof renderWorkloadBoard==='function') await renderWorkloadBoard('reportWorkloadBoard'); }catch(_){}
+  if(previous) $('reportMonth').value=previous;
+  reportChangeMonth();
+}
+function reportChangeMonth(){
   _loadReportData();
+  for(const id of ['commissionBoard','personCardsBoard']) if($(id)) $(id).replaceChildren();
+  _setActiveBtn('');
+  if($('reportWorkloadBoard')) $('reportWorkloadBoard').replaceChildren();
+  if(typeof renderWorkloadBoard==='function') renderWorkloadBoard('reportWorkloadBoard');
 }
 
 // 按钮反馈：高亮当前视图按钮 + 显示加载态
@@ -178,6 +206,7 @@ async function _loadPersonCards(){
     if(month){ qs.push('month=' + encodeURIComponent(month)); qs.push('year=' + encodeURIComponent(month.slice(0,4))); }
     if(qs.length) url += '?' + qs.join('&');
     const d = await api('GET', url);
+    if($('reportMonth')?.value!==month) return;
     if(!d || !d.ok){ el.innerHTML = '<div style="color:var(--red);padding:12px">'+escHtml(d?.message||'加载失败')+'</div>'; return; }
     const cards = d.cards || [];
     const focusMonth = d.month || month || '';
@@ -230,6 +259,7 @@ async function _loadCommissionReport(){
   el.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-sec)">💰 正在计算提成/绩效...</div>';
   try{
     const d = await api('GET','/api/commission/monthly?month=' + encodeURIComponent(month));
+    if($('reportMonth')?.value!==month) return;
     if(!d || !d.ok){ el.innerHTML = '<div style="color:var(--red);padding:12px">' + escHtml(d?.message||'加载失败') + '</div>'; return; }
     const s = d.summary || {};
     let rows = d.rows || [];
@@ -335,7 +365,10 @@ function _monthOptions(){
   return out;
 }
 
+let monthRequestId=0;
 async function _loadReportData(){
+  const id=++monthRequestId;
+  if($('monthSummary')) $('monthSummary').replaceChildren();
   const el = document.getElementById('reportBody');
   if(!el) return;
   const monthSel = document.getElementById('reportMonth');
@@ -343,40 +376,34 @@ async function _loadReportData(){
   el.innerHTML = '<div style="text-align:center;padding:30px;color:#86868b">🔍 正在加载 ' + (month||'') + ' 报告...</div>';
   try{
     const d = await api('GET','/api/report/monthly?month=' + encodeURIComponent(month));
+    if(id!==monthRequestId || !el.isConnected) return;
     if(!d.ok){ el.innerHTML = '<div style="color:#ff3b30;padding:20px">加载失败</div>'; return; }
     el.innerHTML = _renderReportHTML(d);
+    const metrics = el.querySelector('.wb-metrics');
+    if(metrics && $('monthSummary')) $('monthSummary').appendChild(metrics);
   }catch(e){
-    el.innerHTML = '<div style="color:#ff3b30;padding:20px">加载失败: '+e.message+'</div>';
+    if(id!==monthRequestId) return;
+    el.innerHTML = '<div style="color:#ff3b30;padding:20px">加载失败: '+escHtml(e.message)+'</div>';
   }
 }
 
 function _renderReportHTML(d){
-  const fmtSize = (b) => { b = Number(b)||0; if(b<1024) return b+'B'; if(b<1048576) return (b/1024).toFixed(1)+'MB'; if(b<1073741824) return (b/1048576).toFixed(1)+'MB'; return (b/1073741824).toFixed(2)+'GB'; };
+  const fmtSize = (b) => { b = Number(b)||0; if(b<1024) return b+'B'; if(b<1048576) return (b/1024).toFixed(1)+'KB'; if(b<1073741824) return (b/1048576).toFixed(1)+'MB'; return (b/1073741824).toFixed(2)+'GB'; };
   const ds = d.delivery_stats || {};
   const summary = d.summary_by_department || [];
   const projects = d.projects || [];
 
-  let html = `
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:20px">
-    <div style="background:linear-gradient(135deg,#007aff,#5ac8fa);color:#fff;padding:16px;border-radius:12px">
-      <div style="font-size:13px;opacity:.85">📦 本月项目</div>
-      <div style="font-size:28px;font-weight:700;margin-top:4px">${projects.length}</div>
-    </div>
-    <div style="background:linear-gradient(135deg,#34c759,#30d158);color:#fff;padding:16px;border-radius:12px">
-      <div style="font-size:13px;opacity:.85">📤 总回传数据量</div>
-      <div style="font-size:28px;font-weight:700;margin-top:4px">${fmtSize(ds.total_bytes)}</div>
-      <div style="font-size:12px;opacity:.75">${ds.file_count||0} 个文件</div>
-    </div>
-    <div style="background:linear-gradient(135deg,#ff9500,#ff3b30);color:#fff;padding:16px;border-radius:12px">
-      <div style="font-size:13px;opacity:.85">🎬 总集数</div>
-      <div style="font-size:28px;font-weight:700;margin-top:4px">${summary.reduce((s,x)=>s+(x.total_eps||0),0)}</div>
-    </div>
-    <div style="background:linear-gradient(135deg,#af52de,#5856d6);color:#fff;padding:16px;border-radius:12px">
-      <div style="font-size:13px;opacity:.85">🏢 涉及部门</div>
-      <div style="font-size:28px;font-weight:700;margin-top:4px">${summary.length}</div>
-    </div>
+  const completed=projects.filter(p=>p.custom_status==='已完成').length;
+  const n=projects.length, pct=n?Math.round(completed/n*100):0;
+  const total=summary.reduce((s,row)=>s+Number(row.total_eps||0),0);
+  const delivered=projects.filter(p=>p.delivery_status==='delivered').length;
+  let html=`<div class="wb-metrics">
+    <div><span>归属本月</span><b>${n} 部</b><small>${summary.length} 个部门</small></div>
+    <div><span>项目完成率</span><b class="wb-ok">${n?pct+'%':'—'}</b><small>已完成 ${completed} · 未完成 ${n-completed}</small></div>
+    <div><span>已交付项目</span><b>${delivered} 部</b><small>按项目交付状态统计</small></div>
+    <div><span>项目总集数</span><b>${total} 集</b><small>${projects.filter(p=>!Number(p.total_episodes)).length} 部未填总集数</small></div>
+    <div><span>当月回传量</span><b>${fmtSize(ds.total_bytes)}</b><small>按实际回传时间 · ${ds.file_count||0} 个文件</small></div>
   </div>`;
-
   if(!summary.length){
     html += '<div style="text-align:center;padding:60px;color:#86868b">📭 ' + d.month + ' 没有设置月份的项目</div>';
     return html;
@@ -394,7 +421,7 @@ function _renderReportHTML(d){
     </tr></thead><tbody>`;
   summary.forEach(s => {
     html += `<tr style="border-bottom:1px solid #f0f0f0">
-      <td style="padding:8px 10px;font-weight:500">${s.department||'(未分类)'}</td>
+      <td style="padding:8px 10px;font-weight:500">${escHtml(s.department||'(未分类)')}</td>
       <td style="padding:8px 10px;text-align:right">${s.total}</td>
       <td style="padding:8px 10px;text-align:right;color:#34c759">${s.completed}</td>
       <td style="padding:8px 10px;text-align:right;color:#ff9500">${s.editing}</td>
@@ -405,6 +432,11 @@ function _renderReportHTML(d){
   html += '</tbody></table>';
 
   html += `<h3 style="margin:16px 0 8px">📋 项目清单 (${projects.length} 个)</h3>
+  <div class="wb-tools" style="margin-bottom:10px">
+    <input id="monthKeyword" placeholder="搜索项目或部门" oninput="filterMonthRows()">
+    <select id="monthStage" aria-label="筛选项目状态" onchange="filterMonthRows()"><option value="">全部项目</option><option value="open">未完成</option><option value="done">已完成</option><option value="sent">已交付</option></select>
+    <span class="wb-muted" id="monthMatches"></span>
+  </div>
   <div style="max-height:400px;overflow-y:auto;border:1px solid #e5e5ea;border-radius:8px">
   <table style="width:100%;border-collapse:collapse;font-size:13px">
     <thead style="position:sticky;top:0;background:#f5f5f7">
@@ -415,9 +447,8 @@ function _renderReportHTML(d){
       </tr>
     </thead><tbody>`;
   projects.forEach(p => {
-    const _nm = String(p.name||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-    html += `<tr style="border-bottom:1px solid #f5f5f5">
-      <td style="padding:6px 10px"><span onclick="jumpToProject('${_nm}')" style="cursor:pointer;color:#0071e3;text-decoration:underline;text-underline-offset:2px" title="点击跳转到项目卡片">${escHtml(p.name||'')}</span></td>
+    html += `<tr data-month-stage="${p.custom_status==='已完成'?'done':'open'} ${p.delivery_status==='delivered'?'sent':''}" style="border-bottom:1px solid var(--border)">
+      <td style="padding:6px 10px"> <button class="wb-project-link" data-project="${escHtml(p.name||'')}" onclick="jumpToProject(this.dataset.project)">${escHtml(p.name||'')}</button></td>
       <td style="padding:6px 10px">${_deptBadge(p.department)}</td>
       <td style="padding:6px 10px">${_monthStatusBadge(p.custom_status)}</td>
     </tr>`;
@@ -427,6 +458,15 @@ function _renderReportHTML(d){
 }
 
 // 月度报告：部门 / 状态 徽章（让清单一眼能分级）
+function filterMonthRows(){
+  const q=$('monthKeyword').value.trim().toLowerCase(), stage=$('monthStage').value;
+  let count=0;
+  document.querySelectorAll('#reportBody [data-month-stage]').forEach(row=>{
+    row.hidden=!row.textContent.toLowerCase().includes(q)||!row.dataset.monthStage.includes(stage);
+    if(!row.hidden) count++;
+  });
+  $('monthMatches').textContent='匹配 '+count+' 部';
+}
 function _deptBadge(dept){
   var s = String(dept || '').trim();
   if(!s) return '<span style="color:#a1a1a6">—</span>';

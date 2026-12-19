@@ -6,7 +6,7 @@ let projects=[], allSections=[], allProjects={}, fenjiLight=[], qaRunning=false,
 
 function $(id){return document.getElementById(id)}
 function el(tag,cls,html){const e=document.createElement(tag);if(cls)e.className=cls;if(html!==undefined)e.innerHTML=html;return e}
-async function api(method,path,body){const opts={method,headers:{}};if(body!==undefined){if(body instanceof FormData){opts.body=body}else{opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body)}}const r=await fetch(API+path,opts);const ct=r.headers.get('content-type')||'';if(!r.ok){let msg=r.status+' '+r.statusText;try{const j=await r.json();if(j&&j.message)msg=j.message;}catch(e){}throw new Error(msg)}return ct.includes('application/json')?r.json():r.text()}
+async function api(method,path,body){const opts={method,headers:{}};if(body!==undefined){if(body instanceof FormData){opts.body=body}else{opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body)}}const r=await fetch(API+path,opts);const ct=r.headers.get('content-type')||'';if(!r.ok){let msg=r.status+' '+r.statusText;try{const j=await r.json();if(j&&(j.message||j.msg||j.error))msg=j.message||j.msg||j.error;}catch(e){}throw new Error(msg)}return ct.includes('application/json')?r.json():r.text()}
 
 // 安全地把任意字符串嵌入 JS 单引号字符串（用于 onclick 属性等）。
 // escHtml/htm 只处理 HTML 实体，浏览器解析 onclick 属性时会先解码实体再交给 JS，
@@ -75,16 +75,16 @@ function _showQaDoneModal(p){
   var fail = parseInt(p.failed) || 0;
   var ok = fail === 0;
   // 1) 先把窗口拉到前台（最小化/托盘时也能看到弹窗）
-  try{ fetch('/api/_self/focus', { method: 'POST' }); }catch(_){}
+  if(document.hidden || !document.hasFocus()) return;
   // 2) 提示音
-  playNotifySound(ok ? 'ok' : 'error');
+  if(!window.__IS_DESKTOP__) playNotifySound(ok ? 'ok' : 'error');
   // 3) 弹窗
   var ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:24000;display:flex;align-items:center;justify-content:center';
-  var accent = ok ? '#34c759' : '#ff3b30';
+  var accent = ok ? (warn?'#ae6708':'#248744') : '#c52f39';
   ov.innerHTML = '<div style="width:440px;max-width:92vw;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.3)">'
     + '<div style="padding:18px 20px;background:' + accent + ';color:#fff">'
-    +   '<div style="font-size:17px;font-weight:700">' + (ok ? '✅ 质检完成' : '⚠️ 质检完成（有失败项）') + '</div>'
+    +   '<div style="font-size:17px;font-weight:700">' + (ok ? (warn?'质检完成，有警告':'质检通过') : '质检发现 '+fail+' 个失败项') + '</div>'
     +   '<div style="font-size:12.5px;opacity:.92;margin-top:4px;word-break:break-all">' + escHtml(name) + '</div>'
     + '</div>'
     + '<div style="padding:18px 20px">'
@@ -96,16 +96,27 @@ function _showQaDoneModal(p){
     +   '<div style="display:flex;gap:8px;justify-content:flex-end">'
     +     '<button class="btn" data-act="close">关闭</button>'
     +     '<button class="btn" data-act="go">去质检中心</button>'
-    +     '<button class="btn btn-primary" data-act="report">📄 查看质检报告</button>'
+    +     (p.has_report?'<button class="btn btn-primary" data-act="report">📄 查看质检报告</button>':'')
     +   '</div>'
     + '</div></div>';
+  if(p.problem_videos?.length){
+    const issues=document.createElement('div');
+    issues.className='qa-failure-summary';
+    issues.textContent='失败文件　'+p.problem_videos.join('、')+(fail>p.problem_videos.length?' 等':'');
+    ov.querySelector('[data-act=go]').parentElement.before(issues);
+  }
   document.body.appendChild(ov);
   var close = function(){ try{ ov.remove(); }catch(_){} };
   ov.addEventListener('click', function(e){
     var a = e.target && e.target.getAttribute && e.target.getAttribute('data-act');
     if(e.target === ov || a === 'close'){ close(); }
     else if(a === 'report'){ openQaReportFor(name); close(); }
-    else if(a === 'go'){ close(); try{ switchTab('qa'); }catch(_){} }
+    else if(a === 'go'){
+      close();
+      if(window.__IS_DESKTOP__) fetch('/api/_self/focus',{method:'POST'}).catch(()=>{});
+      switchTab('qa');
+      if(typeof qa2FocusIssues==='function') qa2FocusIssues(name);
+    }
   });
   // 自动关闭（30 秒），避免一直挡着
   setTimeout(function(){ if(document.body.contains(ov)) close(); }, 30000);
@@ -170,19 +181,22 @@ function initDesktopSSE(){
       if(!evt.data) return;
       try{
         const payload=JSON.parse(evt.data);
-        if(payload.type==='notify'){
+        if(payload.type==='done' && payload.kind==='edit'){
+          if(!document.hidden && document.hasFocus()) showEditCompleteDialog(payload.project,payload.total,payload.current,true);
+          _scheduleSseRefresh();
+        } else if(payload.type==='notify'){
           const level=payload.level==='error'?'error':'success';
           toast(payload.title+': '+payload.message, level);
           _scheduleSseRefresh();
         } else if(payload.type==='sync'){
           // 同步进度事件 → 更新卡片进度显示 + 完成后刷新
           if(payload.status==='done'){
-            playNotifySound('ok');
-            toast('✅ '+payload.project+' 剪辑/同步完成','success');
+            if(!window.__IS_DESKTOP__) playNotifySound('ok');
+            toast('✅ '+payload.project+' 素材同步完成','success');
             _scheduleSseRefresh();
           } else if(payload.status==='error'){
-            playNotifySound('error');
-            toast('❌ '+payload.project+' 同步失败','error');
+            if(!window.__IS_DESKTOP__) playNotifySound('error');
+            toast('❌ '+payload.project+' 同步失败 '+(payload.message||''),'error');
             _scheduleSseRefresh();
           } else {
             // 纯进度变化 → 静默刷新（让卡片上的进度条动起来）
@@ -192,7 +206,7 @@ function initDesktopSSE(){
           if(payload.status==='start'){
             toast('📤 '+payload.project+' 开始回传','info');
           } else if(payload.status==='done'){
-            playNotifySound('ok');
+            if(!window.__IS_DESKTOP__) playNotifySound('ok');
             toast('✅ '+payload.project+' 回传完成','success');
             // 回传完成一律弹窗（含整目录交付）：后台/托盘时也能知道
             setTimeout(function(){
@@ -205,9 +219,12 @@ function initDesktopSSE(){
               }
             }, 300);
           } else if(payload.status==='error'){
-            playNotifySound('error');
-            toast('❌ '+payload.project+' 回传失败','error');
+            if(!window.__IS_DESKTOP__) playNotifySound('error');
+            toast('❌ '+payload.project+' 回传失败 '+(payload.message||''),'error');
           }
+          _scheduleSseRefresh();
+        } else if(payload.type==='qa_error'){
+          toast('质检异常 · '+payload.project+'　'+(payload.message||''),'error');
           _scheduleSseRefresh();
         } else if(payload.type==='qa_done'){
           // 质检完成：不管当前停在哪一页都要弹窗 + 可看报告
@@ -218,7 +235,8 @@ function initDesktopSSE(){
         } else if(payload.type==='goto_tab'){
           // 浮窗按钮「去质检页」等：切到指定页签
           try{
-            if(payload.tab && typeof switchTab === 'function') switchTab(payload.tab);
+            if(payload.tab==='fenji' && payload.project && typeof openFenjiFor==='function') openFenjiFor(payload.project);
+            else if(payload.tab && typeof switchTab === 'function') switchTab(payload.tab);
           }catch(_){}
         } else if(payload.type==='open_deliver'){
           // 浮窗按钮「去回传」：跳到项目并打开成片输出/交付预览
@@ -261,6 +279,7 @@ function _scheduleSseRefresh(delay){
   if(_sseRefreshTimer) clearTimeout(_sseRefreshTimer);
   _sseRefreshTimer = setTimeout(()=>{
     _sseRefreshTimer = null;
+    if(typeof notifRefresh==='function') notifRefresh();
     try{ loadProjects(); }catch(_){}
   }, delay);
 }
@@ -304,7 +323,7 @@ function _getSearchShortcut(){
 var _editWatcherStarted = false;
 var _editAlertedProjects = {};  // 记录已提醒过的项目，避免重复提醒
 function initEditCompleteWatcher(){
-  if(_editWatcherStarted) return;
+  if(window.__IS_DESKTOP__ || _editWatcherStarted) return;
   _editWatcherStarted = true;
   // 启动 20 秒后先检查一次（打开软件就能发现已完成的剪辑项目），之后每 10 分钟
   setTimeout(checkEditCompleteProjects, 20000);
@@ -328,33 +347,15 @@ async function checkEditCompleteProjects(){
       if(!nm || total <= 0 || cur < total) continue;
       if(_editAlertedProjects[nm]) continue;
       _editAlertedProjects[nm] = true;
-      try{ showEditCompleteDialog(nm, total, cur); }catch(_){}
-      try{
-        fetch('/api/_self/notify_event', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'done',
-            project: nm,
-            title: '✂️ 项目已剪辑完成',
-            detail: '已产出 ' + cur + '/' + total + ' 集'
-          })
-        }).catch(function(){});
-      }catch(_){}
+      try{ showEditCompleteDialog(nm, total, cur, true); }catch(_){}
       break;   // 一次只提醒一个，避免刷屏
     }
   }catch(e){ console.warn('[edit-watch] 检测失败', e); }
 }
 
 
-function gotoDeliverFromDialog(name){
-  try{
-    var ov = document.querySelector('.modal-overlay');
-    while(ov){ ov.remove(); ov = document.querySelector('.modal-overlay'); }
-  }catch(_){}
-  // 直接打开成片界面，等价于点卡片上的「成片」按钮。
-  // 不依赖项目卡片是否在 DOM 里，也不做页面跳转
-  // （跳转失败会留下 detailModal 遮罩，导致全站按钮点不了）。
+function gotoDeliverFromDialog(name,btn){
+  closeEditCompleteDialog(btn);
   try{
     if(typeof openDeliverablesModal === 'function'){
       openDeliverablesModal(name, 'delivery');
@@ -370,10 +371,10 @@ function gotoDeliverFromDialog(name){
   }
 }
 
-function showEditCompleteDialog(name, total, current){
+function showEditCompleteDialog(name, total, current, recorded=false){
   // 不管前台后台都走后端通知通道：右下角浮窗 + 提示音（前台也不会漏）
   try{
-    fetch('/api/_self/notify_event', {
+    if(!recorded) fetch('/api/_self/notify_event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -395,7 +396,7 @@ function showEditCompleteDialog(name, total, current){
     </div>
     <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
       <button class="btn btn-sm" onclick="closeEditCompleteDialog(this)">稍后</button>
-      <button class="btn btn-sm" style="background:#2E7D32;color:#fff" onclick="gotoDeliverFromDialog(\'' + jsq(name) + '\')">⚡ 去回传</button>
+      <button class="btn btn-sm" style="background:#2E7D32;color:#fff" onclick="gotoDeliverFromDialog('${jsq(name)}',this)">⚡ 去回传</button>
       ${(function(){
         var p = (projects || []).find(function(x){ return x.name === name; });
         var dept = p ? String(p.department || '') : '';
@@ -671,7 +672,6 @@ function jumpToProjectItem(el){
 }
 function jumpToProject(name, cb){
   // 标记已完成提醒（多个入口都要覆盖），避免跳转瞬间又弹“已剪辑完成”通知
-  try{ _editAlertedProjects[name] = true; }catch(_){}
   try{ window._suppressEditAlertUntil = Date.now() + 5000; }catch(_){}
   // 切到 dashboard tab
   try{ switchTab('dashboard'); }catch(_){}
@@ -760,6 +760,7 @@ function jumpToProject(name, cb){
 
 
   function switchTab(name){
+  if(!document.getElementById('tab-'+name)) name='dashboard';
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===name));
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+name));
   // 离开 QA 页时停止质检进度轮询，避免切走后仍在后台每 1.5s 打请求
@@ -800,7 +801,9 @@ function jumpToProject(name, cb){
       }
     }catch(_){}
   }
-  if(name==='nameplate' && typeof loadNameplateTab==='function'){ loadNameplateTab(); }
+  if(name==='activity') loadActivityTab();
+  if(name==='report') loadReportTab();
+  if(name==='editor' && window.WB?.editor) WB.editor.load();
   if(name==='fenmiaozhen' && typeof fmTabEnter==='function'){ fmTabEnter(); }
   if(name==='risk' && typeof loadRiskCenter==='function'){ loadRiskCenter(); }
   if(name==='settings')loadConfig();
@@ -1237,7 +1240,9 @@ async function renderWorkloadBoard(containerId, month){
   if(!board) return;
   try{
     const _m = month || (document.getElementById('reportMonth') ? document.getElementById('reportMonth').value : '');
+    const version=board._requestVersion=(board._requestVersion||0)+1;
     const d = await api('GET', '/api/stats/dashboard' + (_m ? ('?month=' + encodeURIComponent(_m)) : ''));
+    if(version!==board._requestVersion || !board.isConnected) return;
     if(!d || !d.ok) return;
     const editors = d.editors || [];
     const dept = d.dept_stats || [];

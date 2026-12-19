@@ -124,7 +124,9 @@
     _selected: '',
     _search: '',          // 项目名搜索关键词
 
+    _scope:'active', _sort:'missing', _seq:0,
     async load(){
+      const seq=++this._seq;
       var el = document.getElementById('editorContent');
       if(!el) return;
       // 先出轮廓骨架 + 扫光，再等数据（与首页加载项目卡片同一套 sk-* 效果）
@@ -145,25 +147,28 @@
         + '</div>'
         + '<div class="sk-grid">' + _sk + '</div></div>';
       try{
-        var d = await api('GET','/api/editor/view');
+        var d = await api('GET','/api/editor/view?scope='+this._scope);
+        if(seq!==this._seq) return;
         if(!d || !d.ok){ el.innerHTML = '<div style="color:#ff3b30">加载失败</div>'; return; }
-        this._data = d.editors || [];
+        this._data = (d.editors || []).map(ed=>{
+          const count=(ed.projects||[]).reduce((sum,p)=>sum+(p.verified===false?p.total_count:0),0);
+          return {...ed,unverified:count,remaining:Math.max(0,ed.episode_count-ed.done_count-count)};
+        });
         this._render(el);
       }catch(e){
+        if(seq!==this._seq) return;
         el.innerHTML = '<div style="color:#ff3b30">加载失败: '+escHtml(e.message)+'</div>';
       }
     },
 
     select(name){
-      this._selected = name || '';
-      this._render(document.getElementById('editorContent'));
+      this._selected = name;
+      this.drawPeople();
     },
-
     setSearch(value){
-      this._search = (value||'').trim();
-      this._render(document.getElementById('editorContent'));
+      this._search = value || '';
+      this.drawPeople();
     },
-
     async backfillCompleted(){
       if(!confirm('确认执行？\n\n将把已移入「00已完成」目录、但状态尚未设置（未设置）的项目，\n批量补写状态为「已完成」，使首页/剪辑师/看板口径一致。\n\n确认继续？')) return;
       try{
@@ -180,91 +185,77 @@
     },
 
     _render(el){
-      var editors = this._data;
-      var sel = this._selected;
-      // 侧边选择器
-      var html = '<div style="display:flex;gap:12px;margin-bottom:14px;align-items:center">'
-        + '<h3 style="margin:0;font-size:16px">✂️ 剪辑师个人视图</h3>'
-        + '<span style="font-size:12px;color:#86868b">按剪辑师查看其负责项目的集数进度</span>'
-        + '<div style="flex:1"></div>'
-        + '<select onchange="WB.editor.select(this.value)" style="padding:6px 10px;border:1px solid #e5e5ea;border-radius:6px;font-size:13px">'
-        + '<option value="">— 选择剪辑师 —</option>'
-        + editors.map(function(ed){ return '<option value="'+escHtml(ed.name)+'"'+(ed.name===sel?' selected':'')+'>'+escHtml(ed.name)+(ed.title?' ['+escHtml(ed.title)+']':'')+'（'+ed.project_count+'项目/'+ed.episode_count+'集）'+(ed.resigned?' 已离职':'')+'</option>'; }).join('')
-        + '</select>'
-        + '<button class="btn btn-sm" onclick="WB.editor.load()">🔄 刷新</button>'
-        + '<button class="btn btn-sm" title="把已移入 00已完成 目录但状态未设置的项目，一键补写为已完成" onclick="WB.editor.backfillCompleted()">✅ 补齐已完成状态</button></div>';
-
-      if(!sel){
-        // 汇总卡片（按角色排序 + 角色徽章 + 离职称注）
-        html += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">';
-        editors.forEach(function(ed, _idx){
-          var pct = ed.episode_count ? Math.round(ed.done_count*100/ed.episode_count) : 0;
-          var miss = ed.episode_count - ed.done_count;
-          var resigned = !!ed.resigned;
-          var badge = (typeof _roleBadge === 'function' && ed.title) ? _roleBadge(ed.title) : '';
-          var resignTag = resigned
-            ? '<span style="background:#f0f0f5;color:#8e8e93;border:1px solid #e0e0e6;padding:0 6px;border-radius:8px;font-size:10px;margin-left:4px;white-space:nowrap">已离职</span>'
-            : '';
-          var barColor = resigned ? '#c7c7cc' : (miss === 0 ? '#34c759' : '#0071e3');
-          html += '<div class="wl-card' + (resigned ? ' resigned' : '') + '" style="--d:' + (_idx * 70) + 'ms" onclick="WB.editor.select(\'' + String(ed.name).replace(/'/g, "\\'") + '\')">'
-            + '<div style="font-size:15px;font-weight:600;display:flex;align-items:center;gap:4px;flex-wrap:wrap">👤 '+escHtml(ed.name)+badge+resignTag+'</div>'
-            + '<div style="font-size:12px;color:#86868b;margin-top:6px">'+ed.project_count+' 项目 · '+ed.episode_count+' 集</div>'
-            + '<div style="margin-top:8px;background:#f0f0f0;border-radius:6px;height:8px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+barColor+';border-radius:6px"></div></div>'
-            + '<div style="font-size:12px;margin-top:6px">已完成 <b style="color:'+(resigned?'#8e8e93':'#34c759')+'">'+ed.done_count+'</b> 集'+(miss>0?' · 缺 <b style="color:'+(resigned?'#8e8e93':'#ff3b30')+'">'+miss+'</b> 集':' · ✓ 全部完成')+'</div>'
-            + '</div>';
-        });
-        html += '</div>';
-        el.innerHTML = html;
-        return;
+      const all=this._data;
+      const sum=key=>all.reduce((s,e)=>s+Number(e[key]||0),0);
+      const projects=new Set(all.flatMap(e=>e.projects.map(p=>p.project)));
+      el.innerHTML=`<div class="wb-tools"><h3>剪辑进度</h3>
+        <select id="edScope" aria-label="查看范围" onchange="WB.editor._scope=this.value;WB.editor.load()">
+          <option value="active">未完成项目</option><option value="all">含历史项目</option>
+        </select>
+        <button class="btn btn-sm" onclick="WB.editor.load()">刷新进度</button>
+        <button class="btn btn-sm" title="仅处理已移到 00已完成 目录且未设状态的项目" onclick="WB.editor.backfillCompleted()">补齐已完成状态</button>
+      </div>
+      <div class="wb-metrics">
+        <div><span>有分集的项目</span><b>${projects.size}</b></div>
+        <div><span>已分配集数</span><b>${sum('episode_count')}</b></div>
+        <div><span>已输出</span><b class="wb-ok">${sum('done_count')}</b></div>
+        <div><span>待输出</span><b class="wb-attn">${sum('remaining')}</b></div>
+        <div><span title="未能读取成片目录，不计入待输出">未核实</span><b>${sum('unverified')}</b></div>
+      </div>
+      <div class="wb-tools ed-tools">
+        <input type="search" aria-label="搜索剪辑师或项目" placeholder="搜索剪辑师或项目" value="${escHtml(this._search)}" oninput="WB.editor.setSearch(this.value)">
+        <select id="edSort" aria-label="进度排序" onchange="WB.editor._sort=this.value;WB.editor.drawPeople()">
+          <option value="missing">待输出多的在前</option><option value="load">分配多的在前</option><option value="role">按岗位排序</option>
+        </select>
+        <span class="wb-muted">按分集表与已输出文件核对，未核实的集数单独列出</span>
+      </div>
+      <div class="ed-layout"><div id="edPeople"></div><div id="edProjects"></div></div>`;
+      el.querySelector('#edScope').value=this._scope;
+      el.querySelector('#edSort').value=this._sort;
+      this.drawPeople();
+    },
+    drawPeople(){
+      const left=document.getElementById('edPeople'),right=document.getElementById('edProjects');
+      if(!left||!right) return;
+      const kw=this._search.trim().toLowerCase(), matches=s=>String(s||'').toLowerCase().includes(kw);
+      const rows=this._data.filter(ed=>matches(ed.name)||ed.projects.some(p=>matches(p.project)));
+      if(this._sort!=='role'){
+        const key=this._sort==='load'?'episode_count':'remaining';
+        rows.sort((a,b)=>Number(!!a.resigned)-Number(!!b.resigned)||b[key]-a[key]);
       }
-
-      var ed = editors.find(function(e){ return e.name === sel; });
-      if(!ed){ el.innerHTML = '<div style="color:#86868b;padding:40px;text-align:center">未找到该剪辑师</div>'; return; }
-
-      // 搜索过滤
-      var kw = (this._search||'').toLowerCase();
-      var list = ed.projects.filter(function(p){
-        if(!kw) return true;
-        return String(p.project||'').toLowerCase().indexOf(kw) >= 0;
-      });
-      // 排序：未完成在前，按交付流程顺序（分集→剪辑→审核→修改→交付→质检），已完成放最后。
-      // 未设置(-1)视为流程最前，已完成(6)放最后。
-      list.sort(function(a,b){
-        var ao = _workflowOrder(a.status), bo = _workflowOrder(b.status);
-        if(ao!==bo) return ao-bo;
-        return String(a.project||'').localeCompare(String(b.project||''));
-      });
-
-      // 该剪辑师项目列表
-      html += '<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
-        + '<button class="btn btn-sm" onclick="WB.editor.select(\'\')">⬅ 返回列表</button>'
-        + '<div style="flex:1;min-width:160px"></div>'
-        + '<input type="text" placeholder="🔍 搜索项目名..." value="'+escHtml(this._search)+'" oninput="WB.editor.setSearch(this.value)" style="padding:6px 10px;border:1px solid #e5e5ea;border-radius:6px;font-size:12px;min-width:160px">'
-        + '</div>'
-        + '<div style="font-size:11px;color:#86868b;margin:0 0 8px 2px">共 ' + list.length + ' 个项目，按流程排序（未完成在前）' + (kw ? '（匹配「'+escHtml(this._search)+'」）' : '') + '</div>';
-      html += '<div style="background:#fff;border:1px solid #e5e5ea;border-radius:12px;overflow:hidden">';
-      if(list.length === 0){
-        html += '<div style="padding:30px;text-align:center;color:#86868b">没有匹配的项目</div>';
+      const person=rows.find(ed=>ed.name===this._selected)||rows[0];
+      if(!person){
+        left.innerHTML='<p class="wb-empty">没有匹配的剪辑师</p>';
+        right.innerHTML='<p class="wb-empty">可更换关键词或切换到含历史项目</p>';return;
       }
-      list.forEach(function(p, i){
-        html += '<div style="border-bottom:1px solid #f0f0f0;padding:12px 14px">'
-          + '<div style="display:flex;align-items:center;gap:10px;cursor:pointer" onclick="var d=document.getElementById(\'ed-det-\'+this.dataset.i);if(d)d.style.display=d.style.display===\'none\'?\'\':\'none\'" data-i="'+i+'">'
-          + '<span style="font-size:14px;font-weight:600;flex:1">'+escHtml(p.project)+'</span>'
-          + '<span class="badge '+_statusCls(p.status).cls+'" style="font-size:10px">'+escHtml(_statusCls(p.status).text)+'</span>'
-          + '<span style="font-size:12px;color:#86868b">'+p.done_count+'/'+p.total_count+' 集</span>'
-          + (p.total_count>p.done_count ? '<span style="font-size:11px;color:#ff3b30">缺 '+(p.total_count-p.done_count)+' 集</span>' : '<span style="font-size:11px;color:#34c759">✓ 完</span>')
-          + '<span style="color:#86868b">▾</span></div>'
-          + '<div id="ed-det-'+i+'" style="display:none;margin-top:8px;padding-left:8px">'
-          + '<div style="font-size:11px;color:#86868b;margin-bottom:4px">负责集号（共 '+p.total_count+' 集）：</div>'
-          + '<div style="font-size:12px;line-height:1.8">'
-          + (p.episodes||[]).map(function(ep){
-              var done = (p.done||[]).indexOf(ep) >= 0;
-              return '<span style="display:inline-block;margin:0 3px 3px 0;padding:1px 6px;border-radius:6px;'+(done?'background:#e2efda;color:#006100':'background:#fde2e2;color:#c5221f')+'">'+(done?'✅':'❌')+' 第'+ep+'集</span>';
-            }).join('')
-          + '</div></div></div>';
-      });
-      html += '</div>';
-      el.innerHTML = html;
+      this._selected=person.name;
+      const pct=(done,total)=>total?Math.min(100,Math.round(done/total*100)):0;
+      const bar=(done,total)=>`<div class="ed-track"><i style="width:${pct(done,total)}%"></i></div>`;
+      left.innerHTML=rows.map((ed,i)=>`<button class="ed-person wl-card${ed.resigned?' resigned':''}" style="--d:${Math.min(i,8)*35}ms" aria-pressed="${ed===person}" data-person="${escHtml(ed.name)}" onclick="WB.editor.select(this.dataset.person)">
+          <span class="wb-tools"><b>${escHtml(ed.name)}</b> <small>${ed.title?_roleBadge(ed.title):''}${ed.not_in_team?' · 历史成员':ed.resigned?' · 已离职':''}</small>
+          <strong class="${ed.remaining?'wb-attn':'wb-ok'}">${ed.remaining?'待输出 '+ed.remaining:ed.unverified?'待核实':ed.episode_count?'已齐':'未分配'}</strong></span>
+          ${bar(ed.done_count,ed.episode_count)}
+          <span class="wb-tools wb-muted">${ed.project_count} 个项目 <span>已输出 ${ed.done_count} / ${ed.episode_count} 集</span></span>
+        </button>`).join('');
+      const list=person.projects.filter(p=>matches(person.name)||matches(p.project)).sort((a,b)=>
+        Number(a.status==='已完成')-Number(b.status==='已完成') ||
+        Number(!a.missing?.length)-Number(!b.missing?.length) ||
+        String(a.due||'9999').localeCompare(b.due||'9999')||_workflowOrder(a.status)-_workflowOrder(b.status));
+      const ranges=xs=>FenjiCore.numbersToRanges(xs||[])||'—';
+      right.innerHTML=`<div class="wb-tools ed-title"><h3>${escHtml(person.name)}　<span class="wb-muted">${list.length} 个项目</span></h3>
+          <small class="wb-muted">已输出 ${person.done_count} / ${person.episode_count} 集</small></div>`+
+        list.map(p=>{
+          const missing=p.missing||[], known=p.verified!==false;
+          return `<article class="ed-one"><div class="wb-tools">
+            <button class="wb-project-link" data-project="${escHtml(p.project)}" onclick="jumpToProject(this.dataset.project)">${escHtml(p.project)}</button>
+            <span class="wb-muted">${escHtml(p.status||'未设状态')} ${p.due?' · '+escHtml(p.due)+' 交':''}</span>
+            <b>${known? p.done_count+' / '+p.total_count+' 集':'待核实'}</b></div>
+            ${bar(p.done_count,p.total_count)}
+            <div class="ed-range"><span>负责</span>${ranges(p.episodes)}</div>
+            <div class="ed-range ${!known?'':missing.length?'wb-attn':'wb-ok'}"><span>${known?'待输出':'未核实'}</span>${!known?'暂未读到输出状态':missing.length?ranges(missing):'全部已输出'}</div>
+            <div class="wb-tools"><details><summary>已输出集号</summary>${known?ranges(p.done):'待核实'}</details>
+              <button class="btn btn-sm" data-project="${escHtml(p.project)}" onclick="adjustEpisodesFromCard(this.dataset.project)">调整分集</button></div></article>`;
+        }).join('')+(list.length?'':'<p class="wb-empty">当前范围没有已分配的项目</p>');
     }
   };
   WB.editor = editor;

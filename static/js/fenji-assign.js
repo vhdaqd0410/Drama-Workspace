@@ -32,34 +32,65 @@ function fjRenderChips(){
   }
   $('fjSelCount').textContent = '(已选 ' + fjSelected.length + ' 人)';
 }
-function fjToggle(p){
-  const i = fjSelected.indexOf(p);
-  if(i >= 0) fjSelected.splice(i,1); else fjSelected.push(p);
-  fjPersons = fjPersons.slice();
-  fjSave(FJ_KEY_PERSONS, fjPersons);
-  // Remove deselected from ranges
-  Object.keys(fjRanges).forEach(k => {
-    if(!fjSelected.includes(k)) delete fjRanges[k];
-  });
-  fjRenderChips();
-  fjRenderHeadTail();
-  fjRenderTable();
-  fjSaveSession();
+const fjUndoStack = [];
+function fjStamp(){
+  return JSON.stringify([$('fjProject').value,$('fjTotal').value,fjSelected,fjRanges]);
 }
-function fjSelectAll(){ fjSelected = fjPersons.slice(); fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession(); }
-function fjClearAll(){
-  fjSelected = [];
-  fjRanges = {};
-  fjRenderChips();
-  fjRenderTable();
-  $('fjValidation').style.display='none';
-  $('fjPreview').innerHTML = '<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>';
-  $('fjStats').innerHTML = '';
-  fjSaveSession();
+function fjRemember(){
+  const stamp = fjStamp();
+  if(fjUndoStack.at(-1) !== stamp) fjUndoStack.push(stamp);
+  if(fjUndoStack.length>25) fjUndoStack.shift();
+  if($('fjUndo')) $('fjUndo').disabled = false;
+}
+function fjResetUndo(){
+  fjUndoStack.length = 0;
+  if($('fjUndo')) $('fjUndo').disabled = true;
+}
+function fjUndo(){
+  while(fjUndoStack.length){
+    const stamp = fjUndoStack.pop();
+    if(stamp===fjStamp()) continue;
+    const [project,total,people,ranges] = JSON.parse(stamp);
+    if(project!==$('fjProject').value){ fjResetUndo(); break; }
+    fjSelected = people; fjRanges = ranges; $('fjTotal').value=total;
+    fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession();
+    break;
+  }
+  $('fjUndo').disabled = !fjUndoStack.length;
+}
+function fjUseTeam(people){
+  fjRemember();
+  fjSelected = [...new Set(people)];
+  fjRanges = Object.fromEntries(Object.entries(fjRanges).filter(([p])=>fjSelected.includes(p)));
+  fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession();
+}
+function fjToggle(p){
+  fjUseTeam(fjSelected.includes(p) ? fjSelected.filter(n=>n!==p) : fjSelected.concat(p));
+}
+function fjSelectAll(){ fjUseTeam(fjPersons); }
+function fjClearAll(){ fjUseTeam([]); }
+
+// 新成员优先接手空缺。没有新成员时每次补给当前集数最少的人。
+function fjAllocateMissing(){
+  const check = fjUpdateValidation();
+  if(check.error) return toast(check.error,'error');
+  if(!fjSelected.length || !check.missing.length) return toast('请先选人并确认有空缺集数','info');
+  fjRemember();
+  const all = fjSelected.map(p=>({p,eps:fjParseRange(fjRanges[p])}));
+  const empty = all.filter(v=>!v.eps.length);
+  const pool = empty.length ? empty : all;
+  const counts = pool.map(v=>v.eps.length);
+  for(const ep of check.missing) counts[counts.indexOf(Math.min(...counts))]++;
+  let offset = 0;
+  pool.forEach(({p,eps},i)=>{
+    const n = counts[i]-eps.length;
+    if(n) fjRanges[p] = fjEpsToRangeStr(eps.concat(check.missing.slice(offset,offset+n)));
+    offset+=n;
+  });
+  fjRenderTable(); fjSaveSession();
+  toast('已补齐 '+offset+' 集，原有集数归属已保留','success');
 }
 
-// ===== 人员模板（勾选人员保存为模板，下拉复用）=====
-let fjPersonTemplates = {};   // { "模板名": ["人员1", ...] }
 async function fjLoadPersonTemplates(){
   try{
     const d = await api('GET', '/api/fenji/person_templates');
@@ -83,9 +114,8 @@ function fjApplyPersonTemplate(){
   if(!persons.length){ toast('模板为空','warning'); return; }
   // 应用模板：把人员加入 fjPersons，并按模板顺序勾选
   persons.forEach(p => { if(!fjPersons.includes(p)) fjPersons.push(p); });
-  fjSelected = persons.filter(p => fjPersons.includes(p));
   fjSave(FJ_KEY_PERSONS, fjPersons);
-  fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjUpdateValidation(); fjSaveSession();
+  fjUseTeam(persons);
   toast(`👥 已应用人员模板「${sel.value}」(${fjSelected.length}人)`,'success');
 }
 async function fjSavePersonTemplate(){
@@ -116,6 +146,7 @@ function fjAddPerson(){
   const v = (input.value||'').trim();
   if(!v) return;
   if(fjPersons.includes(v)){ toast('已存在','warning'); input.value=''; return; }
+  fjRemember();
   fjPersons.push(v);
   // 手动人员单独记录，团队重建时保留
   try{
@@ -152,17 +183,23 @@ function fjRenderHeadTail(){
 
 // ===== Assign =====
 function fjAssign(){
-  const total = parseInt($('fjTotal').value) || 0;
-  if(total <= 0){ toast('请填写总集数','warning'); return; }
+  const total = Number($('fjTotal').value);
+  if(!Number.isInteger(total) || total > 100000 || total <= 0){ toast('请填写总集数','warning'); return; }
   if(fjSelected.length === 0){ toast('请先选择剪辑师','warning'); return; }
 
   const htOn = $('fjHeadTailOn').checked;
   const htPerson = $('fjHeadTailPerson').value;
-  const htNum = parseInt($('fjHeadTailNum').value) || 3;
+  const htNum = Number($('fjHeadTailNum').value);
 
   if(htOn && !htPerson){ toast('请选择头尾分的剪辑师','warning'); return; }
 
   // 按勾选顺序分配（fjSelected 顺序）；顺序可在下方表格用 ↑↓ 调整
+  if(htOn && (!Number.isInteger(htNum) || htNum<1 || 2*htNum>=total || fjSelected.length<2)){
+    return toast('头尾分配需要至少两人，并为中间集数留出空间','warning');
+  }
+  if(total-(htOn?2*htNum:0)<fjSelected.length-(htOn?1:0)) return toast('可分配的集数少于人数，请减少人员或头尾集数','warning');
+  fjRemember();
+  fjRanges = {};
   let persons = fjSelected.slice();
   let startEp = 1, endEp = total;
 
@@ -205,7 +242,7 @@ function fjRenderTable(){
   // 注意：fjOrderedPersons 只含已分配的人（供对齐/导出用），表格用 fjDisplayList
   const names = fjDisplayList();
   if(names.length === 0){
-    body.innerHTML = '';
+    body.innerHTML = ''; fjUpdateValidation();
     empty.style.display = '';
     $('fjPreview').innerHTML = '<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>';
     $('fjStats').innerHTML = '';
@@ -220,11 +257,11 @@ function fjRenderTable(){
     const dnDis = i === names.length - 1 ? 'disabled' : '';
     return `<div class="fj-row">
       <div class="idx">${i+1}</div>
-      <div>${name}</div>
-      <input class="range-input" value="${rng}" data-person="${escaped}"
+      <div>${escHtml(name)}</div>
+      <input class="range-input" value="${escHtml(rng)}" data-person="${escHtml(name)}" onfocus="fjRemember()"
              oninput="fjOnRangeLive('${escaped}', this.value)"
              onblur="fjOnRangeBlur('${escaped}')">
-      <input type="number" value="${len}" min="0" data-person="${escaped}"
+      <input type="number" value="${len}" min="0" data-person="${escHtml(name)}" onfocus="fjRemember()" ${!fjIsSingleSegment(rng)?'disabled title="请直接编辑分段范围"':''}
              oninput="fjOnLenLive('${escaped}', this.value)"
              onblur="fjOnLenBlur('${escaped}')">
       <div class="row-actions">
@@ -237,17 +274,9 @@ function fjRenderTable(){
     </div>`;
   }).join('');
   fjRenderPreview();
+  fjUpdateValidation();
 }
-function fjRangeToCount(rng){
-  let n = 0;
-  (rng||'').split(',').forEach(part => {
-    const m = part.trim().match(/^(\d+)\s*-\s*(\d+)$/);
-    if(m) n += parseInt(m[2]) - parseInt(m[1]) + 1;
-    else if(/^\d+$/.test(part.trim())) n += 1;
-  });
-  return n;
-}
-// ===== 范围/长度 编辑 —— 实时更新数据但不重绘 DOM，避免焦点丢失 =====
+function fjRangeToCount(rng){ return fjParseRange(rng).length; }
 function fjOnRangeLive(person, val){
   fjRanges[person] = val;
   // 找到当前行（通过包含这个 input 的 row 元素），只更新同一行的"长度"数字，不重建 DOM
@@ -265,39 +294,29 @@ function fjUpdateRowLen(val){
   if(numInput) numInput.value = fjRangeToCount(val);
 }
 function fjOnRangeBlur(person){
-  // 智能顺延：如果这个人是单段连续，自动把后面人的集数重新排成连续
-  if(fjIsSingleSegment(fjRanges[person])){
-    fjAutoAlignFrom(person);
-    return;  // fjAutoAlignFrom 里已经做了 render + save
-  }
-  // 多段：不顺延，只保存重绘
+  // 失焦不重排其他人的分段，也不替换 DOM 吞掉接下来的点击。
+  const row = Array.from(document.querySelectorAll('#fjAllocBody .range-input')).find(el=>el.dataset.person===person);
+  if(row) row.closest('.fj-row').querySelector('input[type=number]').disabled = !fjIsSingleSegment(fjRanges[person]);
   fjSaveSession();
-  fjRenderTable();
 }
 function fjOnLenLive(person, lenStr){
   const len = parseInt(lenStr) || 0;
-  const curStart = fjGetStartEpisode(fjRanges[person]);
-  fjRanges[person] = `${curStart}-${curStart + len - 1}`;
+  const curStart = fjGetStartEpisode(fjRanges[person]) || 1;
+  fjRanges[person] = len ? `${curStart}-${curStart + len - 1}` : '';
+  const row = document.activeElement?.closest('.fj-row');
+  if(row) row.querySelector('.range-input').value=fjRanges[person];
   fjUpdateValidation();
   fjRenderPreview();
 }
-function fjOnLenBlur(person){
-  // 长度编辑必然是单段 → 自动顺延后面人
-  fjAutoAlignFrom(person);
-}
+function fjOnLenBlur(person){ fjOnRangeBlur(person); }
 function fjIsSingleSegment(rangeStr){
   const s = (rangeStr||'').trim();
   return /^(\d+-\d+|\d+)$/.test(s);
 }
 function fjRemovePerson(person){
-  if(!confirm(`删除 ${person} 的分配？`)) return;
-  delete fjRanges[person];
-  // 删除后自动对齐后面所有人，保证连续
-  fjAutoAlignAll();
-  toast(`已删除 ${person}`, 'info');
+  fjUseTeam(fjSelected.filter(n=>n!==person));
+  toast('已移除 '+person+'，可补齐空缺或撤销','info');
 }
-
-// ===== 手动/自动对齐：保留前面人的原样，只对齐指定人+后面的人为连续 =====
 function fjAutoAlignFrom(person){
   const ordered = fjOrderedPersons();
   const idx = ordered.indexOf(person);
@@ -322,6 +341,9 @@ function fjEpsToRangeStr(eps){
 // startIdx=0 表示全部重排（从 1 开始连续）。
 function fjFillGaps(ordered, startIdx){
   const total = parseInt($('fjTotal').value) || 0;
+  if(!Number.isInteger(total) || total<1 || total>100000) return false;
+  if(ordered.some(p=>FenjiCore.parseSegments(fjRanges[p]).invalid.length)) return toast('请先修正分段格式','error');
+  const next = {...fjRanges};
   const occupied = new Set();
   let cursor = 1;
   if(startIdx > 0){
@@ -346,17 +368,18 @@ function fjFillGaps(ordered, startIdx){
     }
     if(picked.length < len){
       toast(`对齐时 ${p} 找不到足够空位（需 ${len} 集）`, 'warning');
-      break;
+      return false;
     }
-    fjRanges[p] = fjEpsToRangeStr(picked);
+    next[p] = fjEpsToRangeStr(picked);
     picked.forEach(e => occupied.add(e));
     cursor = picked[picked.length-1] + 1;
   }
+  fjRemember(); fjRanges=next; return true;
 }
 function fjAutoAlignAll(){
   const ordered = fjOrderedPersons();
   if(ordered.length === 0) return;
-  fjFillGaps(ordered, 0);
+  if(!fjFillGaps(ordered, 0)) return;
   fjRenderTable();
   fjUpdateValidation();
   fjSaveSession();
@@ -364,7 +387,7 @@ function fjAutoAlignAll(){
 }
 function fjAutoAlignImpl(ordered, startIdx){
   if(startIdx <= 0 || startIdx >= ordered.length) return;
-  fjFillGaps(ordered, startIdx);
+  if(!fjFillGaps(ordered, startIdx)) return;
   fjRenderTable();
   fjUpdateValidation();
   fjSaveSession();
@@ -396,6 +419,7 @@ function fjMoveRow(person, dir){
   if(i < 0) return;
   const j = i + dir;
   if(j < 0 || j >= list.length) return;
+  fjRemember();
   const other = list[j];
   // 1) 交换两人的分集（任一方可能尚未分配）
   const tmp = fjRanges[person];
@@ -414,47 +438,42 @@ function fjMoveRow(person, dir){
   fjUpdateValidation();
   fjSaveSession();
 }
-function fjParseRange(s){
-  s = (s||'').trim(); if(!s) return [];
-  const out = [];
-  for(const part of s.split(',')){
-    const m = part.match(/^(\d+)\s*-\s*(\d+)$/);
-    if(m){ for(let i=parseInt(m[1]);i<=parseInt(m[2]);i++) out.push(i); continue; }
-    if(/^\d+$/.test(part.trim())) out.push(parseInt(part.trim()));
-  }
-  return out;
-}
-
-// ===== Validation =====
+function fjParseRange(s){ return FenjiCore.rangeToNumbers(s); }
 function fjUpdateValidation(){
-  const total = parseInt($('fjTotal').value) || 0;
-  const all = {};
-  Object.entries(fjRanges).forEach(([p,r]) => fjParseRange(r).forEach(ep => { all[ep] = p; }));
-  const assigned = Object.keys(all).map(Number).sort((a,b)=>a-b);
-  const covered = new Set(assigned);
-  const missing = [];
-  for(let i=1;i<=total;i++) if(!covered.has(i)) missing.push(i);
-  const dup = assigned.length - covered.size;
-  const extra = assigned.filter(n => n > total);
+  const total = Number($('fjTotal').value);
+  const result = FenjiCore.inspect(fjRanges,total);
+  const {assign,missing,error,problems} = result;
   const box = $('fjValidation');
-  if(total === 0 || Object.keys(fjRanges).length === 0){ box.style.display='none'; return; }
-  box.style.display = 'block';
-  if(missing.length === 0 && dup === 0 && extra.length === 0){
-    box.className = 'validation-box ok';
-    box.innerHTML = `✅ 覆盖 ${covered.size}/${total} 集 (100%)，无缺失无重叠`;
-  } else {
-    box.className = 'validation-box err';
-    let msg = `覆盖 ${covered.size}/${total} 集，缺失 ${missing.length} 集`;
-    if(dup > 0) msg += `，重叠 ${dup} 处`;
-    if(extra.length > 0) msg += `，超出总集数 ${extra.length} 处（第 ${extra.sort((a,b)=>a-b).slice(0,20).join(',')} 集）`;
-    if(missing.length <= 20) msg += ` (缺失: ${missing.join(',')})`;
-    box.innerHTML = '❌ ' + msg;
+  const n = Object.keys(assign).length;
+  const gaps = FenjiCore.numbersToRanges(missing);
+  box.style.display = (fjSelected.length || n || error) ? 'block':'none';
+  box.className = 'validation-box '+(error || missing.length?'err':'ok');
+  box.textContent = [
+    error, `已分配 ${n}/${total} 集`,missing.length ? `缺 ${missing.length} 集（${gaps}）` : error ? '' : '无遗漏或重叠'
+  ].filter(Boolean).join(' · ');
+  if($('fjFill')) $('fjFill').disabled = !!error || !missing.length || !fjSelected.length;
+  document.querySelectorAll('#fjAllocBody .range-input').forEach(el=>{
+    const msg = problems.get(el.dataset.person);
+    el.setAttribute('aria-invalid',String(!!msg));
+    el.title = msg || '支持多段，例如 1-4、9、15-19';
+    el.closest('.fj-row').classList.toggle('fj-conflict',!!msg);
+  });
+  return result;
+}
+function fjCheckedPlan(allowPartial=false){
+  const {assign,error,missing} = fjUpdateValidation();
+  if(error){
+    toast(error,'error');
+    document.querySelector('#fjAllocBody [aria-invalid=true]')?.focus();
+    return null;
   }
+  if(!Object.keys(assign).length){ toast('请先完成分配','warning'); return null; }
+  if(!allowPartial && missing.length && !confirm('尚缺第 '+FenjiCore.numbersToRanges(missing)+' 集。继续使用不完整的分配？同步会替换原有分集。')) return null;
+  return assign;
 }
 
-// ===== Preview =====
 function fjRenderPreview(){
-  const byEditor = {};
+  const byEditor = Object.create(null);
   Object.entries(fjRanges).forEach(([p,r]) => {
     fjParseRange(r).forEach(ep => {
       if(!byEditor[p]) byEditor[p] = [];
@@ -480,7 +499,7 @@ function fjRenderPreview(){
     const color = colors[idx % colors.length];
 
     html += `<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid #f0f0f0;font-size:13px">`;
-    html += `<div style="font-weight:600;color:${color}">${name}</div>`;
+    html += `<div style="font-weight:600;color:${color}">${escHtml(name)}</div>`;
     html += `<div style="font-family:Menlo,Consolas,monospace;color:var(--text-sec)">${ranges.join(', ')}</div>`;
     html += `<div style="text-align:right;font-weight:600">${eps.length}</div></div>`;
 
@@ -543,7 +562,8 @@ async function fjGetProjectPath(){
 }
 
 function fjCopyResult(){
-  const byEditor = {};
+  if(!fjCheckedPlan(true)) return;
+  const byEditor = Object.create(null);
   Object.entries(fjRanges).forEach(([p,r]) => {
     fjParseRange(r).forEach(ep => {
       if(!byEditor[p]) byEditor[p] = [];
@@ -563,9 +583,11 @@ function fjCopyResult(){
   fjGetProjectPath().then(function(path){
     const header = path ? `${path}\n` : '';
     const full = header + '\n' + txt;
-    navigator.clipboard.writeText(full.trim()).then(() => toast('📋 已复制到剪贴板','success')).catch(() => {
+    Promise.resolve().then(()=>navigator.clipboard.writeText(full.trim())).then(() => toast('📋 已复制到剪贴板','success')).catch(() => {
       const ta = document.createElement('textarea'); ta.value = full.trim(); document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); document.body.removeChild(ta); toast('📋 已复制','success');
+      let copied=false;
+      try{ copied=document.execCommand('copy'); }finally{ ta.remove(); }
+      toast(copied?'已复制':'复制失败，请手动复制预览',copied?'success':'warning');
     });
   });
 }
@@ -574,7 +596,7 @@ function fjCopyResult(){
 let fjSegState = { person: '', ranges: [] };
 function fjOpenSegModal(person){
   fjSegState.person = person;
-  fjSegState.ranges = (fjRanges[person]||'').split(',').map(s => s.trim()).filter(Boolean);
+  fjSegState.ranges = (fjRanges[person]||'').split(/[,，、;；+]/).map(s => s.trim()).filter(Boolean);
   if(fjSegState.ranges.length === 0) fjSegState.ranges.push('');
   $('fjSegPerson').textContent = person;
   fjRenderSegList();
@@ -583,7 +605,7 @@ function fjOpenSegModal(person){
 function fjCloseSegModal(){ $('fjSegModal').style.display = 'none'; }
 function fjRenderSegList(){
   $('fjSegList').innerHTML = fjSegState.ranges.map((r,i) => `<div class="fj-seg-row">
-    <input placeholder="如 1-10" value="${r}" oninput="fjSegState.ranges[${i}]=this.value">
+    <input placeholder="如 1-10 或 15" value="${escHtml(r)}" oninput="fjSegState.ranges[${i}]=this.value">
     <button onclick="fjDelSegRow(${i})">✕</button>
   </div>`).join('');
 }
@@ -592,19 +614,11 @@ function fjDelSegRow(i){ fjSegState.ranges.splice(i,1); if(fjSegState.ranges.len
 function fjConfirmSeg(){
   const clean = fjSegState.ranges.map(s => s.trim()).filter(Boolean);
   // Validate
-  const all = [];
-  for(const r of clean){
-    if(!/^\d+-\d+$/.test(r)){ toast('分段格式应为 起始-结束，如 1-10','error'); return; }
-    const [a,b] = r.split('-').map(Number);
-    if(a > b){ toast(`段 ${r} 起始大于结束`,'error'); return; }
-    for(let i=a;i<=b;i++) all.push(i);
-  }
-  if(new Set(all).size !== all.length){
-    const _seen=new Set(),_dups=[];
-    all.forEach(function(n){ if(_seen.has(n)){ if(_dups.indexOf(n)<0) _dups.push(n); } else { _seen.add(n); } });
-    toast('分段之间有重叠，重复集号: '+_dups.sort(function(a,b){return a-b;}).join(', '),'error'); return;
-  }
-  fjRanges[fjSegState.person] = clean.join(',');
+  const raw = clean.join(',');
+  const checked = FenjiCore.inspect({...fjRanges,[fjSegState.person]:raw},Number($('fjTotal').value));
+  if(checked.problems.has(fjSegState.person)) return toast(checked.problems.get(fjSegState.person),'error');
+  fjRemember();
+  fjRanges[fjSegState.person] = FenjiCore.parseSegments(raw).segments.join(',');
   fjCloseSegModal();
   fjRenderTable();
   fjUpdateValidation();
@@ -782,27 +796,16 @@ function fjRestoreSession(){
 }
 
 // ===== buildAssignObj / parseRange kept from old =====
-function parseRange(s){
-  s=(s||'').trim();if(!s)return[];const out=[];
-  for(const part of s.split(',')){
-    const m=part.match(/^(\d+)\s*-\s*(\d+)$/);if(m){for(let i=parseInt(m[1]);i<=parseInt(m[2]);i++)out.push(i);continue}
-    const n=part.match(/^\d+$/);if(n)out.push(parseInt(part));
-  }
-  return out;
-}
-function buildAssignObj(){
-  const plan={};
-  for(const [p,r] of Object.entries(fjRanges)){
-    fjParseRange(r).forEach(ep => { plan[String(ep)] = p; });
-  }
-  return plan;
-}
-async function readFromProject(){
+function parseRange(s){ return fjParseRange(s); }
+function buildAssignObj(){ return fjCheckedPlan(); }
+async function readFromProject(fromCard=false){
   const project=$('fjProject').value;if(!project){toast('请先选择项目','warning');return}
   try{
     const data=await api('GET',`/api/project/${encodeURIComponent(project)}/episodes_plan`);
+    if(project!==$('fjProject').value || !data?.ok) return false;
+    if(fromCard) fjResetUndo(); else fjRemember();
     const plan=data.plan||data||{};const summary=data.summary||{};
-    const byEditor={};
+    const byEditor=Object.create(null);
     Object.entries(plan).forEach(([ep,name])=>{if(!name)return;if(!byEditor[name])byEditor[name]=[];byEditor[name].push(parseInt(ep))});
     fjRanges = {};
     // 合并团队成员到现有人员列表（不直接覆盖，避免丢掉用户手动添加的人员）
@@ -828,19 +831,21 @@ async function readFromProject(){
     fjSave(FJ_KEY_PERSONS, fjPersons);
     if(data.total_episodes)$('fjTotal').value=data.total_episodes;
     fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjUpdateValidation();
-    toast(`📥 已从 ${project} 读取分配`,'success');
+    fjSaveSession(); toast(`📥 已从 ${project} 读取分配`,'success'); return true;
   }catch(e){toast('读取失败: '+e.message,'error')}
 }
 async function syncAssign(){
+  const stamp=fjStamp();
   const project=$('fjProject').value;const total=parseInt($('fjTotal').value)||0;
   if(!project){toast('请先选择项目','warning');return}
-  const assign=buildAssignObj();
+  const assign=buildAssignObj(); if(!assign) return;
   if(Object.keys(assign).length===0){toast('请先分配集数','warning');return}
   try{
     toast('正在同步...','info');
-    await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    const result=await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    if(!result?.ok) throw new Error(result?.message||'未保存分配');
+    if(stamp!==fjStamp()) return toast('已提交原分配，新改动尚未同步','warning');
     toast(`已同步 ${Object.keys(assign).length} 集到 ${project}`,'success');
-    await loadProjects();
     fjMaybeSaveHist();
   }catch(e){ toast('同步失败: '+e.message,'error'); return; }
   // 同步后把分集页恢初始（用户要求：不同保留上一轮内容）
@@ -869,16 +874,21 @@ async function openFenjiFor(name){
 // 实际进入分集页的核心逻辑（不带防抖，供调整模式直接调用）
 async function _openFenjiCore(name){
   // 标记待打开目标：让 switchTab('fenji') 跳过它的无参加载，避免覆盖目标项目
+  const version=window._fjOpenVersion=(window._fjOpenVersion||0)+1;
   window._fjPendingTarget = name || '';
+  fjAdjustMode = {active:false,project:''};
+  fjRenderAdjustBar();
   try{
     switchTab('fenji');
     await loadFenjiProjects(name);
+    if(version!==window._fjOpenVersion) return false;
     $('fjProject').value = name;
-    try{ await readFromProject(); }catch(_){ fjOnProjectChange(); }
+    if(!await readFromProject(true)) return false;
     fjUpdateTplBadge();
     fjUpdateTargetBadge();
+    return true;
   } finally {
-    window._fjPendingTarget = '';
+    if(version===window._fjOpenVersion) window._fjPendingTarget = '';
   }
 }
 
@@ -887,7 +897,7 @@ let fjAdjustMode = { active: false, project: '' };
 async function adjustEpisodesFromCard(name){
   if(!name) return;
   // 绕过防抖，确保项目下拉与分集数据一定载入
-  await _openFenjiCore(name);
+  if(!await _openFenjiCore(name)) return;
   fjAdjustMode = { active: true, project: name };
   fjRenderAdjustBar();
   toast('✏️ 已进入调整模式，改完点「完成调整」替换并同步', 'info');
@@ -911,15 +921,17 @@ function fjCancelAdjust(){
 // 完成调整：用当前分集替换该项目分集，并同步到工作台 + 刷新卡片面板
 async function fjFinishAdjust(){
   const project = fjAdjustMode.project || $('fjProject').value;
-  if(!project){ toast('未指定项目','warning'); return; }
+  if(!project || project!==$('fjProject').value) return toast('项目已变更，请重新打开分集调整','warning');
+  const stamp=fjStamp();
   const total = parseInt($('fjTotal').value) || 0;
-  const assign = buildAssignObj();
+  const assign = buildAssignObj(); if(!assign) return;
   if(Object.keys(assign).length === 0){ toast('当前没有分集数据可替换','warning'); return; }
   if(!confirm('确认用当前分集替换「'+project+'」的分集，并同步到工作台？')) return;
   try{
     toast('⏳ 正在替换并同步...', 'info');
     // 1) 覆盖式替换项目分集（import_episodes 为整体覆盖 episode_plan）
-    await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    const result=await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    if(!result?.ok) throw new Error(result?.message||'未保存分配');
     // 2) 清缓存 + 刷新卡片面板（分集网格与缺集汇总）
     try{ if(typeof _episodeStatusCache === 'object' && _episodeStatusCache) delete _episodeStatusCache[project]; }catch(_){}
     if(typeof refreshProjectStatus === 'function'){ try{ await refreshProjectStatus(project, null); }catch(_){} }
@@ -928,7 +940,8 @@ async function fjFinishAdjust(){
     // 3) 刷新分集页历史
     try{ fjMaybeSaveHist(); }catch(_){}
     await loadProjects();
-    toast('✅ 已替换并同步到工作台', 'success');
+    if(stamp!==fjStamp()) return toast('已提交原分配，新改动尚未同步','warning');
+    toast('已同步到工作台'+(result.file_synced===false?'，提成项目文件未同步':''),result.file_synced===false?'warning':'success');
     fjAdjustMode = { active: false, project: '' };
     fjRenderAdjustBar();
     // 同步完也把分集页恢复到初始状态（与另外两个同步入口一致）
@@ -980,6 +993,8 @@ async function fjDetectTotal(){
 // ===== 同步完成后把分集页恢复到初始状态（不保留上一轮的分集内容）=====
 // 用户要求：点完同步就回到干净页面，下次进来直接选新项目，不要看到上一轮的数据。
 function fjResetAfterSync(){
+  fjResetUndo();
+  fjAdjustMode={active:false,project:''};
   try{
     // 项目选择与搜索
     var sel = document.getElementById('fjProject'); if(sel) sel.value = '';
@@ -1002,7 +1017,7 @@ function fjResetAfterSync(){
     try{ if(typeof fjSelected !== 'undefined') fjSelected = []; }catch(_){}
     try{ if(typeof fjRanges !== 'undefined') fjRanges = {}; }catch(_){}
     // 人员 chip 全部取消
-    if(typeof fjClearAll === 'function'){ try{ fjClearAll(); }catch(_){} }
+    fjRenderChips(); fjRenderHeadTail(); fjUpdateValidation();
     // 清掉会话记忆 + 5 分钟内禁止恢复（双保险，防止任何晚到的 fjSaveSession 把它复活）
     try{ localStorage.removeItem('wb_fj_session'); }catch(_){}
     window._fjNoRestoreUntil = Date.now() + 5 * 60 * 1000;
@@ -1013,68 +1028,42 @@ function fjResetAfterSync(){
 }
 
 // ===== 同步到工作台（一键三合一）：复制结果 → 追加到目标 → 同步到工作台 =====
+let fjSyncBusy = false;
 async function fjSyncToWorkbench(){
+  if(fjSyncBusy) return toast('分集正在同步，请稍候','info');
   const project = $('fjProject').value;
-  if(!project){ toast('请先选择项目','warning'); return; }
+  if(!project) return toast('请先选择项目','warning');
   const assign = buildAssignObj();
-  if(Object.keys(assign).length === 0){ toast('请先分配集数','warning'); return; }
-
-  // 1) 复制结果
-  try{ fjCopyResult(); }catch(_){}
-
-  // 2) 追加到目标（弹交片时间 → 追加 + 打开 Excel；完成后走回调）
+  if(!assign) return;
+  const total = Number($('fjTotal').value), stamp = fjStamp();
+  fjSyncBusy = true;
   let appended = false;
-  await new Promise(function(resolve){
-    window._fjAfterAppend = function(proj){
-      appended = true;
-      resolve();
-    };
+  try{
+    if(fjExportState.selectedTemplate && fjExportState.targetPath){
+      appended = await fjAppendToTarget(true);
+      if(!appended) return;
+    }else if(!confirm('未设置模板或目标文件，仅复制并同步到工作台？本次将跳过 Excel 追加。')) return;
+    if(stamp!==fjStamp()) return toast('分配已变动，未同步到工作台，请重新核对','warning');
+    const result = await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    if(!result?.ok) throw new Error(result?.message || '分集未保存');
+    let notice = '';
     try{
-      fjAppendToTarget();
-      // 若追加是同步完成的（无弹窗），延迟检查回调是否触发
-      setTimeout(function(){
-        if(!appended && window._fjAfterAppend){
-          window._fjAfterAppend = null;
-          resolve();
-        }
-      }, 800);
-    }catch(e){
-      window._fjAfterAppend = null;
-      toast('追加到目标失败: '+e.message,'error');
-      resolve();
+      await api('POST','/api/project/'+encodeURIComponent(project)+'/custom_status',{custom_status:'剪辑中'});
+    }catch(_){ notice = '，项目状态未更新'; }
+    if(result.file_synced===false) notice += '，提成项目文件未同步';
+    toast(project+' 分集已同步'+notice,notice?'warning':'success');
+    if(fjStamp()===stamp){
+      fjMaybeSaveHist();
+      fjCopyResult();
+      fjResetAfterSync();
+      if(typeof jumpToProject==='function') jumpToProject(project);
+      else switchTab('dashboard');
     }
-  });
-
-  // 3) 同步到工作台（保存分集数据到工作台统计）
-  const total = parseInt($('fjTotal').value)||0;
-  try{
-    await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
     await loadProjects();
-    fjMaybeSaveHist();
-  }catch(e){ toast('同步到工作台失败: '+e.message,'error'); return; }
-
-  // 4) 项目状态改为"剪辑中"
-  try{
-    await api('POST','/api/project/'+encodeURIComponent(project)+'/custom_status',{custom_status:'剪辑中'});
-  }catch(_){}
-
-  toast('✅ 复制成功 · 同步成功','success');
-
-  // 同步完就把分集页恢复初始，别让上一轮内容留在那
-  fjResetAfterSync();
-
-  // 5) 跳转项目看板 + 定位卡片 + 高亮动画（复用搜索定位动画）
-  try{
-    if(typeof jumpToProject === 'function'){
-      jumpToProject(project);
-    } else {
-      switchTab('dashboard');
-    }
-  }catch(_){}
-  if(typeof loadProjects === 'function') loadProjects();
+  }catch(e){ toast((appended?'Excel 已写入，':'')+'同步未完成，请核对项目分集。'+e.message,'error'); }
+  finally{ fjSyncBusy=false; }
 }
 
-// ===== 模板管理 + 导出到 Excel =====
 let fjExportState = {
   templates: [],
   selectedTemplate: '',
@@ -1422,20 +1411,23 @@ function fjClearTarget(){
 }
 
 // ===== 一键追加到目标（跳过预览，直接追加 + 自动打开 Excel） =====
-async function fjAppendToTarget(){
-  const assignList = fjGetAssignList();
-  if(!assignList.length){ toast('请先完成分集分配','warning'); return; }
+async function fjAppendToTarget(checked=false){
+  const stamp = fjStamp();
+  const assignList = fjGetAssignList(checked);
+  if(!assignList.length) return false;
   await fjLoadTemplates();
   if(!fjExportState.selectedTemplate){ toast('请先选模板','warning'); fjPickTemplate(); return; }
   if(!fjExportState.targetPath){ toast('请先设置目标文件','warning'); fjPickTargetPath(); return; }
-  fjOpenTimeModal(assignList, { skip_preview: true, open_excel: true });
+  if(stamp!==fjStamp()) return toast('分配已变化，请重新追加','warning');
+  return fjOpenTimeModal(assignList, { skip_preview: true, open_excel: true });
 }
 
 // 点击"📊 导出预览"按钮
 async function fjExportExcel(){
+  const stamp=fjStamp();
   // 1. 检查有分配
   const assignList = fjGetAssignList();
-  if(!assignList.length){ toast('请先完成分集分配','warning'); return; }
+  if(!assignList.length) return false;
   // 2. 检查模板
   await fjLoadTemplates();
   if(!fjExportState.selectedTemplate){
@@ -1444,12 +1436,12 @@ async function fjExportExcel(){
     return;
   }
   // 3. 打开交片时间 Modal
-  fjOpenTimeModal(assignList);
+  if(stamp===fjStamp()) return fjOpenTimeModal(assignList);
 }
 
 function fjOpenTimeModal(assignList, options){
   const opts = options || {};
-  const tmr = new Date(Date.now() + 24*3600*1000);
+  const tmr = new Date(); tmr.setDate(tmr.getDate()+1);
   const m = tmr.getMonth()+1, d = tmr.getDate();
   const btnText = opts.skip_preview ? '确定并追加' : '确定并导出';
   const html = `
@@ -1457,7 +1449,7 @@ function fjOpenTimeModal(assignList, options){
       <div id="fjTimeHint" style="color:var(--text-sec);font-size:13px">交片日期自动设为明天：${m}.${d}</div>
       <div style="display:flex;gap:12px;align-items:center">
         <label style="min-width:60px">交片日期</label>
-        <input type="date" id="fjTimeDate" value="${tmr.toISOString().slice(0,10)}" style="flex:1;padding:6px;border-radius:4px;border:1px solid var(--bg-border);background:var(--bg)">
+        <input type="date" id="fjTimeDate" value="${new Date(tmr.getTime()-tmr.getTimezoneOffset()*60000).toISOString().slice(0,10)}" style="flex:1;padding:6px;border-radius:4px;border:1px solid var(--bg-border);background:var(--bg)">
       </div>
       <div style="display:flex;gap:12px;align-items:center">
         <label style="min-width:60px">上午/下午</label>
@@ -1474,12 +1466,13 @@ function fjOpenTimeModal(assignList, options){
         </select>
       </div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
-        <button class="btn btn-sm" onclick="document.getElementById('fjTimeModal')?.remove()">取消</button>
+        <button class="btn btn-sm" onclick="fjCloseTimeModal()">取消</button>
         <button class="btn btn-sm btn-primary" onclick="fjDoExport(${opts.skip_preview?'true':'false'}, ${opts.open_excel?'true':'false'})">${btnText}</button>
       </div>
     </div>`;
   let modal = document.getElementById('fjTimeModal');
-  if(!modal){
+  if(modal) return false;
+  {
     modal = document.createElement('div');
     modal.id = 'fjTimeModal';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:1000';
@@ -1489,20 +1482,44 @@ function fjOpenTimeModal(assignList, options){
     <div style="margin-bottom:14px"><h3 style="margin:0">⏰ 设置交片时间</h3></div>${html}</div>`;
   modal.style.display = 'flex';
   modal._assignList = assignList;
-  modal.onclick = e => { if(e.target === modal) modal.remove(); };
+  modal._stamp = fjStamp();
+  modal.onclick = e => { if(e.target === modal) fjCloseTimeModal(); };
+  modal._escape = e=>{ if(e.key==='Escape') fjCloseTimeModal(); };
+  document.addEventListener('keydown',modal._escape);
+  return new Promise(resolve=>{ modal._resolve=resolve; });
+}
+function fjCloseTimeModal(saved=false){
+  const modal = $('fjTimeModal');
+  if(!modal || modal._busy) return;
+  document.removeEventListener('keydown',modal._escape);
+  modal.remove();
+  modal._resolve(saved);
 }
 
 async function fjDoExport(skipPreview, openExcel){
-  const modal = document.getElementById('fjTimeModal');
-  const assignList = modal?._assignList || fjGetAssignList();
+  const modal = $('fjTimeModal');
+  if(!modal || modal._busy) return;
+  if(modal._stamp!==fjStamp()){
+    fjCloseTimeModal();
+    return toast('分集或项目已变化，请重新确认','warning');
+  }
+  modal._busy = true;
+  modal.querySelectorAll('button,input,select').forEach(el=>el.disabled=true);
+  let success = false;
+  try{
+    success = await fjSendExport(modal,skipPreview,openExcel);
+  }catch(e){ toast('导出失败，已保留分配。'+e.message,'error'); }
+  finally{ modal._busy=false; fjCloseTimeModal(success); }
+}
+async function fjSendExport(modal,skipPreview,openExcel){
+  const assignList = modal._assignList;
   skipPreview = !!skipPreview;
   openExcel = !!openExcel;
 
   const dateStr = modal?.querySelector('#fjTimeDate')?.value || new Date(Date.now()+24*3600*1000).toISOString().slice(0,10);
   const period = modal?.querySelector('#fjTimePeriod')?.value || '下午';
   const hour = modal?.querySelector('#fjTimeHour')?.value || '18';
-  modal?.remove();
-  const dt = new Date(dateStr);
+  const dt = new Date(dateStr+'T12:00:00');
   const timeText = `${dt.getMonth()+1}.${dt.getDate()}${period}${hour}点交`;
 
   const project = $('fjProject').value || '未命名项目';
@@ -1519,6 +1536,7 @@ async function fjDoExport(skipPreview, openExcel){
   toast('⏳ 正在生成...');
   try{
     const payload = {
+      total_episodes:Number($('fjTotal').value),
       template_name: fjExportState.selectedTemplate,
       originalTemplateName: fjExportState.selectedTemplate,
       projectName: project,
@@ -1534,6 +1552,7 @@ async function fjDoExport(skipPreview, openExcel){
     const res = await api('POST', '/api/fenji/export_excel', payload);
 
     // 存 Blob（下载备用）
+    if(!res?.ok || (skipPreview && !res.target_saved)) throw new Error(res?.msg || '未确认目标文件写入');
     const binary = atob(res.file_b64);
     const bytes = new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
@@ -1544,24 +1563,11 @@ async function fjDoExport(skipPreview, openExcel){
     fjExportState.lastBackup = res.backup || null;
 
     if(skipPreview){
-      const saved = res.target_saved || '';
-      toast(saved
-        ? `✅ 已追加到 ${saved.split(/[\\\/]/).pop()}，Excel 已打开`
-        : '✅ 追加成功', 'success');
-      // 追加完成后回调（供"同步到工作台"流程：跳转看板+高亮+改状态）
-      try{
-        if(window._fjAfterAppend && typeof window._fjAfterAppend === 'function'){
-          const cb = window._fjAfterAppend;
-          window._fjAfterAppend = null;
-          cb(project);
-        }
-      }catch(_){}
-    }else{
-      fjBuildPreview(assignList, projectPath, timeText);
-    }
-  }catch(e){ toast('导出失败: '+e.message,'error'); }
+      toast('已写入 '+res.target_saved.split(/[\\/]/).pop(), 'success');
+    }else fjBuildPreview(assignList, projectPath, timeText);
+    return true;
+  }catch(e){ toast('导出失败，已保留分配。'+e.message,'error'); return false; }
 }
-
 function fjBuildPreview(assignList, path, timeText){
   const projectName = path.split(/[\\\/]/).pop() || '未命名项目';
 
@@ -1654,9 +1660,10 @@ async function fjSaveToProjectFolder(){
 }
 
 // 返回 [{person, range}] —— 后端 /api/fenji/export_excel 需要的格式
-function fjGetAssignList(){
+function fjGetAssignList(checked=false){
+  if(!checked && !fjCheckedPlan()) return [];
   const ordered = fjOrderedPersons();
-  return ordered.map(name => ({ person: name, range: fjRanges[name] || '' }))
+  return ordered.map(name => ({ person: name, range: FenjiCore.parseSegments(fjRanges[name]).segments.join(',') }))
                .filter(d => d.range && fjRangeToCount(d.range) > 0);
 }
 

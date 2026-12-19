@@ -66,3 +66,35 @@ def expand_ranges(ranges):
         elif _SINGLE_RE.match(r):
             eps.add(int(r))
     return eps
+
+
+def add_checked_range(plan, person, raw, total=0):
+    """新写入的分配严格校验，读取历史记录仍走兼容解析器。"""
+    import unicodedata
+    if not isinstance(person, str) or not person.strip() or not isinstance(raw, str) or not raw.strip():
+        raise ValueError("请填写剪辑师和集数")
+    text = re.sub(r'\s*[-—–~至到]\s*', '-', unicodedata.normalize("NFKC", raw).strip())
+    person = person.strip()
+    parts = []
+    for seg in _SEP_RE.split(text):
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", seg)
+        if not match:
+            raise ValueError(f"{person} 的分段格式有误 {seg}")
+        start, end = int(match[1]), int(match[2] or match[1])
+        if not 1 <= start <= end <= (total or 100000):
+            raise ValueError(f"{person} 的集数超出范围或倒序 {seg}")
+        for n in range(start, end + 1):
+            key = str(n)
+            if key in plan:
+                raise ValueError(f"第 {n} 集重复（{plan[key]}、{person}）")
+            plan[key] = person
+        parts.append(str(start) if start == end else f"{start}-{end}")
+    return ",".join(parts)
+
+
+def check_total(value):
+    if value in (None, ''):
+        return 0
+    if not str(value).isdigit() or int(value) > 100000:
+        raise ValueError("总集数格式有误")
+    return int(value)

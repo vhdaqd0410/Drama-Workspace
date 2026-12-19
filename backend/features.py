@@ -593,7 +593,7 @@ def is_resigned_member(meta, today=None):
     return rd <= today_s
 
 
-def register_routes(app, db):
+def register_routes(app, db, sync_engine=None):
     # ==================== 项目待办事项 ====================
     @app.route("/api/project/<name>/todos", methods=["GET"])
     def features_todos_get(name):
@@ -1183,8 +1183,14 @@ def register_routes(app, db):
             if not dd or len(dd) != 10:
                 continue
             done = (st == "已完成")
+            if done:
+                continue
+            try:
+                _dt.strptime(dd, "%Y-%m-%d")
+            except ValueError:
+                continue
             if dd == today:
-                today_deliver.append({"name": p.get("name") or "", "department": p.get("department") or ""})
+                today_deliver.append({"name": p.get("name") or "", "department": p.get("department") or "", "date": dd})
             elif dd < today and not done:
                 overdue.append({"name": p.get("name") or "", "department": p.get("department") or "", "date": dd})
             elif today < dd <= day3 and not done:
@@ -1207,9 +1213,8 @@ def register_routes(app, db):
         # 完成类事件流水（质检/回传/同步），让通知中心真正有用
         events = []
         try:
-            from app import sync_engine as _se
-            if _se is not None:
-                events = _se.get_notify_events(limit=60)
+            if sync_engine is not None:
+                events = sync_engine.get_notify_events(limit=60)
         except Exception:
             events = []
         return jsonify({

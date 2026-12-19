@@ -64,7 +64,7 @@ async function loadFenjiProjects(targetName){
     manual = manual.filter(function(n){ return n && teamNames.indexOf(n) < 0; });
     window._fjManual = manual;
     fjPersons = teamNames.concat(manual);
-    fjSelected = fjSelected.filter(function(p){ return fjPersons.indexOf(p) >= 0; });
+    fjSelected = fjSelected.filter(p => fjPersons.includes(p) || !!fjRanges[p]);
     fjSave(FJ_KEY_PERSONS, fjPersons);
     }   // end if(td)
   }catch(_){}
@@ -119,10 +119,14 @@ async function loadFenjiProjects(targetName){
 async function loadQAProjects(){ await loadFenjiProjects(); }
 
 function fjOnProjectChange(){
+  fjResetUndo();
   const name = $('fjProject').value;
   // 手动切换项目 → 退出调整模式
   try{ if(typeof fjAdjustMode !== 'undefined' && fjAdjustMode.active){ fjAdjustMode = { active:false, project:'' }; if(typeof fjRenderAdjustBar==='function') fjRenderAdjustBar(); } }catch(_){}
-  if(!name){ fjClearAll(); return; }
+  if(!name){ fjClearAll(); fjResetUndo(); return; }
+  const entry=fenjiLight.find(p=>p.name===name);
+  if(entry && Number(entry.total_episodes)>0) $('fjTotal').value=entry.total_episodes;
+  fjUpdateValidation();
   // Check reuse from history
   const hit = fjHist.find(h => h.path === name || h.name === name);
   if(hit && confirm(`检测到项目 "${name}" 有历史分集记录，是否沿用上次的人员分配？`)){

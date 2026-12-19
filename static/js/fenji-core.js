@@ -21,27 +21,67 @@
     var cur = 1;
     persons.forEach(function(p, i){
       var sz = per + (i < rem ? 1 : 0);
-      out[p] = cur + '-' + (cur + sz - 1);
+      out[p] = sz ? cur + '-' + (cur + sz - 1) : '';
       cur += sz;
     });
     return out;
   }
 
   // 解析范围串 "1-5,11-15" 为集号数组
-  function rangeToNumbers(rangeStr){
-    var nums = [];
-    String(rangeStr||'').split(',').forEach(function(seg){
-      seg = seg.trim();
-      if(!seg) return;
-      var parts = seg.split('-');
-      var start = parseInt(parts[0]);
-      var end = parseInt(parts[1] || parts[0]);
-      if(isNaN(start)) return;
-      if(isNaN(end)) end = start;
-      for(var ep=start; ep<=end; ep++) nums.push(ep);
-    });
-    return nums;
+  function parseSegments(raw){
+    const nums = [], invalid = [], segments = [];
+    const input = String(raw || '').normalize('NFKC').trim()
+      .replace(/\s*[-—–~至到]\s*/g,'-');
+    if(input) for(const part of input.split(/[,、;+\s]+/)){
+      const match = /^(\d+)(?:-(\d+))?$/.exec(part);
+      const a = match && Number(match[1]), b = match && Number(match[2] || match[1]);
+      if(!match || a < 1 || b < a || b > 100000 || nums.length + b - a >= 100000){
+        invalid.push(part || '空段');
+        continue;
+      }
+      segments.push(a === b ? String(a) : a+'-'+b);
+      for(let i=a;i<=b;i++) nums.push(i);
+    }
+    return {nums,invalid,segments};
   }
+  function rangeToNumbers(rangeStr){ return parseSegments(rangeStr).nums; }
+
+  // 在压成按集号索引的对象之前检查每次出现，包括一个人自己的多段交叠。
+  function inspect(ranges, total){
+    const assign = {}, conflicts = new Map(), problems = new Map(), missing = [], errors = [];
+    const count = Number(total);
+    const valid = Number.isInteger(count) && count > 0 && count <= 100000;
+    if(total != null && !valid) errors.push('请填写有效总集数（1 到 100000）');
+    const flag = (name,why) => problems.set(name,why);
+    for(const [p,raw] of Object.entries(ranges)){
+      const {nums,invalid} = parseSegments(raw);
+      if(invalid.length){
+        const msg = p+' 的分段有误（'+invalid.slice(0,3).join('、')+'）';
+        errors.push(msg); flag(p,msg);
+      }
+      const outside = [];
+      for(const ep of nums){
+        if(valid && ep > count){ outside.push(ep); continue; }
+        if(Object.hasOwn(assign, ep)){
+          if(!conflicts.has(ep)) conflicts.set(ep,new Set([assign[ep]]));
+          conflicts.get(ep).add(p);
+        }else assign[ep] = p;
+      }
+      if(outside.length){
+        const msg = p+' 超出总集数（'+numbersToRanges(outside.slice(0,20))+'）';
+        errors.push(msg); flag(p,msg);
+      }
+    }
+    for(const [ep, owners] of conflicts){
+      const msg = '第 '+ep+' 集重复（'+[...owners].join('、')+(owners.size===1?' 本人多段':'')+'）';
+      for(const p of owners) flag(p,msg);
+      if(errors.length<6) errors.push(msg);
+    }
+    if(valid) for(let i=1;i<=count;i++) if(!assign[i]) missing.push(i);
+    return {assign,missing,problems,conflicts,error:errors.slice(0,6).join(' · ')};
+  }
+  FenjiCore.parseSegments = parseSegments;
+  FenjiCore.inspect = inspect;
 
   // 解析范围串为 {集号: person}
   function rangeToAssign(rangeStr, person){

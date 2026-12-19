@@ -14,7 +14,6 @@
     { id: 'qa', label: '🔍 质检中心', hint: '' },
     { id: 'activity', label: '📜 任务中心', hint: '' },
     { id: 'report', label: '📊 月度报告', hint: '' },
-    { id: 'nameplate', label: '🧰 工具箱', hint: '' },
     { id: 'settings', label: '⚙️ 设置', hint: '' },
   ];
 
@@ -24,7 +23,6 @@
     { id: 'refresh', label: '🔄 刷新项目列表', hint: 'F5', action: () => safeCall(() => loadProjects && loadProjects()) },
     { id: 'fenji', label: '📑 打开分集管理', hint: '', action: () => switchTab('fenji') },
     { id: 'qa', label: '🔍 打开质检中心', hint: '', action: () => switchTab('qa') },
-    { id: 'toolbox', label: '🧰 打开工具箱', hint: '', action: () => switchTab('nameplate') },
     { id: 'settings', label: '⚙️ 打开设置', hint: '', action: () => switchTab('settings') },
     { id: 'backup', label: '💾 数据备份', hint: '', action: () => openBackupDialog() },
   ];

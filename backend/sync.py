@@ -669,6 +669,7 @@ class SyncMixin:
                     status="error", message=str(e)[:200])
             except Exception:
                 pass
+            self._sse_publish(dict(type="sync", status="error", project=project_name, message=str(e)))
             return False, "同步异常: %s" % e
         finally:
             with self._lock:
@@ -723,7 +724,7 @@ class SyncMixin:
             status="success", message="所有素材同步完成")
         # 同步完成弹气泡（之前漏了这一步，用户收不到通知）
         try:
-            self._notify_desktop("✅ 素材同步完成", project_name + " 已同步到组内")
+            self._sse_publish(dict(type="sync", status="done", title="素材同步完成", project=project_name, message="已同步到组内"))
         except Exception as _ne:
             logger.warning("同步完成通知失败: %s", _ne)
         # 同步完成后自动推断总集数（若尚未设置），并记入同步日志
@@ -1012,39 +1013,25 @@ class SyncMixin:
         try:
             p = self._notify_event_file()
             os.makedirs(os.path.dirname(p), exist_ok=True)
-            import json as _json
-            with open(p, "w", encoding="utf-8") as f:
-                _json.dump(lst[-self._NOTIFY_EVENT_MAX:], f, ensure_ascii=False)
-        except Exception:
-            pass
+            from detection import atomic_write_json
+            atomic_write_json(p, lst[-self._NOTIFY_EVENT_MAX:])
+        except Exception as e:
+            logger.warning("通知记录保存失败: %s", e)
+
+    _notify_lock = threading.RLock()
 
     def _record_notify_event(self, event):
-        """只记录用户真正关心的完成类事件，供通知中心展示。"""
-        t0 = (event or {}).get("type") or "done"
-        # notify 是 _notify_desktop 发的通用完成事件（如同步完成），也弹浮窗
-        if t0 == "notify":
-            # 以前按标题关键词跳过（假设回传/交付/质检都有自己的专用事件），
-            # 但批量回传只发 notify、没有专用事件，导致完成通知被整个吞掉。
-            # 改为真正的幂等去重：同项目 + 同标题 3 秒内只发一次。
-            _key = (str(event.get("project") or ""),
-                    str(event.get("title") or ""))
-            _now = time.time()
-            _seen = getattr(self, "_notify_dedupe", None)
-            if _seen is None:
-                _seen = {}
-                self._notify_dedupe = _seen
-            if _seen.get(_key, 0) > _now - 3:
-                return False
-            _seen[_key] = _now
-            # 顺手清理过期项，避免长期运行字典无限增长
-            if len(_seen) > 300:
-                for _k in [k for k, v in _seen.items() if v < _now - 60]:
-                    _seen.pop(_k, None)
+        """跳转、搜索、NAS 状态变更等控制信号不进入通知历史。"""
+        if not event or event.get("type") not in ("notify", "qa_done", "qa_error", "deliver", "sync", "done", "delivery"):
+            return False
+        with self._notify_lock:
+            return self._store_completion(event)
+
+    def _store_completion(self, event):
+        t = event.get("type")
+        if t == "notify":
             t = "done"
-        elif t0 in ("qa_done", "deliver", "sync", "done", "delivery"):
-            t = t0
-        else:
-            t = "done"
+            event = dict(event, status="error" if event.get("level") == "error" else "done")
         # notify 用 message 字段携带正文，统一成 detail
         if event.get("message") and not event.get("detail"):
             event = dict(event)
@@ -1053,6 +1040,14 @@ class SyncMixin:
         if t in ("deliver", "sync") and status not in ("done", "error"):
             return False
         project = event.get("project") or event.get("project_name") or ""
+        key = (t, project, status, event.get("title"), event.get("detail"), event.get("path"),
+               event.get("mode"), event.get("subpath"), event.get("run_id"))
+        now = time.monotonic()
+        seen = getattr(self, "_notify_dedupe", {})
+        if key in seen and now - seen[key] < 3:
+            return True
+        self._notify_dedupe = {k: v for k, v in seen.items() if now - v < 3}
+        self._notify_dedupe[key] = now
         item = {
             "type": t,
             "project": project,
@@ -1069,7 +1064,14 @@ class SyncMixin:
                 event.get("passed", 0), event.get("warnings", 0), event.get("failed", 0))
             item["has_report"] = bool(event.get("has_report"))
             if (event.get("failed") or 0) > 0:
+                item["status"] = "error"
+                item["title"] = "质检发现失败项"
+                videos = event.get("problem_videos") or []
+                if videos:
+                    item["detail"] += " · " + "、".join(videos[:4])
+            elif event.get("warnings"):
                 item["status"] = "warn"
+                item["title"] = "质检有警告"
         elif t == "deliver":
             item["title"] = "成片回传完成" if status == "done" else "回传失败"
             item["detail"] = "回传完成" if status == "done" else "回传失败"
@@ -1091,13 +1093,13 @@ class SyncMixin:
             if _has_path:
                 _acts.append({"label": "复制路径", "kind": "copy"})
                 _acts.append({"label": "打开路径", "kind": "open"})
-        if t == "qa_done" or ("质检" in _title_s):
+        if t in ("qa_done", "qa_error") or ("质检" in _title_s):
             _acts.append({"label": "去质检页", "kind": "goto_qa"})
-        if "同步" in _title_s:
+        if "同步" in _title_s and status != "error":
             _acts.append({"label": "去分集", "kind": "goto_fenji"})
         if ("剪辑完成" in _title_s) or ("已剪辑" in _title_s):
             _acts.append({"label": "去回传", "kind": "open_deliver"})
-            if project:
+            if project and '二部' not in str(event.get("department") or ''):
                 _acts.append({"label": "上传到分秒帧", "kind": "fm"})
         item["actions"] = _acts
         lst = getattr(self, "_notify_events", None)
@@ -1117,6 +1119,8 @@ class SyncMixin:
         try:
             hook = getattr(self, "notify_hook", None)
             if hook:
+                if self._is_desktop_opt("NOTIFY") and t in ("deliver", "sync"):
+                    self._flash_taskbar()
                 _title = item.get("title") or ""
                 _msg = "%s\n%s" % (item.get("project") or "", item.get("detail") or "")
                 _proj = item.get("project") or ""

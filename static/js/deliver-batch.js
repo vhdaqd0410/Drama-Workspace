@@ -47,37 +47,20 @@ function refreshEpisodesPanel(projectName){
 
 // === 粘贴分集文本 → 解析为 assign ===
 function parsePasteEpisodes(text){
-  const assign = {};
-  const lines = text.split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    // 匹配 "姓名：集数范围"  — 冒号支持中英文
-    const m = line.match(/^([^\s:：,，\-]+(?:\s+[^\s:：,，\-]+)*)\s*[:：]\s*(.+)$/);
-    if (!m) continue;
-    const name = m[1].trim();
-    const ranges = m[2];
-    if (!name || !ranges) continue;
-
-    // 解析集数部分：支持 "1-3, 68-70" 或 "1,3,5-7" 等
-    const parts = ranges.split(/[,，;；\s]+/).map(s => s.trim()).filter(Boolean);
-    for (const part of parts) {
-      const range = part.match(/^(\d+)\s*[-~到]\s*(\d+)$/);
-      if (range) {
-        const a = parseInt(range[1], 10);
-        const b = parseInt(range[2], 10);
-        const lo = Math.min(a, b), hi = Math.max(a, b);
-        for (let ep = lo; ep <= hi; ep++) assign[String(ep)] = name;
-      } else {
-        const single = part.match(/^(\d+)$/);
-        if (single) assign[String(single[1])] = name;
-      }
-    }
+  const ranges = Object.create(null);
+  for(const raw of text.split(/\r?\n/)){
+    const line = raw.trim();
+    if(!line || /^(?:[a-z]:[\\/]|\\\\|https?:\/\/)/i.test(line)) continue;
+    const rev=line.match(/^(?:第\s*)?(\d+)\s*集?\s*[-:：]\s*(.+)$/);
+    const m = rev ? [null,rev[2],rev[1]] : (line.match(/^([^:：]+?)\s*[:：]\s*(.+)$/) || line.match(/^([^\d:：]+?)\s*(\d.+|\d)$/));
+    if(!m) return {error:'未识别分集行 '+line.slice(0,45)};
+    const p = m[1].trim();
+    if(!p || p==='__proto__') return {error:'请检查人员姓名'};
+    ranges[p] = (ranges[p] ? ranges[p]+',' : '') + m[2];
   }
-  return assign;
+  return FenjiCore.inspect(ranges);
 }
 
-// === 打开粘贴分集 modal ===
 function openPasteEpisodesModal(projectName, currentTotal){
   const modalId = 'pasteEpModal';
   const existing = document.getElementById(modalId);
@@ -122,7 +105,8 @@ function pasteEpPreview(){
   const el = document.getElementById('pasteEpInput');
   const pv = document.getElementById('pasteEpPreview');
   if (!el || !pv) return;
-  const assign = parsePasteEpisodes(el.value);
+  const {assign,error} = parsePasteEpisodes(el.value);
+  if(error){ pv.innerHTML='<strong style="color:var(--danger)">'+htm(error)+'</strong>'; return; }
   const total = Object.keys(assign).length;
   if (total === 0) {
     pv.innerHTML = '<span style="color:#86868b">⚠️ 暂未解析到有效分集</span>';
@@ -153,7 +137,8 @@ async function pasteEpSave(projectName, modalId){
   const el = document.getElementById('pasteEpInput');
   const totalEl = document.getElementById('pasteEpTotal');
   if (!el) return;
-  const assign = parsePasteEpisodes(el.value);
+  const {assign,error} = parsePasteEpisodes(el.value);
+  if(error) return toast(error,'error');
   if (Object.keys(assign).length === 0) {
     toast('❌ 未解析到有效分集数据', 'error');
     return;

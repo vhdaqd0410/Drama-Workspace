@@ -1230,21 +1230,13 @@ def _read_startup_settings():
 
 
 def _apply_startup_settings():
-    """根据设置执行启动行为：延迟后触发扫描 / 隐藏窗口。
-
-    关键区分：min_to_tray 只对【开机自启】生效。
-    原因：该设置本意是开机时不弹窗打扰，但以前无论怎么启动都会隐藏窗口，
-    导致用户手动双击或托盘「重启软件」后窗口自动消失，还得再从托盘叫回来。
-    现在靠 --autostart 参数（由 start_desktop.vbs 传入）区分：
-      - 开机自启（--autostart）→ 按设置最小化到托盘
-      - 手动启动 / 托盘重启 → 直接正常显示窗口
-    """
+    """仅开机 --autostart 允许按偏好隐藏窗口。更新后启动跳过首次扫描和预热。"""
     min_tray, auto_scan = _read_startup_settings()
     _is_autostart = "--autostart" in sys.argv
     print(f"[startup] 启动行为 → 最小化到托盘: {min_tray} "
           f"(本次是开机自启: {_is_autostart}), 自动扫描: {auto_scan}")
     # 自动扫描：等服务与界面就绪后延迟触发，避免阻塞首屏
-    if auto_scan:
+    if auto_scan and os.environ.get("DRAMA_CODE_UPDATE") != "1":
         def _scan():
             time.sleep(6)
             print("[startup] 按设置自动扫描 NAS...")
@@ -1261,14 +1253,15 @@ def _apply_startup_settings():
             key = _api_secret()
             headers = {"X-API-KEY": key} if key else {}
             req = urllib.request.Request(
-                f"http://127.0.0.1:{_SERVER_PORT}/api/editor/view", headers=headers)
+                f"http://127.0.0.1:{_SERVER_PORT}/api/editor/view?scope=active", headers=headers)
             t0 = time.time()
             with urllib.request.urlopen(req, timeout=300) as r:
                 r.read()
             print(f"[startup] 剪辑师视图缓存预热完成（{time.time()-t0:.1f}s）")
         except Exception as e:
             print(f"[startup] 剪辑师视图预热失败: {e}")
-    threading.Thread(target=_warm_editor, daemon=True).start()
+    if os.environ.pop("DRAMA_CODE_UPDATE", "") != "1":
+        threading.Thread(target=_warm_editor, daemon=True).start()
     # 最小化到托盘：仅开机自启时执行（延迟到窗口创建完成后）
     if min_tray and _is_autostart:
         def _min():
@@ -1558,6 +1551,7 @@ import queue as _queue
 
 _bubble_queue = _queue.Queue()
 _bubble_worker_started = [False]
+_bubble_start_lock = threading.Lock()
 _bubble_root = [None]
 
 # 浮窗样式表（设置里可选）
@@ -2896,6 +2890,7 @@ def _bubble_worker():
         _bubble_root[0] = root
         print("[bubble] Tk 根窗口已创建，浮窗线程就绪")
     except Exception as e:
+        _bubble_worker_started[0] = False
         print(f"[bubble] Tk 初始化失败: {e}")
         return
 
@@ -2918,6 +2913,7 @@ def _bubble_worker():
                                   actions=actions)
                 except Exception as e:
                     print(f"[bubble] 生成失败: {e}")
+                    _win_toast(title, message)
         except _queue.Empty:
             pass
         except Exception:
@@ -3295,7 +3291,7 @@ def _run_bubble_action(kind, path, project):
             _goto_tab("qa")
             return
         if kind == "goto_fenji":
-            _goto_tab("fenji")
+            _goto_tab("fenji", project)
             return
         if kind == "open_deliver":
             _open_deliver(project)
@@ -3307,7 +3303,7 @@ def _run_bubble_action(kind, path, project):
         print(f"[bubble] 动作失败({kind}): {e}")
 
 
-def _goto_tab(tab):
+def _goto_tab(tab, project=""):
     """唤回窗口并切到指定页签。"""
     try:
         _show_window()
@@ -3317,7 +3313,7 @@ def _goto_tab(tab):
         import urllib.request
         import urllib.parse
         url = ("http://127.0.0.1:%d/api/_self/goto_tab?tab=%s"
-               % (_SERVER_PORT, urllib.parse.quote(tab)))
+               % (_SERVER_PORT, urllib.parse.quote(tab))) + "&project=" + urllib.parse.quote(project or "")
         threading.Thread(target=lambda: urllib.request.urlopen(url, timeout=8).read(),
                          daemon=True).start()
         print(f"[bubble] 跳转页签: {tab}")
@@ -3642,7 +3638,7 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
     bar_h = 0
     btn_rects = []
     # 事件自带 actions 优先；没带才回退到按标题推断（兼容旧调用）
-    actions = actions if actions else _actions_for(title, chain_path, project)
+    actions = actions if actions is not None else _actions_for(title, chain_path, project)
     try:
         from PIL import ImageTk
         img, btn_rects = _render_bubble_image(st, accent, title, message,
@@ -3766,10 +3762,11 @@ def _spawn_bubble(root, title, message, duration_ms, active, project="", style=N
 
 def _ensure_bubble_worker():
     """确保 Tk 浮窗线程已启动（任务卡也靠它渲染，不能等第100条通知才启）。"""
-    if _bubble_worker_started[0]:
-        return True
-    _bubble_worker_started[0] = True
-    threading.Thread(target=_bubble_worker, daemon=True).start()
+    with _bubble_start_lock:
+        if _bubble_worker_started[0]:
+            return True
+        _bubble_worker_started[0] = True
+        threading.Thread(target=_bubble_worker, daemon=True).start()
     return True
 
 
@@ -3865,24 +3862,17 @@ def _edit_watch_tick():
         return
 
     try:
-        dbp = os.path.join(BASE_DIR, "data", "workbench.db")
-        import sqlite3 as _sq
-        con = _sq.connect(dbp, timeout=10)
-        try:
-            rows = con.execute(
-                "SELECT name FROM projects WHERE custom_status = ?", ("剪辑中",)
-            ).fetchall()
-        finally:
-            con.close()
+        rows = {p['name']: p for p in _se.db.get_all_projects() if p.get('custom_status') == '剪辑中'}
     except Exception as e:
         print(f"[edit-watch] 查询剪辑中项目失败: {e}")
         return
 
     notified = _load_edit_notified()
-    changed = False
-    for (nm,) in rows:
+    changed = bool(notified.difference(rows))
+    notified.intersection_update(rows)
+    for nm in rows:
         nm = str(nm or "")
-        if not nm or nm in notified:
+        if not nm:
             continue
         try:
             st = _se.get_episode_status(nm)
@@ -3892,14 +3882,19 @@ def _edit_watch_tick():
             continue
         total = int(st.get("total") or 0)
         cur = int(st.get("current_count") or 0)
-        if total <= 0 or cur < total:
+        if total <= 0 or cur < total or st.get('missing') or st.get('pending_count'):
+            if nm in notified and total > 0 and cur > 0 and st.get('missing'):
+                notified.discard(nm)
+                changed = True
+            continue
+        if nm in notified:
             continue
         # 集数齐了 → 通知
         notified.add(nm)
         changed = True
         print(f"[edit-watch] 剪辑完成: {nm} {cur}/{total}")
         try:
-            _record_and_notify_edit_complete(nm, total, cur)
+            _record_and_notify_edit_complete(nm, total, cur, rows[nm].get("department"))
         except Exception as e:
             print(f"[edit-watch] 通知失败: {e}")
         break          # 一次只处理一个，避免刷屏
@@ -3907,37 +3902,15 @@ def _edit_watch_tick():
         _save_edit_notified()
 
 
-def _record_and_notify_edit_complete(name, total, cur):
-    """发完成事件 + 弹浮窗（按钮由事件自带）。"""
-    # _record_notify_event 是 SyncEngine 的实例方法，不是全局函数
-    try:
-        from backend.app import sync_engine as _se_rec
-        if _se_rec is not None:
-            _se_rec._record_notify_event({
-                "type": "done",
-                "project": name,
-                "title": "✂️ 项目已剪辑完成",
-                "detail": "已产出 %d/%d 集" % (cur, total),
-            })
-    except Exception as e:
-        print(f"[edit-watch] 记录事件失败: {e}")
-    try:
-        _bubble_popup(
-            "✂️ 项目已剪辑完成",
-            "%s\n已产出 %d/%d 集" % (name, cur, total),
-            duration_ms=12000,
-            project=name,
-            actions=[
-                {"label": "去回传", "kind": "open_deliver"},
-                {"label": "上传到分秒帧", "kind": "fm"},
-            ],
-        )
-    except Exception as e:
-        print(f"[edit-watch] 弹窗失败: {e}")
-    try:
-        _play_notify_sound("done")
-    except Exception:
-        pass
+def _record_and_notify_edit_complete(name, total, cur, department=None):
+    """通过同一条事件更新通知中心、桌面浮窗和前台提示。"""
+    from backend.app import sync_engine
+    sync_engine._sse_publish({
+        "type": "done", "status": "done", "kind": "edit",
+        "project": name, "title": "✂️ 项目已剪辑完成",
+        "total": total, "current": cur, "department": department,
+        "detail": "已产出 %d/%d 集" % (cur, total),
+    })
 
 
 def _start_edit_watch():
@@ -4056,8 +4029,7 @@ def _run_tray_notifier():
     import urllib.request
     key = _api_secret()
     headers = {"X-API-KEY": key} if key else {}
-    last_overdue = -1          # 上次逾期数（-1 表示首次，不弹）
-    last_today = -1
+    last_overdue = None
     notified_day = ""          # 避免当天重复提醒今日交付
     while True:
         try:
@@ -4066,18 +4038,17 @@ def _run_tray_notifier():
                 headers=headers)
             with urllib.request.urlopen(req, timeout=5) as resp:
                 d = _j.loads(resp.read().decode("utf-8"))
-            overdue = len(d.get("overdue") or [])
+            if not d.get("ok"):
+                raise ValueError("通知数据未就绪")
+            overdue = {(p.get("name", ""), p.get("date", "")) for p in d.get("overdue") or []}
             today = len(d.get("today_deliver") or [])
             tday = d.get("today") or ""
             tray = _tray_ref[0]
-            # 逾期数上升 → 弹提醒（用 _tray_lock 串行化，避免跨线程操作托盘句柄）
-            if tray is not None and last_overdue >= 0 and overdue > last_overdue:
-                new_n = overdue - last_overdue
-                names = "、".join(x.get("name","") for x in (d.get("overdue") or [])[:3])
-                try:
-                    _win_toast("交付提醒 · 新增逾期", f"新增 {new_n} 个逾期交付：{names}")
-                except Exception:
-                    pass
+            if tray is not None and last_overdue is not None:
+                new = sorted(overdue - last_overdue)
+                if new:
+                    names = "、".join(p[0] for p in new[:3])
+                    _win_toast("交付提醒 · 新增逾期", f"新增 {len(new)} 个逾期交付：{names}")
             # 今日有交付，且当天还没提醒过 → 弹一次
             if tray is not None and today > 0 and tday != notified_day:
                 names = "、".join(x.get("name","") for x in (d.get("today_deliver") or [])[:3])
@@ -4087,7 +4058,6 @@ def _run_tray_notifier():
                     pass
                 notified_day = tday
             last_overdue = overdue
-            last_today = today
         except Exception as e:
             pass  # 后端未就绪时静默重试
         _time.sleep(600)  # 每 10 分钟检查一次
@@ -4232,7 +4202,7 @@ def _register_quit_api(flask_app):
                 _dt = getattr(_se, "_deliver_tasks", {}) if _se else {}
                 for _nm, _t in list((_dt or {}).items()):
                     _st = str((_t or {}).get("status") or "")
-                    if _st not in ("running", "copying", "start"):
+                    if _nm in running_names or _st not in ("running", "copying", "start"):
                         continue
                     if _nm in running_names:
                         # 已由统一任务表列出，避免同一项目出现两条重复任务
@@ -4287,6 +4257,8 @@ def _register_quit_api(flask_app):
                     if _st and _st.get("ok"):
                         _tot = int(_st.get("total") or _tot or 0)
                         _cur = int(_st.get("current_count") or 0)
+                        if _tot and _st.get("missing"):
+                            _cur = min(_cur, max(0, _tot - len(_st["missing"])))
                 except Exception:
                     pass
                 tasks.append({
@@ -4428,7 +4400,7 @@ def _register_quit_api(flask_app):
             try:
                 from backend.app import sync_engine as _se
                 if _se is not None:
-                    _se._sse_publish({"type": "goto_tab", "tab": tab})
+                    _se._sse_publish({"type": "goto_tab", "tab": tab, "project": _rq.args.get("project", "")})
                     published = len(_se._sse_clients) > 0
             except Exception:
                 pass
@@ -5015,11 +4987,9 @@ def _main():
         from backend.app import sync_engine as _se_for_tray
         if _se_for_tray is not None:
             def _tray_bubble(title, message, project="", path="", actions=None):
-                # 1) Windows 原生 toast（独立子进程，崩也崩不到主程序）
-                _win_toast(title, message)
-                # 2) 自绘浮窗（单线程队列，带按钮 + 点击跳转）
-                _bubble_popup(title, message, project=project, path=path,
-                              actions=actions)
+                if not _bubble_popup(title, message, project=project, path=path,
+                                     actions=actions):
+                    _win_toast(title, message)
             _se_for_tray.notify_hook = _tray_bubble
             print("✅ 完成事件托盘气泡已挂载")
     except Exception as e:

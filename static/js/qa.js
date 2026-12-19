@@ -798,16 +798,18 @@ function qa2StopPolling() {
 
 function qa2PollOnce() {
     var projectName = qa2State.tmpProjectName;
-    if (!projectName) return;
+    if (!projectName || qa2State.pollingProject===projectName) return;
+    qa2State.pollingProject=projectName;
     api('GET', '/api/project/' + encodeURIComponent(projectName) + '/qa_status').then(function (s) {
-        if (!s) return;
+        if (!s || projectName!==qa2State.tmpProjectName) return;
+        qa2State.pollErrors=0;
         var wasRunning = qa2State.running;
         var running = !!s.is_running;
         qa2State.running = running;
         if (!running && wasRunning) {
             // 刚结束：自动刷新按钮、渲染最终结果、尝试打开报告
             qa2StopPolling();
-            qa2State.lastReportReady = true;
+            qa2State.lastReportReady = s.status==='done' && !!(s.report_html || s.qa_result_file);
             qa2State._logIdx = 0;
             qa2UpdateButtons();
             // 自动滚动到结果区
@@ -818,7 +820,7 @@ function qa2PollOnce() {
                 }, 250);
             }
             // 自动在新标签打开 HTML 报告（如果存在）
-            if (s.report_html || s.qa_result_file) {
+            if (!window.__IS_DESKTOP__ && qa2State.lastReportReady && !document.hidden) {
                 setTimeout(function () {
                     qa2ExportHtml(true);
                 }, 500);
@@ -879,7 +881,10 @@ function qa2PollOnce() {
 
         // 结果表格
         var results = s.results || [];
-        qa2RenderResultTable(results, s);
+        if(!running || qa2State.renderedCount!==results.length){
+            qa2RenderResultTable(results, s);
+            qa2State.renderedCount = results.length;
+        }
 
         // 统计
         var passed = parseInt(s.passed) || 0;
@@ -887,7 +892,10 @@ function qa2PollOnce() {
         var fail = parseInt(s.failed) || 0;
         qa2UpdateStats(total, passed, warn, fail);
     }).catch(function (e) {
-        // 静默
+        qa2State.pollErrors=(qa2State.pollErrors||0)+1;
+        if(qa2State.pollErrors===3) toast('暂时读不到质检进度，正在重试。'+e.message,'warning');
+    }).finally(function(){
+        if(qa2State.pollingProject===projectName) qa2State.pollingProject='';
     });
 }
 
@@ -897,7 +905,58 @@ function qa2SetProgress(pct, label) {
     $('qa2ProgressLabel').textContent = label || ('就绪  ' + pct.toFixed(0) + '%');
 }
 
+function qa2FilterRows(kind){
+    qa2State.issueFilter = kind;
+    document.querySelectorAll('#qa2TreeBody tr').forEach(row=>{
+        row.hidden = !!kind && !row.classList.contains('qa-'+kind);
+    });
+    document.querySelectorAll('#qaIssueNav [data-filter]').forEach(el=>{
+        el.setAttribute('aria-pressed',String(el.dataset.filter===kind));
+    });
+}
+function qa2Locate(index){
+    const row=$('qa2TreeBody').rows[index];
+    if(!row) return;
+    if(row.hidden) qa2FilterRows('');
+    document.querySelectorAll('.qa-selected').forEach(r=>r.classList.remove('qa-selected'));
+    row.classList.add('qa-selected');
+    const wrap=row.closest('.qa-tablewrap');
+    wrap.scrollTop += row.getBoundingClientRect().top-wrap.getBoundingClientRect().top-55;
+    if(wrap.getBoundingClientRect().top>innerHeight-140 || wrap.getBoundingClientRect().top<100)
+        $('qaIssueNav').scrollIntoView({block:'center'});
+}
+function qa2FocusIssues(project){
+    if(project!==qa2State.tmpProjectName) return;
+    const index=Array.from($('qa2TreeBody').rows).findIndex(r=>r.classList.contains('qa-fail'));
+    if(index>=0) qa2Locate(index);
+}
+function qa2RenderIndex(results){
+    const nav=$('qaIssueNav');
+    if(!nav) return;
+    const failed=[],warnings=[];
+    results.forEach((r,i)=>{
+        if(r.status==='fail') failed.push(i);
+        if(r.status==='warn') warnings.push(i);
+    });
+    nav.hidden=!failed.length&&!warnings.length;
+    if(nav.hidden){ nav.innerHTML=''; qa2State.issueFilter=''; return; }
+    const link=(i)=>{
+        const r=results[i], name=String(r.video||'未命名文件');
+        const reason=r.details || (r.issues||[]).join('，');
+        return `<button class="qa-chip ${r.status}" onclick="qa2Locate(${i})" title="${escHtml(name+'　'+reason)}">${escHtml(name.replace(/\.(mp4|mov|mkv)$/i,''))}</button>`;
+    };
+    nav.innerHTML=`<div class="wb-tools"><b>定位问题</b>
+      <button data-filter="" onclick="qa2FilterRows('')">全部 ${results.length}</button>
+      <button data-filter="fail" onclick="qa2FilterRows('fail')" ${failed.length?'':'disabled'}>失败 ${failed.length}</button>
+      <button data-filter="warn" onclick="qa2FilterRows('warn')" ${warnings.length?'':'disabled'}>警告 ${warnings.length}</button>
+      <span class="wb-muted">点击文件名跳到对应行</span></div>
+      <div class="qa-links">${failed.map(link).join('')}${warnings.map(link).join('')}</div>`;
+    const chosen=qa2State.issueFilter;
+    qa2FilterRows((chosen==='fail'&&failed.length || chosen==='warn'&&warnings.length)?chosen:'');
+}
 function qa2ClearResultTable() {
+    qa2State.renderedCount=-1;
+    qa2RenderIndex([]);
     var body = $('qa2TreeBody');
     if (!body) return;
     body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-sec);padding:32px">检测中...</td></tr>';
@@ -907,6 +966,7 @@ function qa2RenderResultTable(results, status) {
     var body = $('qa2TreeBody');
     if (!body) return;
     if (!results || results.length === 0) {
+        qa2RenderIndex([]);
         body.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-sec);padding:32px">' +
             (qa2State.running ? '检测中...' : '选择项目目录并点击「开始检测」') +
             '</td></tr>';
@@ -914,7 +974,7 @@ function qa2RenderResultTable(results, status) {
     }
     var cpFolder = (qa2State.layout && qa2State.layout.cp_folder) ||
                    (status && status.folder_info && status.folder_info.cp_folder) || '';
-    body.innerHTML = '';
+    const fragment=document.createDocumentFragment();
     // 按自然顺序排序
     results = results.slice().sort(function (a, b) {
         return naturalCmp(a.video || '', b.video || '');
@@ -987,8 +1047,10 @@ function qa2RenderResultTable(results, status) {
         tr.appendChild(tdSt);
         tr.appendChild(tdTime);
         tr.appendChild(tdDetail);
-        body.appendChild(tr);
+        fragment.appendChild(tr);
     });
+    body.replaceChildren(fragment);
+    qa2RenderIndex(results);
 }
 
 function qa2UpdateStats(total, passed, warn, fail) {

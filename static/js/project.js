@@ -107,7 +107,7 @@ async function scanProjects(){
   if(scanBusy) return;
   scanBusy=true;
   try{
-    toast('正在扫描...','info');
+    toast('正在扫描制作部 NAS，查找新增项目…','info');
     const r=await api('POST','/api/scan');
     if(!r || r.ok===false)throw new Error(r?.message || '扫描未完成');
     toast(r.message||'扫描完成','success');

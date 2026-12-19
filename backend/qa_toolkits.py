@@ -701,6 +701,29 @@ def generate_report_html(project_path, project_name, results, total,
             '<p style="color:#065f46; margin:0;">所有版本的所有视频均通过检测。</p>\n</div>\n'
         )
 
+    # 报告与工作台使用相同的逐文件结论，包括分类清单尚未涵盖的解码等异常。
+    from html import escape
+    problem_links, problem_rows = [], []
+    for severity, label in (("fail", "失败"), ("warn", "警告")):
+        for i, row in enumerate(results):
+            if row.get("status") != severity:
+                continue
+            video = escape(str(row.get("video") or "未命名文件"))
+            detail = row.get("details") or "，".join(map(str, row.get("issues") or [])) or "查看下方按类型列出的检测结果"
+            problem_links.append(f'<a class="file-{severity}" href="#problem-{i}">{label} · {video}</a>')
+            problem_rows.append(
+                f'<tr id="problem-{i}"><td class="file-{severity}">{label}</td>'
+                f'<td><b>{video}</b></td><td>{escape(str(detail))}</td></tr>')
+    problem_index = ""
+    if problem_rows:
+        if "没有发现问题" in issue_html:
+            issue_html = ""
+        problem_index = (
+            f'<section class="file-problems"><h2>异常文件　失败 {fail_n}　警告 {warn_n}</h2>'
+            + "".join(problem_links)
+            + '<table><thead><tr><th>结论</th><th>文件 / 集号</th><th>原因</th></tr></thead><tbody>'
+            + "".join(problem_rows) + '</tbody></table></section>')
+
     # === 按版本硬字幕表格 ===
     hs_sec_html = ""
     if hs_by_version:
@@ -810,6 +833,9 @@ def generate_report_html(project_path, project_name, results, total,
 <title>{project_name} — 视频质检报告</title>
 <style>
 {REPORT_CSS}
+.file-problems a{{display:inline-block;margin:0 6px 6px 0;padding:5px 9px;border-radius:6px;font-weight:600;text-decoration:none}}
+.file-fail{{color:#ab2028;background:#ffe3e5}} .file-warn{{color:#8a4800;background:#fff0d3}}
+.file-problems tr:target{{outline:3px solid #2974dc;background:#e3f0ff;scroll-margin:100px}}
 </style>
 </head>
 <body>
@@ -836,6 +862,7 @@ def generate_report_html(project_path, project_name, results, total,
   </div>
 </div>
 
+{problem_index}
 {issue_html}
 
 <div class="conclusion {conclusion_cls}">
@@ -898,7 +925,7 @@ def generate_report_html(project_path, project_name, results, total,
             f'<tr><td class="video-num">{r.get("video", "")}</td><td>{bf}</td>'
             f'<td style="font-size:13px;">{hs}</td>'
             f'<td><span class="badge {status_cls}">{status_text}</span></td>'
-            f'<td>{r.get("details", "")}</td></tr>\n'
+            f'<td>{escape(str(r.get("details") or ""))}</td></tr>\n'
         )
 
     html += f"""  </tbody>

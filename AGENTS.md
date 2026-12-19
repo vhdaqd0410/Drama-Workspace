@@ -29,7 +29,7 @@ C:\Users\Admin\Desktop\视频工作台\
 
 Git 仓库：`https://github.com/vhdaqd0410/Drama-Workspace.git`（分支 `main`）
 
-**开发隔离**  桌面安装目录供日常生产使用。当前副本有 .drama-dev 标记，开发和测试只用独立配置及临时目录。不要通过下文生产启动命令进行开发验证。
+**开发隔离**  桌面安装目录供日常生产使用。带 .drama-dev 标记的是开发副本，开发和测试只用独立配置及临时目录。不要通过下文生产启动命令进行开发验证。
 
 ---
 
@@ -97,7 +97,7 @@ Start-Process -FilePath "C:\Users\Admin\AppData\Local\Programs\Python\Python310\
 │   ├── deliver-events.js    成片详情弹窗
 │   └── ...
 ├── templates/index.html     单页模板（含全部面板的 HTML + 内联 CSS）
-├── tests/                   56 个 pytest 文件，599 项
+├── tests/                   Python 回归用例和 Node 前端交互检查
 └── data/                    workbench.db、日志、用户数据
 ```
 
@@ -166,7 +166,7 @@ cd C:\Users\Admin\Desktop\视频工作台
 python -m pytest tests -q
 ```
 
-**当前基线：599 项全过。** 改动后必须跑，不能带到 599 以下。
+改动后运行完整测试套件，包括新增回归。检查 Node 前端用例和改动脚本的版本号。
 
 `tests/conftest.py` 提供：
 
@@ -182,6 +182,10 @@ python -m pytest tests -q
 ## 7. 当前进行中的工作
 
 ### 7.1 项目看板与回传
+
+- 原位更新前确认正式实例没有正在同步、质检或回传的任务。先做在线快照和代码备份，仅替换本次变更的源码。使用此实例的 `/api/quit` 和原入口重启，勿终止其他 Python 进程。
+- 更新后的首次启动可单独传入进程环境变量 `DRAMA_CODE_UPDATE=1`，跳过启动清理、称号重写、额外扫描和预热。不要把它保存到系统环境变量。
+- 分集、通知、设置与报表的回归见 `tests/test_workbench_ux.py`、`tests/workbench_checks.js`。
 
 - 分集修改追踪、内网填报页和派单接口已移除。历史记录随库备份，不清表。不要删除“修改中”的自动建目录逻辑、修改文件夹预览及回传。
 - 前端批量回传以本次 batch_id 和服务端核验结果为准。看板概览使用 compute_overview_stats，月份和状态沿用 CONTEXT.md 口径。

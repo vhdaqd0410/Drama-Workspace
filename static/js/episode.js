@@ -895,7 +895,8 @@ function renderEpisodeDetailBody(projectName, data) {
     });
     document.getElementById('ep-batch-apply').addEventListener('click', function() {
       var result = parseBatchEditorPlan(batchInput.value);
-      applyBatchEditorPlan(result);
+      if(result.error) return toast(result.error,'error');
+      applyBatchEditorPlan(result.assign);
     });
   }
 
@@ -907,8 +908,11 @@ function saveEpisodePlan(projectName) {
       var val = (inputs[i].value || '').trim();
       if (val) plan[String(ep)] = val;
     }
+    const n=Object.keys(plan).length;
+    if(!n) return toast('请先填写剪辑人员','warning');
+    if(n<inputs.length && !confirm('还有 '+(inputs.length-n)+' 集未分配，继续替换原分集？')) return;
     toast('正在保存剪辑人员分配...');
-    api('POST', '/api/project/' + encodeURIComponent(projectName) + '/episodes_plan', { plan: plan }).then(function(data) {
+    api('POST', '/api/bulk/import_episodes', { project_name:projectName, assign:plan }).then(function(data) {
       if (data.ok) {
         toast(data.message || '已保存');
         // 清缓存，强制重新拉一次并刷新卡片
@@ -920,47 +924,16 @@ function saveEpisodePlan(projectName) {
     }).catch(function() { toast('保存失败，请检查网络'); });
   }
 
-function parseBatchEditorPlan(text) {
-    var plan = {};
-    var lines = (text || '').split(/\r?\n/);
-    var lineRe = /^(.+?)\s*[:：]\s*(.+?)\s*$/;
-    lines.forEach(function(raw) {
-      var line = raw.trim();
-      if (!line) return;
-      // Try "name: range" first
-      var m = line.match(lineRe);
-      var name, rangeStr;
-      if (m) {
-        name = m[1].trim();
-        rangeStr = m[2].trim();
-      } else {
-        // Fallback: last whitespace-separated token(s) as range, rest as name
-        var idx = line.search(/\d/);
-        if (idx <= 0) return;
-        name = line.substring(0, idx).trim().replace(/[:：]$/, '').trim();
-        rangeStr = line.substring(idx).trim();
-      }
-      if (!name || !rangeStr) return;
-      // Expand ranges like "1-4", "5~9", "10,11,13-15"
-      var tokens = rangeStr.split(/[，,、\s]+/).filter(Boolean);
-      tokens.forEach(function(tok) {
-        var rng = tok.match(/^(\d{1,4})\s*[-~到至]\s*(\d{1,4})$/);
-        if (rng) {
-          var a = parseInt(rng[1], 10), b = parseInt(rng[2], 10);
-          if (a > b) { var tmp = a; a = b; b = tmp; }
-          for (var n = a; n <= b; n++) plan[String(n)] = name;
-        } else {
-          var single = tok.match(/^(\d{1,4})$/);
-          if (single) plan[String(single[1])] = name;
-        }
-      });
-    });
-    return plan;
-  }
-
+function parseBatchEditorPlan(text){
+  const data=parsePasteEpisodes(text);
+  if(!data.error && !Object.keys(data.assign).length) return {error:'未识别分集'};
+  return data;
+}
 function applyBatchEditorPlan(plan) {
     var inputs = document.querySelectorAll('#modal-body .ep-creator-input');
     var matched = 0;
+    const visible=new Set(Array.from(inputs,x=>x.dataset.ep));
+    if(Object.keys(plan).some(n=>!visible.has(n))) return toast('分配包含表格以外的集号，请核对总集数','error');
     for (var i = 0; i < inputs.length; i++) {
       var ep = inputs[i].getAttribute('data-ep');
       if (plan[String(ep)] !== undefined) {
@@ -1133,31 +1106,28 @@ function toggleAlertDetail(){
 
 /* ============ Paste Episodes Modal ============ */
 function showPasteEpisodesModal(){
+  $('pasteProjectName').value=$('fjProject').value;
   $('pasteEpisodesModal').classList.add('active');
 }
 function closePasteEpisodesModal(){
   $('pasteEpisodesModal').classList.remove('active');
 }
-async function savePastedEpisodes(){
-  const name=$('pasteProjectName').value.trim();
+function savePastedEpisodes(){
   const text=$('pasteEpisodesText').value.trim();
-  if(!name||!text){toast('请填写项目名和分集数据','warning');return;}
-  const lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
-  const episodes=lines.map(line=>{
-    const m=line.match(/第\s*(\d+)\s*集\s*[-:：]\s*(.+)/);
-    if(m)return{episode_number:parseInt(m[1]),editor:m[2].trim()};
-    const m2=line.match(/^(\d+)\s*[-:：]\s*(.+)/);
-    if(m2)return{episode_number:parseInt(m2[1]),editor:m2[2].trim()};
-    return null;
-  }).filter(Boolean);
-  if(episodes.length===0){toast('无法解析任何分集数据，请检查格式','error');return;}
-  try{
-    toast(`正在保存 ${episodes.length} 集...`,'info');
-    const r=await api('POST',`/api/project/${encodeURIComponent(name)}/episodes`,{episodes});
-    toast(r.message||`成功保存 ${episodes.length} 集到 ${name}`,'success');
-    closePasteEpisodesModal();
-    $('pasteEpisodesText').value='';
-    await loadProjects();
-  }catch(e){toast('保存失败: '+e.message,'error');}
+  if(!text) return toast('请粘贴分集数据','warning');
+  const {assign,error}=parsePasteEpisodes(text);
+  if(error) return toast(error,'error');
+  const ranges=Object.create(null);
+  for(const [ep,name] of Object.entries(assign)) (ranges[name]??=[]).push(Number(ep));
+  if(!Object.keys(ranges).length) return toast('未识别分集','warning');
+  if(Object.keys(fjRanges).length && !confirm('用粘贴的分配替换当前草稿？可撤销，尚未同步到工作台。')) return;
+  fjRemember();
+  fjSelected=Object.keys(ranges);
+  fjSelected.forEach(p=>{ if(!fjPersons.includes(p)) fjPersons.push(p); });
+  fjRanges=Object.fromEntries(Object.entries(ranges).map(([p,eps])=>[p,FenjiCore.numbersToRanges(eps)]));
+  fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession();
+  closePasteEpisodesModal();
+  $('pasteEpisodesText').value='';
+  toast('已填入分集草稿，核对后可同步','info');
 }
 

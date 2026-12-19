@@ -659,6 +659,13 @@ class QAEngine:
                 'error': str(e),
             }
             self._emit(progress_q, progress_callback, err_data)
+            try:
+                sink = getattr(self, 'event_sink', None)
+                if sink:
+                    sink(dict(type="qa_error", status="error", title="质检异常",
+                              project=project_name, message=str(e)[:240], run_id=run_id))
+            except Exception as err:
+                logger.warning("发送质检异常通知失败: %s", err)
 
         finally:
             with self._status_lock:
@@ -795,10 +802,11 @@ class QAEngine:
             self._auto_advance_workflow(project_name, passed, failed)
             # 广播质检完成事件：前端不管停在哪一页都能收到（否则切走就永远不弹）
             try:
-                from backend.app import sync_engine as _se
-                if _se is not None:
-                    _se._sse_publish({
-                        "type": "qa_done",
+                sink = getattr(self, 'event_sink', None)
+                if sink:
+                    sink({
+                        "type": "qa_done", "run_id": run_id,
+                        "problem_videos": [str(r.get("video") or "") for r in results if r.get("status") == "fail"][:12],
                         "project": project_name,
                         "passed": passed,
                         "warnings": warnings,

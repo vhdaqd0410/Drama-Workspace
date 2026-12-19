@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """剪辑师个人视图 / 离线只读缓存 的统一数据接口。"""
 import os
+import json
 from datetime import datetime
 from flask import jsonify, request
 
@@ -39,15 +40,21 @@ def register_routes(app, db, sync_engine=None):
         # 一次性获取 00已完成 目录下的项目名集合，用于把"被手动归档但状态为空"的项目显示为已完成
         completed_names = _completed_dir_names(sync_engine)
 
-        # 1) 串行取 episode_plan（纯 DB 查询，很快）
+        # get_all_projects 已带分集，省去每个项目再读一次数据库。
+        active_only = request.args.get('scope') == 'active'
         plans = {}
         for p in projects:
-            _nm = p.get("name") or ""
-            _plan = db.get_episode_plan(_nm)
-            if _plan:
-                plans[_nm] = _plan
-        if not plans:
-            return jsonify({"ok": True, "editors": []})
+            name = p.get('name') or ''
+            status = p.get('custom_status') or ('已完成' if name in completed_names else '')
+            if active_only and status == '已完成':
+                continue
+            raw = p.get('episode_plan')
+            try:
+                plan = raw if isinstance(raw, dict) else json.loads(raw or '{}')
+            except (TypeError, ValueError):
+                continue
+            if isinstance(plan, dict) and plan:
+                plans[name] = plan
 
         # 2) 并发扫盘：每个项目都要读一次 NAS 成片目录，串行要 40s+，
         #    前端只会卡在「加载剪辑师视图」。DB 是 thread-local 连接 + WAL，可并发。
@@ -76,7 +83,7 @@ def register_routes(app, db, sync_engine=None):
             eps_by_editor = {}
             for ep, ed in plan.items():
                 ed = str(ed or "").strip()
-                if not ed:
+                if not ed or not str(ep).isdigit() or len(str(ep)) > 10 or int(ep) < 1:
                     continue
                 eps_by_editor.setdefault(ed, []).append(int(ep))
             # 已输出集号（来自上面的并发预扫描结果）
@@ -98,6 +105,8 @@ def register_routes(app, db, sync_engine=None):
                     "episodes": eps_sorted,
                     "done": done,
                     "missing": missing,
+                    "verified": bool(_st and _st.get('ok')),
+                    "due": p.get('delivered_date') or '',
                     "done_count": len(done),
                     "total_count": len(eps_sorted),
                     "status": status,
@@ -123,6 +132,11 @@ def register_routes(app, db, sync_engine=None):
             _meta = team_meta_map(db)
         except Exception:
             _meta = {}
+        if active_only and not editor_filter:
+            assigned = {e['name'] for e in editors}
+            for person, meta in _meta.items():
+                if person not in assigned and not is_resigned_member(meta):
+                    editors.append(dict(name=person, project_count=0, episode_count=0, done_count=0, projects=[]))
         for e in editors:
             m = _meta.get(e.get("name")) or {}
             e["title"] = m.get("title") or ""

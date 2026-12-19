@@ -70,7 +70,9 @@ class QaDoneNotifyTests(unittest.TestCase):
 class NavOrderTests(unittest.TestCase):
     def test_tab_order(self):
         html = read("templates/index.html")
-        order = ["dashboard", "fenji", "qa", "report", "editor", "nameplate",
+        self.assertNotIn('data-tab="nameplate"', html)
+        self.assertNotIn('id="tab-nameplate"', html)
+        order = ["dashboard", "fenji", "qa", "report", "editor",
                  "fenmiaozhen", "activity", "settings"]
         pos = []
         for t in order:

@@ -2215,13 +2215,10 @@
       var ranges = this._fj.ranges;
       if(!name){ toast('请选择项目','warning'); return; }
       if(!total || !Object.keys(ranges).length){ toast('请先分配','warning'); return; }
-      var self = this;
-      var assign = {};
-      Object.keys(ranges).forEach(function(p){
-        // 支持逗号分隔多段（如 "1-5,11-15"）
-        var segAssign = self._parseRangeToAssign(ranges[p], p);
-        Object.keys(segAssign).forEach(function(ep){ assign[ep] = segAssign[ep]; });
-      });
+      var checked = FenjiCore.inspect(ranges,total);
+      if(checked.error) return toast(checked.error,'error');
+      if(checked.missing.length && !confirm('仍缺第 '+FenjiCore.numbersToRanges(checked.missing)+' 集，继续替换项目分集？')) return;
+      var assign = checked.assign;
       if(!Object.keys(assign).length){ toast('分集范围格式有误，请检查','warning'); return; }
       try{
         var d = await api('POST','/api/bulk/import_episodes', { project_name:name, total_episodes:total, assign:assign });

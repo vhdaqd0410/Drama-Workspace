@@ -128,9 +128,9 @@ class DeliverMixin:
                     task["pct"] = 100
             tr.finish(tid, status, message=detail)
             self._sse_publish(dict(type="deliver", status=status, project=project_name, message=detail,
+                                   path=os.path.dirname(task.get("dst") or "") if status=="done" else "",
                                    mode=task.get("mode", "revising" if folders else "editing"),
                                    subpath=task.get("subpath", "")))
-            self._notify_desktop(detail, project_name, error=status != "done")
 
     def deliver_file(self, project_name, file_path):
         """手动回传成片：从组内NAS 01上映单集版 → 制作部NAS对应项目的01上映单集版"""
@@ -991,8 +991,6 @@ class DeliverMixin:
             self.db.update_project_status(project_name, sync_progress=detail)
             self._sse_publish(dict(type="deliver", project=project_name, status=status,
                                    message=detail, path=dst_parent, mode="delivery"))
-            self._notify_desktop("批量交付" + ("完成" if status == "done" else "失败"),
-                                 project_name + " " + detail, error=status != "done")
 
     def deliver_initial_version(self, project_name):
         """把组内 NAS 的 01上映单集版 目录整体推送到制作部 NAS，完成后状态自动变为"审核中"。
@@ -1085,12 +1083,10 @@ class DeliverMixin:
             self._sse_publish(dict(type="deliver", project=project_name, status="done"))
             self.db.add_sync_log(project_name, "初版交付完成", "group->production",
                                  file_path=src, status="success", message=msg)
-            self._notify_desktop("✅ 初版交付完成", project_name)
         except Exception as exc:
             with self._lock:
                 task.update(status="error", message="初版交付失败: " + str(exc))
-            self._sse_publish(dict(type="deliver", project=project_name, status="error"))
-            self._notify_desktop("❌ 初版交付失败", str(exc), error=True)
+            self._sse_publish(dict(type="deliver", project=project_name, status="error", message=str(exc)))
         finally:
             run_id = task.get("run_id")
             if run_id:
@@ -1159,28 +1155,25 @@ class DeliverMixin:
                     project_name, "一键交付完成", "group->production",
                     file_path=src, status="success",
                     message="已交付到: " + dst + "（" + str(msg) + "）")
-                self._notify_desktop("✅ 一键交付完成", project_name + " 已全部推送到制作部")
             else:
                 err = str(msg or "未知错误")
                 with self._lock:
                     task["status"] = "error"
-                    self._sse_publish({"type":"deliver","project":project_name,"status":"error"})
+                    self._sse_publish({"type":"deliver","project":project_name,"status":"error","message":err})
                     task["message"] = "交付失败: " + err
                 self.db.update_project_status(project_name, sync_progress="交付失败")
                 self.db.add_sync_log(
                     project_name, "一键交付失败", "group->production",
                     file_path=src, status="error", message=err)
-                self._notify_desktop("❌ 一键交付失败", project_name + ": " + err, error=True)
         except Exception as e:
             with self._lock:
                 task["status"] = "error"
-                self._sse_publish({"type":"deliver","project":project_name,"status":"error"})
+                self._sse_publish({"type":"deliver","project":project_name,"status":"error","message":str(e)})
                 task["message"] = "交付异常: " + str(e)
             self.db.update_project_status(project_name, sync_progress="交付异常: " + str(e))
             self.db.add_sync_log(
                 project_name, "一键交付异常", "group->production",
                 file_path=src, status="error", message=str(e))
-            self._notify_desktop("❌ 一键交付异常", project_name + ": " + str(e), error=True)
         finally:
             if _tid and task.get("status") != "done":
                 _tr.finish(_tid, "error", message=task.get("message", "交付失败"))

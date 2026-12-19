@@ -7,7 +7,8 @@ async function loadNasPaths(){
     if(!d || !d.ok) return;
     // 组内路径
     const gr = document.getElementById('cfgGroupRoot');
-    if(gr) gr.value = d.group_root || '';
+    // 组盘输入以 /api/config 的快照为准，异步状态检查不能回填旧路径。
+    if(gr && !settingsLoading && !settingsSnapshot && d.group_root) gr.value=d.group_root;
     const grStatus = document.getElementById('groupRootStatus');
     if(grStatus){
       const exists = await _pathExists(d.group_root);
@@ -295,18 +296,46 @@ function clearKeyRecord(type){
   }).catch(function(){});
 }
 
+let settingsSnapshot=null,settingsLoading=false,settingsSaving=false;
+function settingsValues(){
+  const cfg={
+    group_root:$('cfgGroupRoot').value,qa_workers:Number($('cfgWorkers').value),
+    ffmpeg_path:$('cfgFfmpeg').value,ffprobe_path:$('cfgFfprobe').value,
+    suggested_names:$('cfgNames').value.split('\n').map(s=>s.trim()).filter(Boolean)
+  };
+  const settings={};
+  for(const [key,id] of Object.entries({
+    min_to_tray:'cfgMinToTray',auto_scan:'cfgAutoScan',local_project_root:'cfgLocalRoot',
+    local_project_template:'cfgLocalTemplate',my_editor_name:'cfgMyEditor',pr_template_path:'cfgPrTemplate',pr_exe_path:'cfgPrExe'
+  })){
+    const input=$(id);
+    if(input) settings[key]=input.type==='checkbox'?(input.checked?'1':'0'):input.value.trim();
+  }
+  return {cfg,settings};
+}
+function settingsBusy(busy){
+  document.querySelectorAll('#tab-settings [onclick="saveConfig()"],#cfgAutoScan,#cfgMinToTray').forEach(el=>el.disabled=busy);
+}
 async function loadConfig(){
+  if(settingsLoading||settingsSaving) return;
+  settingsLoading=true;
+  settingsBusy(true);
+  settingsSnapshot=null;
+  let baseReady=false;
+  const userSettings=api('GET','/api/settings').catch(()=>null);
   try{
     // /api/config 返回的是 {ok, config:{...}}，以前直接当扁平对象用，
     // 所以 group_root / delivery_templates 全部读成 undefined，
     // 交付模板才会总显示“还没有配置”。这里解包。
     const _res = await api('GET','/api/config');
-    const cfg = (_res && _res.config) ? _res.config : (_res || {});
+    if(!_res?.ok || !_res.config) throw new Error('未取得基础配置');
+    const cfg=_res.config;
     $('cfgGroupRoot').value=cfg.group_root||'';
     $('cfgWorkers').value=cfg.qa_workers||cfg.workers||4;
     $('cfgFfmpeg').value=cfg.ffmpeg_path||cfg.ffmpeg||'';
     $('cfgFfprobe').value=cfg.ffprobe_path||cfg.ffprobe||'';
     $('cfgNames').value=(cfg.suggested_names||cfg.fenji_names||[]).join('\n');
+    baseReady=settingsValues().cfg;
     // 部门交付模板：结构化 + 部门下拉选项
     try{
       var _deptsResp = await api('GET','/api/departments');
@@ -322,7 +351,7 @@ async function loadConfig(){
   try{ await loadIgnoredProjects(); }catch(_){}
   // 加载快捷键配置 + 启动设置
   try{
-    const d = await api('GET', '/api/settings');
+    const d = await userSettings;
     if(d && d.ok && d.settings){
       var cfg = d.settings;
       if(cfg.search_shortcut){
@@ -353,9 +382,14 @@ async function loadConfig(){
       if(pt) pt.value = cfg.pr_template_path || '';
       var pe = document.getElementById('cfgPrExe');
       if(pe) pe.value = cfg.pr_exe_path || '';
+      if(baseReady) settingsSnapshot={cfg:baseReady,settings:settingsValues().settings};
     }
   }catch(_){}
   // 加载开机自启状态
+  settingsLoading=false;
+  settingsBusy(!settingsSnapshot);
+  const msg=$('wbSettingsWarning');
+  if(msg) msg.hidden=!!settingsSnapshot;
   try{ await loadAutostartStatus(); }catch(_){}
   // 加载提成规则（卡前/卡后/助理/组长）
   try{ await loadCommissionRules(); }catch(_){}
@@ -473,37 +507,35 @@ async function toggleAutostart(){
   }
 }
 async function saveConfig(){
-  const cfg={
-    group_root:$('cfgGroupRoot').value,
-    qa_workers:parseInt($('cfgWorkers').value)||4,
-    ffmpeg_path:$('cfgFfmpeg').value,
-    ffprobe_path:$('cfgFfprobe').value,
-    suggested_names:$('cfgNames').value.split('\n').map(s=>s.trim()).filter(Boolean)
-  };
-  try{await api('POST','/api/config',cfg);}catch(e){toast('保存失败: '+e.message,'error');return;}
-  // 保存启动行为 + 本地剪辑项目到 settings（key-value）
+  if(!settingsSnapshot||settingsSaving) return toast('设置尚未完整加载，未提交','warning');
+  const current=settingsValues();
+  const changes=area=>Object.fromEntries(Object.entries(current[area]).filter(([key,val])=>
+    JSON.stringify(val)!==JSON.stringify(settingsSnapshot[area][key])));
+  const cfg=changes('cfg'), settings=changes('settings');
+  if(!Object.keys(cfg).length&&!Object.keys(settings).length) return toast('设置没有变化','info');
+  if('qa_workers' in cfg && (!Number.isInteger(cfg.qa_workers)||cfg.qa_workers<1||!$('cfgWorkers').checkValidity()))
+    return toast('请检查质检线程数','warning');
+  if('group_root' in cfg && !cfg.group_root.trim()) return toast('请先填写组盘路径','warning');
+  settingsSaving=true; settingsBusy(true);
+  let baseSaved=false;
   try{
-    const mt = document.getElementById('cfgMinToTray');
-    const as = document.getElementById('cfgAutoScan');
-    const lr = document.getElementById('cfgLocalRoot');
-    const lt = document.getElementById('cfgLocalTemplate');
-    const me = document.getElementById('cfgMyEditor');
-    const pt = document.getElementById('cfgPrTemplate');
-    const pe = document.getElementById('cfgPrExe');
-    await api('PUT','/api/settings',{
-      min_to_tray: mt ? (mt.checked?'1':'0') : '0',
-      auto_scan: as ? (as.checked?'1':'0') : '0',
-      local_project_root: lr ? (lr.value||'').trim() : '',
-      local_project_template: lt ? (lt.value||'').trim() : '',
-      my_editor_name: me ? (me.value||'').trim() : '',
-      pr_template_path: pt ? (pt.value||'').trim() : '',
-      pr_exe_path: pe ? (pe.value||'').trim() : ''
-    });
-  }catch(_){}
-  toast('设置已保存','success');
+    if(Object.keys(cfg).length){
+      const r=await api('POST','/api/config',cfg);
+      if(!r?.ok) throw new Error(r?.message||'基础配置未保存');
+      settingsSnapshot.cfg=current.cfg; baseSaved=true;
+    }
+    if(Object.keys(settings).length){
+      const r=await api('PUT','/api/settings',settings);
+      if(!r?.ok) throw new Error(r?.message||'个人设置未保存');
+      settingsSnapshot.settings=current.settings;
+    }
+    toast('设置已保存','success');
+  }catch(e){
+    toast((baseSaved?'基础配置已保存，个人设置保存失败。':'设置未保存。')+e.message,'error');
+  }finally{settingsSaving=false;settingsBusy(false);}
 }
-// ===== 部门交付模板：下拉 + 文件夹选择 =====
-// 用户反馈手填关键词/路径容易错，改成选部门 + 挑目录。
+
+// 部门交付模板
 window._dtRows = [];      // [{departments:[...], source:"..."}]
 window._dtDepts = [];
 
