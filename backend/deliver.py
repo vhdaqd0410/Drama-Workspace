@@ -290,6 +290,16 @@ class DeliverMixin:
         logger.info("手动清除交付任务状态: %s", project_name)
         return True
 
+    def _group_read_path(self, project_name, proj):
+        """手动归档后，仅查询走实际目录。显式指定的其他目录和写入目标不变。"""
+        saved = proj.get("group_path") or ""
+        archived = getattr(self, "_archived_read_paths", {}).get(project_name)
+        if archived and saved:
+            default = os.path.join(self.nas["group_root"], project_name)
+            if os.path.normpath(saved) == os.path.normpath(default):
+                return archived
+        return saved
+
     def list_output_files(self, project_name):
         """列出项目所有 01上映单集版 目录中的文件（group → production fallback）。
         每个文件带 delivered 字段: True 表示制作部已有同名文件, False 表示未回传。
@@ -316,7 +326,7 @@ class DeliverMixin:
         except Exception:
             editor_map = {}
 
-        group_path = proj.get("group_path", "")
+        group_path = self._group_read_path(project_name, proj)
         production_path = proj.get("production_path", "")
 
         output_dirs = self._find_output_dirs(group_path, project_name) if group_path else []
@@ -393,7 +403,7 @@ class DeliverMixin:
             return None
 
         prod_path = proj.get("production_path", "")
-        group_path = proj.get("group_path", "")
+        group_path = self._group_read_path(project_name, proj)
 
         if not prod_path or not group_path:
             return None
@@ -1288,7 +1298,7 @@ class DeliverMixin:
             root = proj.get("production_path", "")
             dirs = self._find_output_dirs(root, project_name) if root else []
         else:
-            root = proj.get("group_path", "")
+            root = self._group_read_path(project_name, proj)
             dirs = self._find_output_dirs(root, project_name) if root else []
         if not dirs:
             return []
@@ -1387,7 +1397,7 @@ class DeliverMixin:
             _g_dirs = []
             try:
                 _p0 = self.db.get_project(project_name) or {}
-                _gp0 = (_p0.get("group_path") or "").strip()
+                _gp0 = self._group_read_path(project_name, _p0).strip()
                 if _gp0:
                     _g_dirs = self._find_output_dirs(_gp0, project_name) or []
             except Exception:
@@ -1414,16 +1424,9 @@ class DeliverMixin:
 
         present = sorted(present_set)
 
-        # 如果 DB 里没设 total 或 total 小于扫描到的最大集号，用 max(present) 自动回填
+        # 进度查询可按磁盘上实际集号估算范围，不能因此覆盖人工填写的总集数。
         if present:
-            max_present = max(present)
-            if total < max_present:
-                logger.info("项目 %s 总集数 DB=%d < 磁盘集数 %d，自动修正并回写", project_name, total, max_present)
-                self.db.update_project_status(
-                    project_name,
-                    total_episodes=max_present,
-                    current_episodes=current_count)
-                total = max_present
+            total = max(total, present[-1])
 
         missing = []
         if total > 0:
@@ -1625,7 +1628,7 @@ class DeliverMixin:
         proj = self.db.get_project(project_name)
         group_path = ""
         if proj:
-            group_path = proj.get("group_path", "") or ""
+            group_path = self._group_read_path(project_name, proj)
 
         if not group_path:
             return {"found": False, "total_episodes": 0, "items": [], "overall_pct": 0}

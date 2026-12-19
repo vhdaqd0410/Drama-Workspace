@@ -477,8 +477,6 @@ class ScanMixin:
         group_root = self.nas["group_root"]
         production = []
         group_all = []
-        # group_path 已回写过一次的项目（避免前端轮询时反复写库）
-        _gp_synced_once = self.__dict__.setdefault("_gp_synced_once", set())
 
         # 从数据库获取所有项目，建立名称索引
         db_projects = {}
@@ -624,84 +622,76 @@ class ScanMixin:
         # 后台异步检测交付状态（不阻塞 API 响应）
         self._start_delivery_check_background(production)
 
-        # 扫描 00已完成 子目录
+        # 同一轮只枚举一次归档目录。路径仅供读取，不在看板刷新时改写项目记录。
         group_completed = []
-        completed_root = os.path.join(group_root, "00已完成")
-        if os.path.isdir(completed_root):
-            for name in os.listdir(completed_root):
-                full = os.path.join(completed_root, name)
-                if not os.path.isdir(full):
-                    continue
-                db_proj = db_projects.get(name)
-                entry = {
-                    "name": name,
-                    "group_path": full,
-                    "department": "已完成",
-                    "source_department": "",
-                    "project_type": "group",
-                    "has_production_match": name in prod_names,
-                    "delivery_status": "pending",
-                    "last_delivered_at": "",
-                    "sync_status": "pending",
-                    "last_synced_at": "",
-                    "sync_progress": "",
-                    "is_special": 0,
-                    "custom_status": "已完成",
-                    "created_at": "",
-                    "total_episodes": 0,
-                    "current_episodes": 0,
-                    "is_completed": True,
-                    "project_month": "",
-                    "is_domestic": 0,
-                }
-                # 从 DB 获取真正的制作部部门名（不要硬编码组内NAS/已完成）
-                _dept = ""
-                if db_proj:
+        archived = {n: os.path.join(completed_root, n) for n in completed_names}
+        previous = getattr(self, "_archived_read_paths", None)
+        current = {n: p for n, p in archived.items() if n not in group_names}
+        self._archived_read_paths = current
+        if previous is not None and previous != current:
+            for n in previous.keys() | current.keys():
+                if previous.get(n) != current.get(n):
+                    for key in ("_episode_status_cache", "_delivery_stats_cache"):
+                        cache = getattr(self, key, None)
+                        if cache is not None:
+                            cache.pop(n, None)
+        for name, full in archived.items():
+            db_proj = db_projects.get(name)
+            entry = {
+                "name": name,
+                "group_path": full,
+                "department": "已完成",
+                "source_department": "",
+                "project_type": "group",
+                "has_production_match": name in prod_names,
+                "delivery_status": "pending",
+                "last_delivered_at": "",
+                "sync_status": "pending",
+                "last_synced_at": "",
+                "sync_progress": "",
+                "is_special": 0,
+                "custom_status": "已完成",
+                "created_at": "",
+                "total_episodes": 0,
+                "current_episodes": 0,
+                "is_completed": True,
+                "project_month": "",
+                "is_domestic": 0,
+            }
+            # 从 DB 获取真正的制作部部门名（不要硬编码组内NAS/已完成）
+            _dept = ""
+            if db_proj:
+                _dept = (
+                    db_proj.get("department")
+                    or self.db.extract_department(db_proj.get("production_path", ""))
+                )
+            else:
+                _fallback = db_projects.get(name)
+                if _fallback:
                     _dept = (
-                        db_proj.get("department")
-                        or self.db.extract_department(db_proj.get("production_path", ""))
+                        _fallback.get("department")
+                        or self.db.extract_department(_fallback.get("production_path", ""))
                     )
-                else:
-                    _fallback = db_projects.get(name)
-                    if _fallback:
-                        _dept = (
-                            _fallback.get("department")
-                            or self.db.extract_department(_fallback.get("production_path", ""))
-                        )
-                # 实在没来源就保留原值（可能是组内NAS/已完成硬编码）
-                entry["department"] = _dept or entry.get("department", "")
-                entry["source_department"] = entry["department"]
-                if db_proj:
-                    entry["delivery_status"] = db_proj.get("delivery_status") or "pending"
-                    entry["episode_plan"] = db_proj.get("episode_plan") or "{}"
-                    entry["last_delivered_at"] = db_proj.get("last_delivered_at") or ""
-                    entry["sync_status"] = db_proj.get("sync_status", "pending")
-                    entry["last_synced_at"] = db_proj.get("last_synced_at") or ""
-                    entry["sync_progress"] = db_proj.get("sync_progress") or ""
-                    entry["custom_status"] = db_proj.get("custom_status", "") or "已完成"
-                    entry["created_at"] = db_proj.get("created_at") or ""
-                    entry["total_episodes"] = db_proj.get("total_episodes", 0) or 0
-                    entry["current_episodes"] = db_proj.get("current_episodes", 0) or 0
-                    entry["project_month"] = db_proj.get("project_month") or ""
-                    entry["is_domestic"] = int(db_proj.get("is_domestic") or 0)
-                    source_dept = db_proj.get("department", "") or ""
-                    if source_dept:
-                        entry["source_department"] = source_dept
-                    # 关键修复：手动拖入 00已完成 的项目，DB 的 group_path 可能还是旧路径
-                    # （旧目录已被移走不存在），回写为磁盘实际位置，保证"组内NAS/已完成"按钮能打开
-                    # 注意：这是"修一次就好"的幂等回写。以前每次 /api/projects 都重新写库+打日志，
-                    # 前端轮询频繁时会变成写库风暴（每轮数十次 UPDATE）。
-                    try:
-                        old_gp = (db_proj.get("group_path") or "").rstrip("\\/")
-                        new_gp = full.rstrip("\\/")
-                        if old_gp and old_gp != new_gp:
-                            if name not in _gp_synced_once:
-                                self.db.update_project_status(name, group_path=full)
-                                _gp_synced_once.add(name)
-                                logger.info("已完成项目 group_path 已同步: %s -> %s", name, full)
-                    except Exception:
-                        pass
-                group_completed.append(entry)
+            # 实在没来源就保留原值（可能是组内NAS/已完成硬编码）
+            entry["department"] = _dept or entry.get("department", "")
+            entry["source_department"] = entry["department"]
+            if db_proj:
+                entry["delivery_status"] = db_proj.get("delivery_status") or "pending"
+                entry["episode_plan"] = db_proj.get("episode_plan") or "{}"
+                entry["last_delivered_at"] = db_proj.get("last_delivered_at") or ""
+                entry["sync_status"] = db_proj.get("sync_status", "pending")
+                entry["last_synced_at"] = db_proj.get("last_synced_at") or ""
+                entry["sync_progress"] = db_proj.get("sync_progress") or ""
+                entry["custom_status"] = db_proj.get("custom_status", "") or "已完成"
+                entry["created_at"] = db_proj.get("created_at") or ""
+                entry["total_episodes"] = db_proj.get("total_episodes", 0) or 0
+                entry["current_episodes"] = db_proj.get("current_episodes", 0) or 0
+                entry["project_month"] = db_proj.get("project_month") or ""
+                entry["is_domestic"] = int(db_proj.get("is_domestic") or 0)
+                source_dept = db_proj.get("department", "") or ""
+                if source_dept:
+                    entry["source_department"] = source_dept
+            group_completed.append(entry)
 
         # 给已完成项目补制作部路径：从 DB 读（production 桶已过滤完成项目）
         for gc in group_completed:

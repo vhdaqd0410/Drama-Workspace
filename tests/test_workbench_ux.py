@@ -155,3 +155,37 @@ def test_qa_links_for_fail_and_warning(tmp_path):
     assert 'href="#problem-0"' in html and 'id="problem-0"' in html
     assert 'href="#problem-1"' in html and '失败 · 第8集.mp4' in html
     assert '没有发现问题' not in html and '解码 &lt;异常&gt;' in html
+
+
+def test_view_archived_does_not_write_back(engine, tmp_path, monkeypatch):
+    import os
+    root = tmp_path / "group"
+    engine.nas["group_root"] = str(root)
+    project = "归档样例"
+    original = root / project
+    engine.db.upsert_project(project, "", str(original))
+    archived = root / "00已完成" / project
+    out = archived / "01上映单集版"
+    out.mkdir(parents=True)
+    video = out / "01.mp4"
+    video.write_bytes(b"video")
+    os.utime(video, (10, 10))
+    monkeypatch.setattr(engine, "_start_delivery_check_background", lambda *args: None)
+    monkeypatch.setattr(engine, "start_delivery_stats_warmup", lambda *args: None)
+    before = engine.db.get_project(project)
+    for _ in range(2):
+        view = engine.get_projects_enriched()
+        assert view["group_completed"][0]["group_path"] == str(archived)
+        assert engine.db.get_project(project) == before
+    assert engine._collect_video_filenames(project, settled_only=True) == ["01.mp4"]
+    assert engine.get_episode_status(project)["present"] == [1]
+    assert engine.list_output_files(project)[0]["name"] == "01.mp4"
+    # 组盘上重新出现同名在制目录时，不能把归档成片算到在制项目中。
+    active = original / "01上映单集版"
+    active.mkdir(parents=True)
+    (active / "02.mp4").write_bytes(b"active")
+    os.utime(active / "02.mp4", (10, 10))
+    engine.get_projects_enriched()
+    assert engine._collect_video_filenames(project) == ["02.mp4"]
+    assert engine.get_episode_status(project)["present"] == [2]
+    assert engine.db.get_project(project) == before
