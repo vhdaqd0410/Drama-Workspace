@@ -1365,7 +1365,24 @@ html[data-wb-theme="dark"]{
 .qa-tree tr.qa-selected td{box-shadow:inset 0 2px var(--blue), inset 0 -2px var(--blue)}
 #fjValidation{margin:0 0 8px;max-height:86px;overflow:auto}
 #fjFill:disabled,#fjUndo:disabled{opacity:.48;cursor:default}
-:root[data-wb-theme=dark] .section-header,:root[data-wb-theme=dark] .fm-sec-fold,:root[data-wb-theme=dark] .sk-head{background:linear-gradient(115deg,#22324a,#1c2737)!important}
+/* 深色模式延续蓝、橙、绿的操作含义。旧版弹窗的行内渐变也要替换。 */
+:root[data-wb-theme=dark] :is(.section-header,.fm-sec-head,.sk-head,.todo-modal-head,.deliv-header,.card-sync-progress,#qaSummaryBar>div:first-child,
+  [style*="linear-gradient(135deg,#e3f2fd"],[style*="linear-gradient(135deg,#eef4ff"],[style*="linear-gradient(135deg,#f0f7ff"]){
+  background:linear-gradient(115deg,#22324a,#1c2737)!important;border-color:var(--border)!important;color:var(--text)
+}
+:root[data-wb-theme=dark] [style*="linear-gradient(135deg,#e8f5e9"]{background:var(--wb-mint-bg)!important;color:var(--wb-mint)}
+:root[data-wb-theme=dark] :is(#fjAdjustBar,#boardNotice){background:var(--wb-gold-bg)!important;color:var(--wb-gold);border-color:#8e663c!important}
+:root[data-wb-theme=dark] :is(#fjAdjustBar>span:first-child,[style*="color:#b8860b" i]){color:var(--wb-gold)!important}
+:root[data-wb-theme=dark] [style*="color:#4b5563" i]{color:var(--text-sec)!important}
+:root[data-wb-theme=dark] [style*="color:#af52de" i]{color:var(--wb-violet)!important}
+:root[data-wb-theme=dark] :is(.wf-dot.active,.wf-dot.done,#notifBadge){color:#10141c!important}
+:root[data-wb-theme=dark] :is(.qa-btn-accent,.detail-actions button,.section-refresh-btn:not(:disabled),[data-action=ep-deliverables],.fj-role-c1){background:#2065b9;color:white;border-color:#3375d0}
+:root[data-wb-theme=dark] :is(.qa-btn-accent,.section-refresh-btn:not(:disabled)):hover{background:#1b559d}
+:root[data-wb-theme=dark] :is([data-action=ep-revising],button[style*="background:#ff9500" i],button[style*="background:#d97706" i]){background:#99520c!important;color:white!important}
+:root[data-wb-theme=dark] :is([data-action=ep-delivery],.fj-role-c2,button[style*="background:#34c759" i]){background:#1d7251!important;color:white!important}
+:root[data-wb-theme=dark] :is(button[style*="background:#af52de" i],button[style*="background:#b06ab3" i]){background:#87409e!important;color:white!important}
+:root[data-wb-theme=dark] .fj-role-other{background:#566376}
+:root[data-wb-theme=dark] #projectGrid .sr-val.failed{color:var(--danger)}
 :root[data-wb-theme=dark] #overviewCharts [style*="color:#4a4a4a"]{color:var(--text-sec)!important}
 :root[data-wb-theme=dark] .ep-search-btn{background:#243b5c!important;border-color:#375680!important;color:#b2d4ff!important}
 :root[data-wb-theme=dark] .stat-icon[style*="#fbe9e7"]{background:var(--wb-rose-bg)!important}
