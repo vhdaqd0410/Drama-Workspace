@@ -34,6 +34,19 @@ check("分片、失败重试和重复响应不会冒充整批完成",()=>{
  assert.equal(t.snapshot().queue.complete,true);
  assert.equal(t.snapshot().loaded,30);
 });
+check("文件夹尚未枚举完时不能提前确认完成",()=>{
+ const t=createUploadTracker();
+ t.beginSelection();
+ t.select([{name:"1.mp4",size:100}]);
+ t.begin("1","https://a.cos.ap/one","PUT",100);t.end("1",200);
+ assert.equal(t.snapshot().queue.complete,false);
+ t.select([{name:"2.mp4",size:100}]);
+ t.endSelection();
+ assert.equal(t.snapshot().queue.done,1);
+ assert.equal(t.snapshot().queue.complete,false);
+ t.begin("2","https://a.cos.ap/two","PUT",100);t.end("2",200);
+ assert.equal(t.snapshot().queue.complete,true);
+});
 const ctx={window:{}};vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(base,'static/js/fenji-core.js'),'utf8'),ctx);
 const core=ctx.window.FenjiCore;
 check("修改首位集数，保留后续长度并自动顺延",()=>{

@@ -626,8 +626,10 @@
   // ============ 上传进度 ============
 
   function createUploadTracker() {
-    var batch='',selected=new Map(),requests=new Map(),parts=new Map(),commits=new Set(),failed=new Set();
-    function pending(){return selected.size>commits.size;}
+    var batch='',selected=new Map(),requests=new Map(),parts=new Map(),commits=new Set(),failed=new Set(),enumerating=false;
+    function pending(){return selected.size>commits.size||enumerating;}
+    function beginSelection(){if(!pending()&&!requests.size){selected.clear();parts.clear();commits.clear();failed.clear();batch=Date.now()+'-'+Math.random().toString(36).slice(2);}enumerating=true;}
+    function endSelection(){enumerating=false;}
     function select(files){
       if(!files.length)return;
       if(!pending() && requests.size===0){selected.clear();parts.clear();commits.clear();failed.clear();batch=Date.now()+'-'+Math.random().toString(36).slice(2);}
@@ -670,11 +672,11 @@
       for(var item of requests.values()){loaded+=item.loaded;working.add(item.key);}
       var done=Math.min(selected.size,commits.size), running=working.size;
       return {active:requests.size,loaded:Math.min(loaded,total||loaded),total:total,
-        queue:{batch:batch,total:selected.size,done:done,running:running,
+        queue:{batch:batch,total:selected.size,done:done,running:running,enumerating:enumerating,
           pending:Math.max(0,selected.size-done-running),failed:failed.size,
-          complete:selected.size>0&&done===selected.size&&requests.size===0&&failed.size===0}};
+          complete:!enumerating&&selected.size>0&&done===selected.size&&requests.size===0&&failed.size===0}};
     }
-    return {select:select,begin:begin,progress:progress,end:end,snapshot:snapshot};
+    return {select:select,beginSelection:beginSelection,endSelection:endSelection,begin:begin,progress:progress,end:end,snapshot:snapshot};
   }
   var upTracker=createUploadTracker(), lastUpSent=0, bridgeBusy=false, reportPending=false, upLive=true;
   function upSummary(){return upTracker.snapshot();}
@@ -704,8 +706,31 @@
       if(e.target?.type==='file'){upTracker.select(Array.from(e.target.files||[]));upReport(true);}
     },true);
     document.addEventListener('drop',function(e){
-      var files=Array.from(e.dataTransfer?.files||[]);
-      if(files.length){upTracker.select(files);upReport(true);}
+      var items=Array.from(e.dataTransfer?.items||[]);
+      var entries=items.map(item=>item.webkitGetAsEntry?.()).filter(Boolean);
+      if(!entries.some(entry=>entry.isDirectory)){
+        upTracker.select(Array.from(e.dataTransfer?.files||[]));upReport(true);return;
+      }
+      // 文件夹可能分多次返回目录项。枚举未结束时不能把最先上传的一集视为整批完成。
+      upTracker.beginSelection();upReport(true);
+      function visit(entry,path){
+        if(entry.isFile)return new Promise((resolve,reject)=>entry.file(file=>{
+          upTracker.select([{name:file.name,size:file.size,lastModified:file.lastModified,webkitRelativePath:path+file.name}]);
+          upReport(false);resolve();
+        },reject));
+        var reader=entry.createReader();
+        async function readAll(){
+          while(true){
+            var batch=await new Promise((resolve,reject)=>reader.readEntries(resolve,reject));
+            if(!batch.length)return;
+            await Promise.all(batch.map(child=>visit(child,path+entry.name+'/')));
+          }
+        }
+        return readAll();
+      }
+      Promise.all(entries.map(entry=>visit(entry,''))).then(()=>{
+        upTracker.endSelection();upReport(true);
+      }).catch(()=>{upReport(true);toast('部分文件夹无法读取，暂不能确认整批上传完成');});
     },true);
     window.addEventListener('pagehide',()=>{upLive=false;clearInterval(upHeartbeat);});
     var XO=XMLHttpRequest.prototype.open, XS=XMLHttpRequest.prototype.send;
