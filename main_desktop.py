@@ -2732,9 +2732,9 @@ def _update_task_widget(root, tasks):
         _cursor += row_heights[i]
         typ=it.get("type") or ""
         col=COLOR.get(typ,"#8cc9ff")
-        pct=max(0,min(99,int(it.get("pct") or 0)))
-        current,total=int(it.get("current") or 0),int(it.get("total") or 0)
         live=bool(it.get("live"))
+        pct=max(0,min(99 if live else 100,int(it.get("pct") or 0)))
+        current,total=int(it.get("current") or 0),int(it.get("total") or 0)
         key=it.get("id") or (typ,str(it.get("project")))
         cv.create_text(PAD+2,y0+9,text=str(it.get("kind") or "任务"),fill=col,anchor="w",font=("Microsoft YaHei UI",9,"bold"))
         cv.create_text(PAD+48,y0+9,text=_truncate(it.get("project"),max(8,int((W-120)/12))),

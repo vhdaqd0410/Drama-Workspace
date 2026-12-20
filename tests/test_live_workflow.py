@@ -92,3 +92,48 @@ def test_shared_snapshot_has_one_live_delivery_and_real_qa(engine):
     quality=next(r for r in rows if r["type"]=="qa")
     assert quality["pct"]==75 and quality["current"]==3
     tr.clear()
+
+
+def test_task_panel_renders_live_and_complete_monitor(tmp_path, monkeypatch):
+    import ast
+    import tkinter as tk
+    from types import SimpleNamespace
+    frames=[]
+    class Widget:
+        def __init__(self,*args,**kwargs):
+            self.drawn=[]
+            self.callbacks={}
+            frames.append(self)
+        def __getattr__(self,key):return lambda *args,**kwargs:None
+        def winfo_width(self):return 0
+        def winfo_screenwidth(self):return 1366
+        def winfo_screenheight(self):return 1080
+        def geometry(self,*args):return "368x230+998+850"
+        def state(self):return "withdrawn"
+        def delete(self,*args):self.drawn.clear()
+        def create_line(self,*args,**kwargs):
+            self.drawn.append(('line',args,kwargs))
+            return len(self.drawn)
+        def create_text(self,*args,**kwargs):
+            self.drawn.append(('text',args,kwargs))
+            return len(self.drawn)
+        def create_polygon(self,*args,**kwargs):return 1
+        def after(self,*args):pass
+    for typ in ('Toplevel','Canvas','Menu'):
+        monkeypatch.setattr(tk,typ,Widget)
+    root=Widget()
+    state=dict(win=None,canvas=None,tasks=[],mini=False,mini_pinned=False,
+        width=368,hover_proj=None,detail={},hint='',click_through=False,alpha=.96)
+    scope=dict(_task_win=state,_task_hidden=[False],_truncate=lambda value,limit:str(value)[:limit])
+    path=Path(__file__).resolve().parents[1]/'main_desktop.py'
+    source=ast.parse(path.read_text('utf-8-sig'))
+    fn=next(n for n in source.body if isinstance(n,ast.FunctionDef) and n.name=='_update_task_widget')
+    exec(compile(ast.Module([fn],[]),str(path),'exec'),scope)
+    tasks=[dict(id='A',project='交付样例',kind='交付',type='deliver',live=True,current=3,total=8,pct=43,detail='复制中'),
+           dict(id='B',project='已输出样例',kind='监控',type='edit',live=False,current=8,total=8,pct=100)]
+    scope['_update_task_widget'](root,tasks)
+    canvas=state["canvas"]
+    text=[kw.get('text','') for kind,args,kw in canvas.drawn if kind=='text']
+    assert '43%' in text and '8/8 集' in text and '实时任务 · 1' in text
+    assert state['last_pct']['B']==100
+    assert state['row_heights']==[66,66]
