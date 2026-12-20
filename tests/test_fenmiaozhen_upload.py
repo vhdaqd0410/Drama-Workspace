@@ -106,10 +106,11 @@ class InjectionTests(unittest.TestCase):
         self.assertIn("XMLHttpRequest.prototype.send", seg, "未 hook XHR.send")
         self.assertIn("upload.addEventListener('progress'", seg, "未监听上传进度")
 
-    def test_threshold_filters_small_requests(self):
-        """只统计 >1MB 的上传，避免保存评论等小接口干扰。"""
+    def test_file_bodies_not_metadata_requests(self):
         seg = self._inject()
-        self.assertIn("1048576", seg, "缺少大小阈值，会把小请求当上传")
+        self.assertIn("body instanceof Blob", seg)
+        self.assertIn("queue", seg)
+        self.assertIn("commits", seg)
 
     def test_progress_ui(self):
         seg = self._inject()

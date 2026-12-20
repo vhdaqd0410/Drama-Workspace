@@ -17,6 +17,7 @@
     if (typeof module !== 'undefined' && module.exports) {
       module.exports = {
         toRanges: toRanges,
+      createUploadTracker: createUploadTracker,
         groupByEditor: groupByEditor,
         fmtRanges: fmtRanges
       };
@@ -623,73 +624,121 @@
   }
 
   // ============ 上传进度 ============
-  var upState = {};
-  var lastUpSent = 0;
 
-  function upSummary() {
-    var n = 0, loaded = 0, total = 0;
-    for (var k in upState) {
-      var a = upState[k];
-      n++; loaded += a.loaded || 0; total += a.total || 0;
+  function createUploadTracker() {
+    var batch='',selected=new Map(),requests=new Map(),parts=new Map(),commits=new Set(),failed=new Set();
+    function pending(){return selected.size>commits.size;}
+    function select(files){
+      if(!files.length)return;
+      if(!pending() && requests.size===0){selected.clear();parts.clear();commits.clear();failed.clear();batch=Date.now()+'-'+Math.random().toString(36).slice(2);}
+      for(var file of files)selected.set([file.webkitRelativePath||file.name,file.size,file.lastModified].join('|'),Number(file.size)||0);
     }
-    return { active: n, loaded: loaded, total: total };
-  }
-
-  function upPaint() {
-    var el2 = el('__fm_up');
-    if (!el2) { return; }
-    var s = upSummary();
-    if (s.active > 0) {
-      el2.style.display = 'block';
-      var pct = s.total > 0 ? Math.floor(s.loaded * 100 / s.total) : 0;
-      el2.textContent = '⬆ ' + (s.total > 0 ? pct + '%' : (s.loaded / 1048576).toFixed(1) + 'MB');
-    } else {
-      el2.style.display = 'none';
+    function identify(url,method){
+      try{
+        var parsed=new URL(url,'https://app.mediatrack.cn/');
+        var key=parsed.origin+parsed.pathname;
+        var part=parsed.searchParams.get('partNumber')||parsed.searchParams.get('partnumber');
+        var upload=parsed.searchParams.get('uploadId')||parsed.searchParams.get('uploadid');
+        return {key:key,part:part,upload:upload,commit:method==='POST'&&!!upload};
+      }catch(_){return null;}
     }
-  }
-
-  function upReport(force) {
-    var now = Date.now();
-    if (!force && now - lastUpSent < 400) { return; }
-    lastUpSent = now;
-    var s = upSummary();
-    try {
-      if (window.pywebview && window.pywebview.api && window.pywebview.api.upload_report) {
-        window.pywebview.api.upload_report(JSON.stringify(s)).catch(function () {});
-      }
-    } catch (e) {}
-    upPaint();
-  }
-
-  function hookUpload() {
-    if (window.__fmUploadHook) { upPaint(); return; }
-    window.__fmUploadHook = true;
-    var XO = XMLHttpRequest.prototype.open;
-    var XS = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function (method, url) {
-      this.__fmId = 'u' + Math.random().toString(36).slice(2);
-      return XO.apply(this, arguments);
-    };
-    XMLHttpRequest.prototype.send = function () {
-      var xhr = this, id = xhr.__fmId;
-      try {
-        if (xhr.upload) {
-          xhr.upload.addEventListener('progress', function (e) {
-            // 只统计真实文件上传（>1MB），避开保存评论等小接口干扰
-            if (e && e.total && e.total > 1048576) {
-              upState[id] = { loaded: e.loaded || 0, total: e.total || 0 };
-              upReport(false);
-            }
-          });
+    function begin(id,url,method,size){
+      var meta=identify(url,method);
+      if(!meta||!(method==='PUT'||meta.commit))return false;
+      meta.size=Number(size)||0;meta.loaded=0;
+      requests.set(id,meta);return true;
+    }
+    function progress(id,loaded,total){
+      var item=requests.get(id);if(item){item.loaded=Number(loaded)||0;if(total)item.size=Number(total);}
+    }
+    function end(id,status){
+      var item=requests.get(id);if(!item)return;
+      requests.delete(id);
+      if(status>=200&&status<300){
+        failed.delete(item.key);
+        if(item.part)parts.set(item.key+'|'+item.upload+'|'+item.part,item.size);
+        else if(item.commit||!item.upload){
+          commits.add(item.key);
+          if(!item.commit)parts.set(item.key,item.size);
         }
-        xhr.addEventListener('loadend', function () {
-          if (upState[id]) { delete upState[id]; upReport(true); }
-        });
-      } catch (e) {}
-      return XS.apply(this, arguments);
-    };
+      }else failed.add(item.key);
+    }
+    function snapshot(){
+      var total=Array.from(selected.values()).reduce((s,n)=>s+n,0);
+      var loaded=Array.from(parts.values()).reduce((s,n)=>s+n,0);
+      var working=new Set();
+      for(var item of requests.values()){loaded+=item.loaded;working.add(item.key);}
+      var done=Math.min(selected.size,commits.size), running=working.size;
+      return {active:requests.size,loaded:Math.min(loaded,total||loaded),total:total,
+        queue:{batch:batch,total:selected.size,done:done,running:running,
+          pending:Math.max(0,selected.size-done-running),failed:failed.size,
+          complete:selected.size>0&&done===selected.size&&requests.size===0&&failed.size===0}};
+    }
+    return {select:select,begin:begin,progress:progress,end:end,snapshot:snapshot};
   }
-
+  var upTracker=createUploadTracker(), lastUpSent=0, bridgeBusy=false, reportPending=false, upLive=true;
+  function upSummary(){return upTracker.snapshot();}
+  function upPaint(){
+    var box=el('__fm_up');if(!box)return;
+    var s=upSummary(),q=s.queue;
+    box.style.display=q.total?'block':'none';
+    box.textContent=q.complete?'全部 '+q.total+' 项上传完成':
+      '⬆ 上传 '+q.done+'/'+q.total+(q.failed?' · '+q.failed+' 项待重试':q.pending?' · 等待 '+q.pending+' 项':'');
+  }
+  function upReport(force){
+    if(!upLive)return;
+    var now=Date.now();
+    upPaint();
+    if(bridgeBusy){reportPending=true;return;}
+    if(!force&&now-lastUpSent<700)return;
+    if(!window.pywebview?.api?.upload_report)return;
+    lastUpSent=now;bridgeBusy=true;
+    Promise.resolve(window.pywebview.api.upload_report(JSON.stringify(upSummary())))
+      .catch(function(){})
+      .finally(function(){bridgeBusy=false;if(reportPending){reportPending=false;setTimeout(()=>upReport(true),120);}});
+  }
+  function hookUpload(){
+    if(window.__fmUploadHook)return;
+    window.__fmUploadHook=true;
+    document.addEventListener('change',function(e){
+      if(e.target?.type==='file'){upTracker.select(Array.from(e.target.files||[]));upReport(true);}
+    },true);
+    document.addEventListener('drop',function(e){
+      var files=Array.from(e.dataTransfer?.files||[]);
+      if(files.length){upTracker.select(files);upReport(true);}
+    },true);
+    window.addEventListener('pagehide',()=>{upLive=false;clearInterval(upHeartbeat);});
+    var XO=XMLHttpRequest.prototype.open, XS=XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open=function(method,url){
+      this.__fmId='u'+Math.random().toString(36).slice(2);
+      this.__fmMethod=String(method).toUpperCase();this.__fmUrl=String(url);
+      return XO.apply(this,arguments);
+    };
+    XMLHttpRequest.prototype.send=function(body){
+      var xhr=this,id=xhr.__fmId,method=xhr.__fmMethod;
+      var sized=body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);
+      if((sized||method==='POST'&&/[?&]upload[Ii]d=/.test(xhr.__fmUrl||''))&&upTracker.begin(id,xhr.__fmUrl,method,body?.size||body?.byteLength)){
+        upReport(true);
+        if(xhr.upload)xhr.upload.addEventListener('progress',function(e){upTracker.progress(id,e.loaded,e.total);upReport(false);});
+        xhr.addEventListener('loadend',function(){upTracker.end(id,xhr.status);upReport(true);},{once:true});
+      }
+      try{return XS.apply(this,arguments);}catch(e){upTracker.end(id,0);upReport(true);throw e;}
+    };
+    var nativeFetch=window.fetch;
+    if(nativeFetch)window.fetch=function(resource,options){
+      options=options||{};
+      var method=String(options.method||resource.method||'GET').toUpperCase();
+      var url=typeof resource==='string'?resource:resource.url;
+      var body=options.body,id='f'+Math.random().toString(36).slice(2);
+      var known=body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body) || (method==='POST'&&/[?&]upload[Ii]d=/.test(url||''));
+      var watched=known&&upTracker.begin(id,url,method,body?.size||body?.byteLength);
+      if(watched)upReport(true);
+      return nativeFetch.apply(this,arguments).then(function(response){
+        if(watched){upTracker.end(id,response.status);upReport(true);}return response;
+      },function(error){if(watched){upTracker.end(id,0);upReport(true);}throw error;});
+    };
+    var upHeartbeat=setInterval(()=>{if(upSummary().queue.total)upReport(false);},1100);
+  }
   // ============ 初始化 ============
   injectStyle();
   buildBar();

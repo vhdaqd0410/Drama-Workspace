@@ -817,6 +817,13 @@ class QAEngine:
             except Exception as _e:
                 logger.warning("质检完成 SSE 广播失败: %s", _e)
 
+        if run_status == 'done' and html_path:
+            hook = getattr(self, 'report_ready_hook', None)
+            if hook:
+                try:
+                    hook(project_name, run_id)
+                except Exception as exc:
+                    logger.warning("自动打开质检报告失败: %s", exc)
         logger.info(
             "质检完成: project=%s status=%s total=%d pass=%d warn=%d fail=%d elapsed=%.1fs",
             project_name, run_status, total, passed, warnings, failed, elapsed

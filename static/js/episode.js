@@ -727,6 +727,9 @@ function updateCardEpisodeSummary(projectName, data) {
     const cards=document.querySelectorAll('.ep-missing-summary[data-ep-summary="'+CSS.escape(projectName)+'"]');
     for (const selector of cards) {
     var card = selector.closest('.card');
+    const assignment=card?.querySelector('.assign-summary');
+    const project=(projects||[]).find(p=>p.name===projectName);
+    if(assignment && project) assignment.innerHTML=assignSummaryHTML(project,data);
     if (selector) {
         var _p = (projects||[]).find(function(x){ return x.name===projectName; });
         var _cs = _p ? (_p.custom_status||'') : '';

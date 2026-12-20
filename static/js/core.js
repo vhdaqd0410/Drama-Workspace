@@ -877,22 +877,22 @@ function qaBadgeHTML(qa){
   if(q==='fail'||q==='error')return`<span class="qa-badge fail">🔴❌ ${qa.count||qa.failed||1}</span>`;
   return`<span class="qa-badge pending">${WB.escHtml(qa.status)}</span>`;
 }
-function assignSummaryHTML(proj){
-  let plan=proj.episode_plan||proj.episodes_plan||{};
-  if(typeof plan==='string'){try{plan=JSON.parse(plan)}catch(_){plan={}}}
-  const byEditor=Object.create(null);
-  if(plan&&typeof plan==='object'&&Object.keys(plan).length>0){
-    Object.entries(plan).forEach(([ep,name])=>{if(!name)return;if(!byEditor[name])byEditor[name]=[];byEditor[name].push(parseInt(ep))});
-  } else {
-    const ep=proj.episodes||proj.episode_assign||[];
-    if(ep&&ep.length){ep.forEach(e=>{const epn=e.episode_number||e.episode;if(!byEditor[e.editor])byEditor[e.editor]=[];byEditor[e.editor].push(epn)})}
+function assignSummaryHTML(proj, actual){
+  const plan=_parsePlan(proj.episode_plan||proj.episodes_plan||{});
+  const groups=new Map();
+  for(const [ep,name] of Object.entries(plan)){
+    if(!groups.has(name))groups.set(name,[]);
+    if(Number.isInteger(+ep)&&+ep>0)groups.get(name).push(+ep);
   }
-  if(Object.keys(byEditor).length===0)return'暂无分配';
-  return Object.entries(byEditor).map(([name,eps])=>{
-    eps.sort((a,b)=>a-b);const ranges=[];let s=eps[0],prev=eps[0];
-    for(let i=1;i<eps.length;i++){if(eps[i]===prev+1)prev=eps[i];else{ranges.push(s===prev?`${s}`:`${s}-${prev}`);s=prev=eps[i]}}
-    ranges.push(s===prev?`${s}`:`${s}-${prev}`);return`${WB.escHtml(name)} ${ranges.join(',')}集`;
-  }).join(' | ');
+  if(!groups.size)return '暂无分配';
+  const data=actual||window._episodeStatusCache?.[proj.name]|| (typeof _episodeStatusCache!=='undefined'?_episodeStatusCache[proj.name]:null);
+  const present=new Set(data?.present||[]),missing=new Set(data?.missing||[]);
+  const span=(eps,cls,label)=>eps.length?`<span class="assign-${cls}" title="${label}">${label} ${_compactRange(eps)}</span>`:'';
+  return Array.from(groups,([name,eps])=>{
+    const done=[],todo=[],unknown=[];
+    eps.sort((a,b)=>a-b).forEach(n=>(data?.ok&&present.has(n)?done:data?.ok&&missing.has(n)?todo:unknown).push(n));
+    return `<div class="assign-person"><b>${WB.escHtml(name)}</b>${span(done,'done','已输出')}${span(todo,'missing','未输出')}${span(unknown,'unknown','待核实')}</div>`;
+  }).join('');
 }
 function renderActions(p){
   const s=String(p.custom_status||'');
@@ -1717,11 +1717,6 @@ function projectCardHTML(p){
     ${progressHTML}
     ${epSummaryBox}
     ${epPanel}
-    <div class="status-rows">
-      <div class="status-row"><span class="sr-label">素材同步</span>${m}</div>
-      <div class="status-row"><span class="sr-label">成片交付</span>${d}</div>
-      <div class="status-row"><span class="sr-label">视频质检</span>${qa}</div>
-    </div>
     <div class="card-todo" id="ctodo-trigger-${WB.projectKey(p.name)}" onclick="cardToggleTodo('${pname}')">📌 待办 <span class="ctodo-count"></span></div>
     <div class="assign-summary">👥 ${assignSummaryHTML(p)}</div>
     <div class="card-actions"><div class="card-open-group">${openBtns}</div>${renderActions(p)}</div>

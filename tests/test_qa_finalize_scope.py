@@ -88,6 +88,12 @@ class FinalizeRuntimeTests(unittest.TestCase):
                 'fps_check': {'status': 'pass'},
                 'black_frames': {'0成片': [], '1无字幕版': []},
             }]
+            opened = []
+            def report_ready(project, run_id):
+                cached = inst._report_cache[project]
+                assert os.path.isfile(cached["html_path"])
+                opened.append(project)
+            inst.report_ready_hook = report_ready
             progress_data = {'cp_folder': '0成片'}
             inst._finalize_run(
                 None, "UT项目", tmp, None,
@@ -101,6 +107,7 @@ class FinalizeRuntimeTests(unittest.TestCase):
             self.assertTrue(hp and os.path.isfile(hp),
                             "收尾流程未产出报告（html_path=%r）" % (hp,))
             self.assertGreater(os.path.getsize(hp), 1000, "报告内容过小")
+            self.assertEqual(opened, ["UT项目"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -565,7 +565,7 @@ class SyncMixin:
         except (OSError, ValueError):
             return False
 
-    def _copy_dir(self, src, dst, exclude_patterns, progress=None):
+    def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None):
         """按相对路径增量复制。独占发布已校验文件，不清理目标中已有内容。"""
         try:
             if not src or not dst:
@@ -591,6 +591,20 @@ class SyncMixin:
                 if progress:
                     progress(total, total)
                 return True, "已校验，无需复制"
+            native = os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1"
+            if native:
+                pending = []
+                for rel, info in entries.items():
+                    if info is None:
+                        continue
+                    target = dst / rel
+                    if target.exists():
+                        if not self._dst_already_complete(src, dst, {rel: info}):
+                            raise ValueError("同名文件内容不同，已保留原文件: " + str(rel))
+                    else:
+                        pending.append((src / rel, target))
+                from windows_transfer import copy_files
+                copy_files(pending, transfer_progress)
             done = 0
             for rel, info in entries.items():
                 if info is None:
@@ -628,7 +642,10 @@ class SyncMixin:
             st = source.stat()
             if (st.st_size, st.st_mtime_ns) != info:
                 raise ValueError("源文件仍在变化: " + target.name)
-            shutil.copystat(source, temp)
+            try:
+                shutil.copystat(source, temp)
+            except OSError as exc:
+                logger.info("共享目录不支持复制文件属性，保留已校验内容: %s", exc)
             if os.name == "nt":
                 os.rename(temp, target)  # Windows 不替换已有目标
                 temp = None
@@ -636,7 +653,12 @@ class SyncMixin:
                 os.link(temp, target)
         finally:
             if temp is not None:
-                temp.unlink(missing_ok=True)
+                try:
+                    temp.unlink(missing_ok=True)
+                except PermissionError:
+                    # 只处理本次创建的临时文件，避免只读源属性妨碍清理。
+                    temp.chmod(stat.S_IREAD | stat.S_IWRITE)
+                    temp.unlink(missing_ok=True)
 
     def reserve_sync(self, project_name):
         """在后台线程启动前登记任务，同一项目只允许一份复制在运行。"""
@@ -709,7 +731,18 @@ class SyncMixin:
                 raise ValueError("无效同步子目录")
             self.db.update_project_status(project_name, sync_progress=(
                 "%d%% 同步中 (%d/%d): %s" % (5 + 90*i//len(parts), i+1, len(parts), part)))
-            ok, msg = self._copy_dir(os.path.join(src_root, part), os.path.join(dst_root, part), exclude)
+            last_report = [0.]
+            def transfer(current, total, pct, message):
+                _beat()
+                overall = min(99,int(5+90*(i+pct/100)/len(parts)))
+                with self._lock:
+                    self._sync_heartbeat.get(project_name,{}).update(
+                        current=current,total=total,pct=overall,message=message)
+                if time.monotonic()-last_report[0] >= 1:
+                    self.db.update_project_status(project_name, sync_progress="%d%% %s"%(overall,message))
+                    last_report[0]=time.monotonic()
+            ok, msg = self._copy_dir(os.path.join(src_root, part), os.path.join(dst_root, part), exclude,
+                                     transfer_progress=transfer)
             if not ok:
                 raise OSError(msg)
             _beat()

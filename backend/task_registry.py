@@ -44,7 +44,7 @@ def start(kind, project, total=0, message="", path=""):
         return tid
 
 
-def update(tid, current=None, total=None, message=None, path=None):
+def update(tid, current=None, total=None, message=None, path=None, pct=None):
     with _LOCK:
         t = _TASKS.get(tid)
         if not t:
@@ -59,7 +59,9 @@ def update(tid, current=None, total=None, message=None, path=None):
             t["path"] = str(path)
         t["updated_at"] = time.time()
         _t = t.get("total") or 0
-        if _t > 0:
+        if pct is not None:
+            t["pct"] = max(0,min(99,int(pct)))
+        elif _t > 0:
             t["pct"] = max(0, min(99, int(t.get("current", 0) * 100 / _t)))
         return True
 

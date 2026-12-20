@@ -23,7 +23,7 @@ class DeliverMixin:
     # 集号识别正则统一来自 episode_number 模块（单源，preview.py 亦共用）
     _EP_PATTERNS = episode_number.EP_PATTERNS
 
-    def _copy_selected(self, source, destination):
+    def _copy_selected(self, source, destination, transfer_progress=None):
         src, dst = self._real_path(source), self._real_path(destination)
         dst.mkdir(parents=True, exist_ok=True)
         target = dst / src.name
@@ -34,7 +34,13 @@ class DeliverMixin:
             if not self._dst_already_complete(src.parent, dst, {src.name: info}):
                 raise ValueError("同名文件冲突，已保留原文件: " + src.name)
         else:
-            self._publish_file(src, target, info)
+            if os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1":
+                from windows_transfer import copy_files
+                copy_files([(src,target)], transfer_progress)
+                if not self._dst_already_complete(src.parent, dst, {src.name:info}):
+                    raise ValueError("资源管理器复制后的内容未通过核验")
+            else:
+                self._publish_file(src, target, info)
 
     def reserve_batch(self, project_name, total, mode, subpath):
         """先登记本次请求，避免客户端把上次的成功当作本次完成。"""
@@ -81,6 +87,8 @@ class DeliverMixin:
                         started_at=time.time(), message="准备回传")
             self._deliver_tasks[project_name] = task
         tid = tr.start("deliver", project_name, len(items), "正在回传")
+        task["task_id"] = tid
+        task["unit"] = "文件夹" if folders else "文件"
         results = []
         status, detail = "error", "回传失败"
         try:
@@ -92,12 +100,17 @@ class DeliverMixin:
                 try:
                     if not source:
                         raise FileNotFoundError("源文件或目录不存在")
+                    def transfer(current, total, pct, message):
+                        whole = min(99,int(100*(index-1+pct/100)/len(items)))
+                        with self._lock:
+                            task.update(pct=whole,message=message,last_beat=time.time())
+                        tr.update(tid,pct=whole,message=message)
                     if folders:
-                        ok, msg = self._copy_dir(source, dest, None)
+                        ok, msg = self._copy_dir(source, dest, None, transfer_progress=transfer)
                         if not ok:
                             raise ValueError(msg)
                     else:
-                        self._copy_selected(source, dest)
+                        self._copy_selected(source, dest, transfer_progress=transfer)
                     ok, msg = True, "已校验"
                 except (OSError, ValueError) as exc:
                     ok, msg = False, str(exc)
@@ -942,6 +955,8 @@ class DeliverMixin:
         status, detail = "error", "批量回传失败"
         try:
             tid = tr.start("delivery", project_name, total, "正在回传", dst_parent)
+            task["task_id"] = tid
+            task["unit"] = "文件夹"
             self.db.update_project_status(project_name, sync_progress="回传 0/%d 文件夹" % total)
             for name in folder_names:
                 src, dst = os.path.join(src_parent, name), os.path.join(dst_parent, name)
@@ -950,7 +965,12 @@ class DeliverMixin:
                         raise RuntimeError("任务已中断")
                     task["message"] = "正在回传 " + name
                 try:
-                    ok, msg = self._copy_dir(src, dst, exclude_patterns=None)
+                    def transfer(current, count, pct, message):
+                        whole = min(99,int(100*(len(results)+pct/100)/total))
+                        with self._lock:
+                            task.update(pct=whole,message=message,last_beat=time.time())
+                        tr.update(tid,pct=whole,message=message)
+                    ok, msg = self._copy_dir(src, dst, exclude_patterns=None, transfer_progress=transfer)
                 except Exception as exc:
                     ok, msg = False, str(exc)
                 results.append(dict(name=name, ok=ok, message=msg))
@@ -1080,7 +1100,9 @@ class DeliverMixin:
         with self._lock:
             task = self._deliver_tasks.get(project_name, {})
             task["status"] = "running"
-            task["message"] = "初版交付 - 正在复制..."
+        task["message"] = "初版交付 - 正在复制..."
+        import task_registry as tr
+        tid = task["task_id"] = tr.start("delivery",project_name,total=task.get("total",0),message=task["message"],path=dst)
         try:
             ok, msg = self._copy_with_progress(project_name, task, src, dst)
             if not ok:
@@ -1098,6 +1120,7 @@ class DeliverMixin:
                 task.update(status="error", message="初版交付失败: " + str(exc))
             self._sse_publish(dict(type="deliver", project=project_name, status="error", message=str(exc)))
         finally:
+            tr.finish(tid, "done" if task.get("status")=="done" else "error", message=task.get("message"))
             run_id = task.get("run_id")
             if run_id:
                 try:
@@ -1111,6 +1134,8 @@ class DeliverMixin:
                     logger.warning("finish_deliver_run 失败: %s", _e)
 
     def _copy_with_progress(self, project_name, task, src, dst):
+        import task_registry as tr
+        tid = task.get("task_id")
         """只统计已校验的源文件，目标中无关文件不计入进度。"""
         last = 0
         def report(current, total):
@@ -1119,13 +1144,23 @@ class DeliverMixin:
             with self._lock:
                 if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                     raise ValueError("交付已中断")
-                task.update(current=current, total=total, pct=min(99, 100*current//max(1,total)))
+                task.update(current=current,total=total,pct=max(task.get("pct",0),min(99,100*current//max(1,total))),
+                            message="已核验 %d/%d 文件"%(current,total))
                 task["last_beat"] = time.time()
+            if tid:
+                tr.update(tid, current=current, total=total, pct=task["pct"], message="已核验 %d/%d 文件" % (current,total))
             if now - last >= 1:
                 self.db.update_project_status(project_name,
                     sync_progress="回传 %d/%d 文件" % (current, total))
                 last = now
-        result = self._copy_dir(src, dst, None, progress=report)
+        def transfer(current, total, pct, message):
+            with self._lock:
+                if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
+                    raise ValueError("回传已中断")
+                task.update(current=current, total=total, pct=pct, message=message, last_beat=time.time())
+            if tid:
+                tr.update(tid, current=current, total=total, pct=pct, message=message)
+        result = self._copy_dir(src, dst, None, progress=report, transfer_progress=transfer)
         with self._lock:
             if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                 return False, "交付已中断"
@@ -1143,6 +1178,7 @@ class DeliverMixin:
             task = self._deliver_tasks.get(project_name, {})
             task["status"] = "running"
             task["message"] = "正在复制..."
+            task["task_id"] = _tid
             _total = task.get("total", 0) or 0
         try:
             self.db.update_project_status(project_name, sync_progress="回传 0/%d 文件" % _total)

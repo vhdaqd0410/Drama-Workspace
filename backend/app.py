@@ -165,6 +165,13 @@ def no_cache(response):
     return response
 
 
+@app.route("/api/tasks/active", methods=["GET"])
+def api_tasks_active():
+    from task_status import live_tasks
+    tasks = live_tasks(sync_engine, qa_engine)
+    return jsonify(ok=True, tasks=tasks, count=len(tasks))
+
+
 @app.route("/")
 def index():
     # 前端通过 /api/projects 异步加载数据（project.js loadProjects），

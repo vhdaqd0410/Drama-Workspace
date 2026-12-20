@@ -86,7 +86,7 @@ class EpisodePanelTests(unittest.TestCase):
     def test_route_passes_project(self):
         src = read("main_desktop.py")
         i = src.find("def _api_self_fenmiaozhen")
-        seg = src[i:i + 3000]
+        seg = src[i:src.index("\n    @flask_app.route",i)]
         self.assertIn("_open_fm_window(url, title, project)", seg, "路由未把项目传给窗口")
 
     def test_panel_button_injected(self):

@@ -258,10 +258,10 @@ function fjRenderTable(){
     return `<div class="fj-row">
       <div class="idx">${i+1}</div>
       <div>${escHtml(name)}</div>
-      <input class="range-input" value="${escHtml(rng)}" data-person="${escHtml(name)}" onfocus="fjRemember()"
+      <input class="range-input" value="${escHtml(rng)}" data-person="${escHtml(name)}" onfocus="fjBeginEdit('${escaped}')"
              oninput="fjOnRangeLive('${escaped}', this.value)"
              onblur="fjOnRangeBlur('${escaped}')">
-      <input type="number" value="${len}" min="0" data-person="${escHtml(name)}" onfocus="fjRemember()" ${!fjIsSingleSegment(rng)?'disabled title="请直接编辑分段范围"':''}
+      <input type="number" value="${len}" min="0" data-person="${escHtml(name)}" onfocus="fjBeginEdit('${escaped}')" ${!fjIsSingleSegment(rng)?'disabled title="请直接编辑分段范围"':''}
              oninput="fjOnLenLive('${escaped}', this.value)"
              onblur="fjOnLenBlur('${escaped}')">
       <div class="row-actions">
@@ -277,6 +277,11 @@ function fjRenderTable(){
   fjUpdateValidation();
 }
 function fjRangeToCount(rng){ return fjParseRange(rng).length; }
+let fjEditingRange=null;
+function fjBeginEdit(person){
+  fjRemember();
+  fjEditingRange={person,value:fjRanges[person]||''};
+}
 function fjOnRangeLive(person, val){
   fjRanges[person] = val;
   // 找到当前行（通过包含这个 input 的 row 元素），只更新同一行的"长度"数字，不重建 DOM
@@ -294,6 +299,21 @@ function fjUpdateRowLen(val){
   if(numInput) numInput.value = fjRangeToCount(val);
 }
 function fjOnRangeBlur(person){
+  const edited=fjEditingRange;
+  fjEditingRange=null;
+  if(edited?.person===person && edited.value!==(fjRanges[person]||'')){
+    const next=FenjiCore.alignFollowing(fjRanges,fjDisplayList(),person,Number($('fjTotal').value));
+    if(next.error) toast(next.error,'warning');
+    else{
+      fjRanges=next.ranges;
+      for(const row of document.querySelectorAll('#fjAllocBody .range-input')){
+        const value=fjRanges[row.dataset.person]||'';
+        row.value=value;
+        row.closest('.fj-row').querySelector('input[type=number]').value=fjRangeToCount(value);
+      }
+    }
+    fjUpdateValidation();fjRenderPreview();
+  }
   // 失焦不重排其他人的分段，也不替换 DOM 吞掉接下来的点击。
   const row = Array.from(document.querySelectorAll('#fjAllocBody .range-input')).find(el=>el.dataset.person===person);
   if(row) row.closest('.fj-row').querySelector('input[type=number]').disabled = !fjIsSingleSegment(fjRanges[person]);
@@ -301,7 +321,20 @@ function fjOnRangeBlur(person){
 }
 function fjOnLenLive(person, lenStr){
   const len = parseInt(lenStr) || 0;
-  const curStart = fjGetStartEpisode(fjRanges[person]) || 1;
+  let curStart = fjGetStartEpisode(fjRanges[person]) || 1;
+  if(!(fjRanges[person]||'').trim()){
+    const order=fjDisplayList(), occupied=new Set();
+    curStart=1;
+    for(const previous of order.slice(0,order.indexOf(person))){
+      const parsed=FenjiCore.parseSegments(fjRanges[previous]);
+      parsed.nums.forEach(n=>occupied.add(n));
+      if(parsed.segments.length){
+        const segment=parsed.segments[0].split('-').map(Number);
+        curStart=Math.max(curStart,(segment[1]||segment[0])+1);
+      }
+    }
+    while(occupied.has(curStart))curStart++;
+  }
   fjRanges[person] = len ? `${curStart}-${curStart + len - 1}` : '';
   const row = document.activeElement?.closest('.fj-row');
   if(row) row.querySelector('.range-input').value=fjRanges[person];

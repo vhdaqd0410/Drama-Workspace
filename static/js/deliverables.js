@@ -482,11 +482,11 @@ async function delivUploadCurrentDir(){
     var r = await api('POST', '/api/_self/fenmiaozhen', {
       url: url,
       title: '分秒帧 - ' + name,
-      project: name
+      project: name, open_folder: true
     });
     if(r && r.ok){
       toast(r.path_copied
-        ? '✅ 已打开分秒帧窗口，成片目录路径已复制。上传处直接 Ctrl+V 定位'
+        ? '已打开分秒帧和成片目录，路径已复制'
         : '✅ 已打开分秒帧窗口（未找到成片目录，路径未复制）', 'success', 5000);
     } else {
       window.open(url, '_blank');

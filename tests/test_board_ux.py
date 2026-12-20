@@ -117,7 +117,7 @@ def test_sync_preserves_edits_during_copy(engine, tmp_path, monkeypatch):
     src.mkdir()
     engine.db.upsert_project("demo", str(src), str(dst))
 
-    def copy(*args):
+    def copy(*args, **kwargs):
         engine.db.update_project_status("demo", custom_status="剪辑中", project_month="2025-11",
                                         total_episodes=62)
         return True, "ok"
@@ -134,7 +134,7 @@ def test_sync_preserves_edits_during_copy(engine, tmp_path, monkeypatch):
 def test_sync_defaults_and_duplicate_guard(engine, tmp_path, monkeypatch):
     engine.db.upsert_project("demo", str(tmp_path / "src"), str(tmp_path / "dst"))
     calls = []
-    monkeypatch.setattr(engine, "_copy_dir", lambda *a: (calls.append(1) or True, ""))
+    monkeypatch.setattr(engine, "_copy_dir", lambda *a, **kwargs: (calls.append(1) or True, ""))
     monkeypatch.setattr(engine, "_notify_desktop", lambda *a, **kw: None)
 
     def detect(name):

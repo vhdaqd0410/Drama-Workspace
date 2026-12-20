@@ -1521,6 +1521,29 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 [data-style=sand] .bubble-sample i{width:25%;height:4px}
 #bubblePreview{padding:18px;background:var(--wb-panel);margin:12px 0;justify-content:space-evenly;min-height:176px;border-radius:12px}
 #bubblePreviewImg{max-width:100%;filter:drop-shadow(0 6px 10px rgba(19,32,60,.1));animation:wb-appear .19s ease-out}
+.assign-person{display:flex;align-items:baseline;gap:5px 9px;flex-wrap:wrap;padding:2px 0;line-height:1.65}
+.assign-person b{color:var(--text);font-size:12px;min-width:42px}
+.assign-person span{font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.assign-done{color:var(--wb-mint,#13734f)}
+.assign-missing{color:var(--wb-rose,#be3544)}
+.assign-unknown{color:var(--text-sec);font-weight:400!important}
+.ep-block-miss .ep-person-unassigned .ep-person-range{color:var(--wb-rose,#b91c1c)}
+.ep-block-done .ep-person-unassigned .ep-person-range{color:var(--wb-mint,#047857)}
+.wb-task-dock{margin:12px 28px 0;padding:13px 16px;background:var(--card);border:1px solid var(--wb-line);border-radius:12px;box-shadow:var(--shadow);position:sticky;top:110px;z-index:70}
+.wb-task-dock>.wb-tools{justify-content:space-between;margin-bottom:4px;font-size:12px}
+#wbTaskConnection{margin-left:auto;color:var(--wb-warn);margin-right:10px}
+#wbTaskRows{max-height:228px;overflow:auto}
+.live-task{--live-color:var(--blue);display:grid;grid-template-columns:48px minmax(120px,1.1fr) minmax(140px,2fr) auto 45px;gap:5px 12px;align-items:center;padding:10px 0;font-size:12px;border-top:1px solid var(--wb-line)}
+.live-task[data-type=qa]{--live-color:var(--wb-gold,#ab690c)}
+.live-task[data-type=upload]{--live-color:var(--wb-violet,#7c4ab4)}
+.live-kind{font-weight:600;color:var(--live-color)}
+.live-name,.live-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-detail,.live-count{color:var(--text-sec)}
+.live-count{font-variant-numeric:tabular-nums;white-space:nowrap}
+.live-pct{text-align:right;color:var(--live-color);font-size:15px;font-variant-numeric:tabular-nums}
+.live-track{height:4px;grid-column:2/-1;background:var(--wb-track,#e9edf3);border-radius:4px;overflow:hidden}
+.live-track i{display:block;height:100%;border-radius:inherit;background:var(--live-color);transition:width .42s cubic-bezier(.2,.7,.2,1)}
+@media(max-width:850px){.wb-task-dock{margin:9px 16px 0}.live-task{grid-template-columns:42px minmax(90px,1fr) auto 40px}.live-detail{grid-column:2/4;grid-row:2}.live-count{grid-column:3;grid-row:1}.live-pct{grid-column:4;grid-row:1}.live-track{grid-row:3}}
 </style>
 </head>
 <body>
@@ -1574,6 +1597,10 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   <div class="tab" data-tab="activity" onclick="switchTab('activity')">📜 任务中心<span id="taskBadge" hidden></span></div>
   <div class="tab" data-tab="settings" onclick="switchTab('settings')">⚙️ 设置</div>
 </div>
+<section id="wbTaskDock" class="wb-task-dock" aria-label="实时任务" hidden>
+  <div class="wb-tools"><b id="wbTaskHeading">进行中</b><small id="wbTaskConnection" role="status"></small><button class="btn btn-sm" onclick="switchTab('activity')">查看任务中心</button></div>
+  <div id="wbTaskRows"></div>
+</section>
 <div class="main">
 <div class="tab-panel active" id="tab-dashboard">
   <!-- 整页骨架遮罩：加载中盖住仪表板，显示完整框架轮廓 + 扫光，加载完揭开 -->
@@ -2378,17 +2405,17 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/wb-shared.js?v=20261219work2"></script>
 <script src="/static/js/wb-features.js?v=20261219review2"></script>
 <script src="/static/js/workbench-ui.js?v=20261219review2"></script>
-<script src="/static/js/fenji-core.js?v=20261219work2"></script>
+<script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261219work2"></script>
-<script src="/static/js/core.js?v=20261219review2"></script>
+<script src="/static/js/core.js?v=20261220live1"></script>
 <script src="/static/js/project.js?v=20261219review2"></script>
 <script src="/static/js/tabs.js?v=20261219review2"></script>
-<script src="/static/js/episode.js?v=20261219work2"></script>
+<script src="/static/js/episode.js?v=20261220live1"></script>
 <script src="/static/js/fenji-init.js?v=20261219work2"></script>
-<script src="/static/js/fenji-assign.js?v=20261219work2"></script>
+<script src="/static/js/fenji-assign.js?v=20261220live1"></script>
 <script src="/static/js/qa.js?v=20261219review2"></script>
 <script src="/static/js/team.js?v=20261219review2"></script>
-<script src="/static/js/deliverables.js?v=20261219work2"></script>
+<script src="/static/js/deliverables.js?v=20261220live1"></script>
 <script src="/static/js/deliver-events.js?v=20261219work2"></script>
 <script src="/static/js/deliver-batch.js?v=20261219work2"></script>
 <script src="/static/js/preview.js?v=20260815m"></script>
@@ -2403,6 +2430,7 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/data-center.js?v=20260819e"></script>
 <script src="/static/js/notifications.js?v=20261219review2"></script>
 <script src="/static/js/risk.js?v=20260823risk"></script>
+<script src="/static/js/live-progress.js?v=20261220live1"></script>
 <script src="/static/js/app.js?v=20261219work2"></script>
 <script>
 window.__IS_DESKTOP__ = {{ 'true' if is_desktop else 'false' }};

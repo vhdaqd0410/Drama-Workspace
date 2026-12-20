@@ -243,6 +243,8 @@ Drama-Workspace/
 │   ├── db.py                      # SQLite ORM + 建表 + 用户设置（916 行）
 │   ├── fenji.py                   # 分集分配逻辑
 │   ├── fenji_exporter.py          # Excel 模板导出 + 追加写入
+│   ├── windows_transfer.py        # Windows 原生回传进度与冲突保护
+│   ├── task_status.py             # 工作台和浮窗共用的实时任务快照
 │   ├── notification_design.py     # 桌面气泡、堆叠布局与清响提示音
 │   ├── fenji_parser.py            # ⭐ 分集解析统一口径（三处共用）
 │   ├── qa_engine.py / qa_toolkits.py  # 视频质检引擎 + 质检工具（黑帧/花屏/PSNR）
@@ -283,6 +285,7 @@ Drama-Workspace/
 │   ├── insights.js                # 数据洞察 / 交付日历 / 项目档案导出
 │   ├── data-center.js             # 任务中心 / 数据看板强化
 │   ├── nameplate.js               # 人名条识别插件 前端逻辑
+│   ├── live-progress.js           # 跨页面实时进度条
 │   ├── wb-features.js             # 剪辑师视图 / 离线缓存
 │   ├── wb-mobile.js               # 手机端专属界面（底部导航/卡片/全屏详情）
 │   ├── command-palette.js         # 全局命令面板 / 搜索

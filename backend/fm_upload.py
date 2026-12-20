@@ -24,6 +24,7 @@ _state = {
     "total": 0,
     "in_flight": False,
     "last_report": 0.0,
+    "queue": None,
 }
 
 _lock = threading.Lock()
@@ -42,7 +43,7 @@ def set_done_callback(fn):
 
 def snapshot():
     with _lock:
-        return dict(_state)
+        return {**_state,"queue":dict(_state["queue"]) if _state["queue"] is not None else None}
 
 
 def is_uploading():
@@ -60,7 +61,7 @@ def reset():
     global _done_timer
     with _lock:
         _state.update({"active": 0, "loaded": 0, "total": 0,
-                       "in_flight": False, "last_report": 0.0})
+                       "in_flight": False, "last_report": 0.0, "queue": None})
         t = _done_timer
         _done_timer = None
     if t is not None:
@@ -74,22 +75,23 @@ def _fire_done():
     """静默期到点：确认真的结束，触发一次完成回调。"""
     global _done_timer
     with _lock:
-        if _state["active"] > 0:
+        if _state["active"] > 0 or (_state["queue"] is not None and not _state["queue"].get("complete")):
             return                      # 又开始了，不是真完成
-        if not _state["in_flight"] and _state["last_report"] == 0.0:
+        if not _state["in_flight"]:
             return                      # 从没开始过
         _state["in_flight"] = False
         _done_timer = None
         mb = (_state["loaded"] or 0) / (1024.0 * 1024.0)
+        q = dict(_state.get("queue") or {})
     cb = _done_callback
     if cb is not None:
         try:
-            cb("上传已结束，本次共传输约 %.1f MB" % mb)
+            cb(("全部 %d 个文件上传完成，约 %.1f MB" % (q["total"], mb)) if q.get("total") else "上传已结束，本次共传输约 %.1f MB" % mb)
         except Exception:
             pass
 
 
-def report(active, loaded, total):
+def report(active, loaded, total, queue=None):
     """接收页面回传的上传进度。
 
     返回 dict：{ok, done_scheduled}
@@ -98,7 +100,14 @@ def report(active, loaded, total):
     try:
         active = int(active or 0)
         loaded = int(loaded or 0)
-        total = int(total or 0)
+        total = max(0,int(total or 0))
+        active, loaded = max(0,active), max(0,loaded)
+        if queue is not None:
+            queue = dict(queue)
+            for k in ("total","pending","running","done","failed"):
+                queue[k] = max(0,int(queue.get(k) or 0))
+            queue["complete"] = bool(queue.get("complete") and queue["total"] > 0
+                and queue["done"] == queue["total"] and not (queue["pending"] or queue["running"] or queue["failed"]))
     except Exception:
         return {"ok": False}
 
@@ -106,13 +115,20 @@ def report(active, loaded, total):
     cancel_timer = None
 
     with _lock:
+        previous = _state.get("queue")
+        if queue is not None and previous is not None and queue.get("batch") != previous.get("batch"):
+            _state["in_flight"] = False
+            if _done_timer:
+                _done_timer.cancel()
+                _done_timer = None
         prev_active = _state["active"]
+        _state["queue"] = queue
         _state["active"] = active
         _state["loaded"] = loaded
         _state["total"] = total
         _state["last_report"] = time.time()
 
-        if active > 0:
+        if active > 0 or (queue is not None and queue["total"] and not queue["complete"]):
             _state["in_flight"] = True
             # 新上传开始 → 取消待发的完成提醒（分片间隙会短暂归零）
             cancel_timer = _done_timer
@@ -125,7 +141,10 @@ def report(active, loaded, total):
             pass
 
     # 从"有上传"归零 → 排一个静默确认
-    if active == 0 and prev_active > 0:
+    if active == 0 and _state["in_flight"] and (
+        (queue is None and prev_active > 0) or
+        (queue is not None and queue["complete"] and _done_timer is None)
+    ):
         t = threading.Timer(DONE_QUIET_SECONDS, _fire_done)
         t.daemon = True
         with _lock:

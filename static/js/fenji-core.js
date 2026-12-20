@@ -80,6 +80,36 @@
     if(valid) for(let i=1;i<=count;i++) if(!assign[i]) missing.push(i);
     return {assign,missing,problems,conflicts,error:errors.slice(0,6).join(' · ')};
   }
+
+  function alignFollowing(ranges, order, person, total){
+    const index=order.indexOf(person),limit=Number(total), result={...ranges};
+    if(index<0||!Number.isInteger(limit)||limit<1)return {ranges:result,error:''};
+    const parsed=order.map(p=>parseSegments(ranges[p]));
+    if(parsed.some(p=>p.invalid.length))return {ranges:result,error:'请先修正分段格式'};
+    const current=parsed[index];
+    if(!current.nums.length)return {ranges:result,error:''};
+    const occupied=new Set();
+    for(let i=0;i<order.length;i++)if(i<=index||parsed[i].segments.length>1){
+      for(const n of parsed[i].nums)occupied.add(n);
+    }
+    const first=current.segments[0].split('-').map(Number);
+    let cursor=(first[1]||first[0])+1;
+    for(let i=index+1;i<order.length;i++){
+      if(parsed[i].segments.length>1)continue;
+      const count=parsed[i].nums.length;
+      if(!count)continue;
+      const picks=[];
+      while(picks.length<count && cursor<=limit){
+        if(!occupied.has(cursor)){picks.push(cursor);occupied.add(cursor);}
+        cursor++;
+      }
+      if(picks.length<count)return {ranges:{...ranges},error:order[i]+' 顺延后超出总集数，已保留后续分配'};
+      result[order[i]]=numbersToRanges(picks);
+    }
+    return {ranges:result,error:''};
+  }
+  FenjiCore.alignFollowing=alignFollowing;
+
   FenjiCore.parseSegments = parseSegments;
   FenjiCore.inspect = inspect;
 
