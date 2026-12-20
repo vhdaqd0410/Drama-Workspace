@@ -136,4 +136,4 @@ def test_task_panel_renders_live_and_complete_monitor(tmp_path, monkeypatch):
     text=[kw.get('text','') for kind,args,kw in canvas.drawn if kind=='text']
     assert '43%' in text and '8/8 集' in text and '实时任务 · 1' in text
     assert state['last_pct']['B']==100
-    assert state['row_heights']==[66,66]
+    assert state['row_heights']==[88,88]

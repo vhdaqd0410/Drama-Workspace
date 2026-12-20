@@ -244,6 +244,7 @@ Drama-Workspace/
 │   ├── fenji.py                   # 分集分配逻辑
 │   ├── fenji_exporter.py          # Excel 模板导出 + 追加写入
 │   ├── windows_transfer.py        # Windows 原生回传进度与冲突保护
+│   ├── task_panel.py              # 桌面浮窗和悬停列表的共享绘制
 │   ├── task_status.py             # 工作台和浮窗共用的实时任务快照
 │   ├── notification_design.py     # 桌面气泡、堆叠布局与清响提示音
 │   ├── fenji_parser.py            # ⭐ 分集解析统一口径（三处共用）
