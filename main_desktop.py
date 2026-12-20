@@ -2108,7 +2108,7 @@ def _show_mini_flyout(root, pin=False):
         _task_win["hover_tip"] = tip
 
     cv = tip._cv
-    W, ROW, PAD = 330, 40, 14
+    W, ROW, PAD = 368, 66, 14
     _hover = _task_win.get("hover_proj")
     row_heights = []
     for _it in items:
@@ -2128,14 +2128,15 @@ def _show_mini_flyout(root, pin=False):
 
     cv.configure(width=W, height=H)
     cv.delete("all")
-    cv.create_rectangle(1, 1, W - 1, H - 1, fill="#17181d", outline="#33363f")
+    cv.create_polygon(12,1,W-12,1,W-1,1,W-1,12,W-1,H-12,W-1,H-1,W-12,H-1,12,H-1,1,H-1,1,H-12,1,12,1,1,
+                      smooth=True,fill="#f4f7fc",outline="#cfd9e8")
     _fh = str(_task_win.get("flyout_hint") or "")
     cv.create_text(PAD, PAD,
                    text=(_fh if _fh else ("进行中 %d 项" % len(items))),
-                   fill=("#8bd68b" if _fh else "#eef0f4"), anchor="w",
+                   fill=("#15805f" if _fh else "#1d314e"), anchor="w",
                    font=("Microsoft YaHei UI", 9, "bold"))
     # 右上角刷新按钮
-    cv.create_text(W - PAD - 6, PAD, text="↻", fill="#5ac8fa", anchor="e",
+    cv.create_text(W - PAD - 6, PAD, text="↻", fill="#286fd2", anchor="e",
                    font=("Segoe UI Symbol", 13))
 
     def _flyout_refresh(_e):
@@ -2164,36 +2165,27 @@ def _show_mini_flyout(root, pin=False):
     except Exception:
         pass
 
-    COLOR = {"qa": "#ff9f0a", "deliver": "#0a84ff",
-             "watch": "#8b8ff5", "edit": "#8b8ff5", "sync": "#30d158"}
+    COLOR = {"qa": "#aa6914", "deliver": "#266bc7",
+             "watch": "#7151a2", "edit": "#7151a2", "sync": "#18856b"}
     _cur = PAD + 22
     for i, it in enumerate(items):
         y0 = _cur
         _cur += row_heights[i]
-        col = COLOR.get(it.get("type") or "", "#30d158")
-        cv.create_oval(PAD, y0 + 6, PAD + 8, y0 + 14, fill=col, outline="")
-        cv.create_text(PAD + 14, y0 + 10, text=str(it.get("kind") or ""),
-                       fill=col, anchor="w",
-                       font=("Microsoft YaHei UI", 8, "bold"))
-        nm = str(it.get("project") or "")
-        cv.create_text(PAD + 54, y0 + 10,
-                       text=(nm if len(nm) <= 22 else nm[:22] + "…"),
-                       fill="#c9ccd4", anchor="w",
-                       font=("Microsoft YaHei UI", 8))
-        if it.get("type") in ("watch", "edit"):
-            right = "%d/%d 集" % (int(it.get("current") or 0), int(it.get("total") or 0))
-        else:
-            right = "%d%%" % int(it.get("pct") or 0)
-        cv.create_text(W - PAD, y0 + 10, text=right, fill="#8b90a0", anchor="e",
-                       font=("Microsoft YaHei UI", 8))
-        bx0, bx1 = PAD, W - PAD
-        cv.create_rectangle(bx0, y0 + 20, bx1, y0 + 23, fill="#2a2c34", outline="")
-        pctv = int(it.get("pct") or 0)
-        if pctv > 0:
-            cv.create_rectangle(bx0, y0 + 20, bx0 + int((bx1 - bx0) * pctv / 100.0),
-                                y0 + 23, fill=col, outline="")
+        col = COLOR.get(it.get("type") or "", "#18856b")
+        cv.create_polygon(PAD+8,y0-2,W-PAD-8,y0-2,W-PAD,y0-2,W-PAD,y0+6,W-PAD,y0+52,W-PAD,y0+60,W-PAD-8,y0+60,PAD+8,y0+60,PAD,y0+60,PAD,y0+52,PAD,y0+6,PAD,y0-2,
+                          smooth=True,fill="#ffffff",outline="#e2e8f2")
+        cv.create_text(PAD+10,y0+12,text=str(it.get("kind") or "任务"),fill=col,anchor="w",font=("Microsoft YaHei UI",8,"bold"))
+        nm=str(it.get("project") or "")
+        cv.create_text(PAD+52,y0+12,text=nm[:17]+("…" if len(nm)>17 else ""),fill="#243750",anchor="w",font=("Microsoft YaHei UI",9,"bold"))
+        right=("%d%%"%int(it.get("pct") or 0)) if it.get("live") else "%d/%d 集"%(int(it.get("current") or 0),int(it.get("total") or 0))
+        cv.create_text(W-PAD-10,y0+12,text=right,fill=col,anchor="e",font=("Microsoft YaHei UI",9,"bold"))
+        detail=str(it.get("detail") or ("正在准备" if it.get("live") else "输出进度"))
+        cv.create_text(PAD+10,y0+32,text=detail[:30]+("…" if len(detail)>30 else ""),fill="#73829a",anchor="w",font=("Microsoft YaHei UI",8))
+        bx0,bx1=PAD+11,W-PAD-11
+        cv.create_line(bx0,y0+48,bx1,y0+48,fill="#e5ebf4",width=4,capstyle="round")
+        pctv=max(0,min(100,int(it.get("pct") or 0)))
+        if pctv:cv.create_line(bx0,y0+48,bx0+(bx1-bx0)*pctv/100,y0+48,fill=col,width=4,capstyle="round")
 
-        # 悬停展开：完整项目名 + 已完成 + 缺集（人名 + 区间）
         if _hover and _hover == it.get("project"):
             _d = (_task_win.get("detail") or {}).get(_hover) or {}
             _cur2 = int(_d.get("current_count") or it.get("current") or 0)
@@ -2205,24 +2197,24 @@ def _show_mini_flyout(root, pin=False):
             _rows2 = sorted(((_ed, _compress_ranges(_eps), len(_eps))
                              for _ed, _eps in _by2.items()),
                             key=lambda r: (-r[2], r[0]))
-            _yy = y0 + 30
-            _ni = cv.create_text(PAD, _yy, text=str(_hover), fill="#ffffff",
+            _yy = y0 + ROW + 4
+            _ni = cv.create_text(PAD, _yy, text=str(_hover), fill="#1d314e",
                                  anchor="nw", width=W - PAD * 2,
                                  font=("Microsoft YaHei UI", 9, "bold"))
             _bb = cv.bbox(_ni)
             _yy = (_bb[3] if _bb else _yy + 17) + 4
             cv.create_text(PAD, _yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
-                           fill="#8bd68b", anchor="nw",
+                           fill="#15805f", anchor="nw",
                            font=("Microsoft YaHei UI", 8))
             _yy += 17
             if _rows2:
                 for _ed, _rg, _cnt in _rows2[:4]:
                     cv.create_text(PAD, _yy, text="缺 %s  %s" % (_ed, _rg),
-                                   fill="#ff9f0a", anchor="nw",
+                                   fill="#aa6914", anchor="nw",
                                    font=("Microsoft YaHei UI", 8))
                     _yy += 17
             else:
-                cv.create_text(PAD, _yy, text="无缺集", fill="#6b7280", anchor="nw",
+                cv.create_text(PAD, _yy, text="无缺集", fill="#61748d", anchor="nw",
                                font=("Microsoft YaHei UI", 8))
 
     # 点击某一行 → 跳转该项目并高亮（与浮窗点击逻辑一致）
@@ -2312,41 +2304,25 @@ def _render_mini(root):
     cv = _task_win.get("canvas")
     if win is None or cv is None:
         return
-    n = len(_task_win.get("tasks") or [])
-    W = 56
+    items=_task_win.get("tasks") or []
+    live=[t for t in items if t.get("live")]
+    W,H=166,50
     try:
-        win.geometry("%dx%d+%d+%d" % (W, W, win.winfo_x(), win.winfo_y()))
-    except Exception:
-        pass
-    TR = "#0b0d0e"
-    try:
-        win.attributes("-alpha", 1.0)
-        win.configure(bg=TR)
-        win.attributes("-transparentcolor", TR)
-        win.update_idletasks()
-    except Exception as e:
-        print(f"[tasks] 最小化透明设置失败: {e}")
-    cv.configure(width=W, height=W, bg=TR)
+        win.geometry("%dx%d+%d+%d"%(W,H,win.winfo_x(),win.winfo_y()))
+        win.attributes("-alpha",1.0)
+        win.configure(bg="#0b0d0e")
+        win.attributes("-transparentcolor","#0b0d0e")
+    except Exception:pass
+    cv.configure(width=W,height=H,bg="#0b0d0e")
     cv.delete("all")
-    # 用图标包里的应用图标
-    photo = None
-    try:
-        from PIL import Image, ImageTk
-        p = os.path.join(BASE_DIR, "static", "img", "icon_64.png")
-        if os.path.isfile(p):
-            im = Image.open(p).convert("RGBA").resize((40, 40), Image.LANCZOS)
-            photo = ImageTk.PhotoImage(im)
-            cv.create_image(W / 2, W / 2 - 2, image=photo)
-            cv._mini_icon = photo      # 防 GC
-    except Exception as e:
-        print(f"[tasks] 最小化图标加载失败: {e}")
-    if photo is None:
-        cv.create_text(W / 2, W / 2 - 4, text="🎬", font=("Segoe UI Emoji", 20))
-    # 任务数角标
-    if n > 0:
-        cv.create_oval(W - 20, W - 20, W - 4, W - 4, fill="#8b8ff5", outline="")
-        cv.create_text(W - 12, W - 12, text=str(n), fill="#ffffff",
-                       font=("Microsoft YaHei UI", 8, "bold"))
+    cv.create_polygon(20,1,W-20,1,W-1,1,W-1,20,W-1,H-20,W-1,H-1,W-20,H-1,20,H-1,1,H-1,1,H-20,1,20,1,1,
+                      smooth=True,fill="#f8fbff",outline="#cbd8ec")
+    cv.create_oval(12,12,38,38,fill="#e1edff",outline="")
+    cv.create_text(25,25,text=str(len(items)),fill="#2468c5",font=("Microsoft YaHei UI",10,"bold"))
+    cv.create_text(48,17,text="任务动态",fill="#203650",anchor="w",font=("Microsoft YaHei UI",9,"bold"))
+    summary=(str(live[0].get("kind") or "任务")+" "+str(live[0].get("pct") or 0)+"%") if live else "剪辑监控"
+    cv.create_text(48,34,text=summary,fill="#6b7e99",anchor="w",font=("Microsoft YaHei UI",8))
+    cv.create_text(W-16,25,text="›",fill="#7b93b2",font=("Segoe UI",17))
 
     try:
         win.deiconify()
@@ -2702,11 +2678,11 @@ def _update_task_widget(root, tasks):
 
     # 卡片底
     cv.create_polygon(12,0,W-12,0,W,0,W,12,W,H-12,W,H,W-12,H,12,H,0,H,0,H-12,0,12,0,0,
-                      smooth=True,fill="#142034",outline="#344963")
+                      smooth=True,fill="#f4f7fc",outline="#cfd9e8")
     live_count = sum(bool(t.get("live")) for t in tasks)
     header = ("实时任务 · %d" % live_count) if live_count else "剪辑进度 · %d" % len(tasks)
     cv.create_text(PAD + 2, HEAD_H / 2, text=header,
-                   fill="#f0f5ff", anchor="w", font=("Microsoft YaHei UI", 11, "bold"))
+                   fill="#203650", anchor="w", font=("Microsoft YaHei UI", 11, "bold"))
     _iy = HEAD_H / 2
     _ix = W - PAD - 24 * 3 - 8
     for _sym, _act, _col in (("↻", "refresh", "#5ac8fa"),
@@ -2717,12 +2693,12 @@ def _update_task_widget(root, tasks):
         _ix += 24
     _hint = str(_task_win.get("hint") or "")
     cv.create_text(W - PAD - 80, HEAD_H / 2,
-                   text=(_hint if _hint else "拖动可移动"),
-                   fill=("#86d9bb" if _hint else "#8d9bb0"), anchor="e",
+                   text=_hint,
+                   fill=("#15805f" if _hint else "#7e8da4"), anchor="e",
                    font=("Microsoft YaHei UI", 8))
-    cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#2d3c52")
+    cv.create_line(PAD, HEAD_H, W - PAD, HEAD_H, fill="#dce4f0")
 
-    COLOR = {"qa":"#ffd08d","deliver":"#8cc9ff","sync":"#6fe0bf","upload":"#c9b5ff","watch":"#c7b5ef","edit":"#aabdd9"}
+    COLOR = {"qa":"#a66919","deliver":"#246bc8","sync":"#17856e","upload":"#7654b1","watch":"#7654b1","edit":"#4c7896"}
     _cursor = HEAD_H + PAD
     prior = _task_win.get("last_pct") or {}
     next_pct = _task_win["last_pct"] = {}
@@ -2730,27 +2706,29 @@ def _update_task_widget(root, tasks):
     for i,it in enumerate(tasks):
         y0=_cursor
         _cursor += row_heights[i]
+        cv.create_polygon(PAD+6,y0-3,W-PAD-6,y0-3,W-PAD+2,y0-3,W-PAD+2,y0+5,W-PAD+2,y0+53,W-PAD+2,y0+61,W-PAD-6,y0+61,PAD+6,y0+61,PAD-2,y0+61,PAD-2,y0+53,PAD-2,y0+5,PAD-2,y0-3,
+                          smooth=True,fill="#ffffff",outline="#e2e8f2")
         typ=it.get("type") or ""
-        col=COLOR.get(typ,"#8cc9ff")
+        col=COLOR.get(typ,"#246bc8")
         live=bool(it.get("live"))
         pct=max(0,min(99 if live else 100,int(it.get("pct") or 0)))
         current,total=int(it.get("current") or 0),int(it.get("total") or 0)
         key=it.get("id") or (typ,str(it.get("project")))
         cv.create_text(PAD+2,y0+9,text=str(it.get("kind") or "任务"),fill=col,anchor="w",font=("Microsoft YaHei UI",9,"bold"))
         cv.create_text(PAD+48,y0+9,text=_truncate(it.get("project"),max(8,int((W-120)/12))),
-                       fill="#e8f1ff",anchor="w",font=("Microsoft YaHei UI",9,"bold"))
+                       fill="#243750",anchor="w",font=("Microsoft YaHei UI",9,"bold"))
         cv.create_text(W-PAD,y0+9,text=("%d%%"%pct if live else "%d/%d 集"%(current,total)),
                        fill=col,anchor="e",font=("Microsoft YaHei UI",10,"bold"))
         detail=str(it.get("detail") or ("正在准备" if live else "输出进度"))
         cv.create_text(PAD+2,y0+31,text=_truncate(detail,max(9,int((W-125)/11))),
-                       fill="#a8b7cd",anchor="w",font=("Microsoft YaHei UI",8))
+                       fill="#73829a",anchor="w",font=("Microsoft YaHei UI",8))
         unit=it.get("unit") or ("视频" if typ=="qa" else "文件")
         if live and total:
             cv.create_text(W-PAD,y0+31,text="%d/%d %s"%(current,total,unit),
-                           fill="#a8b7cd",anchor="e",font=("Microsoft YaHei UI",8))
+                           fill="#73829a",anchor="e",font=("Microsoft YaHei UI",8))
         bx0,bx1=PAD+3,W-PAD-3
         by=y0+49
-        cv.create_line(bx0,by,bx1,by,fill="#30415a",width=4,capstyle="round")
+        cv.create_line(bx0,by,bx1,by,fill="#e4eaf3",width=4,capstyle="round")
         initial=prior.get(key,pct)
         initial=max(0,min(initial,pct))
         fill=cv.create_line(bx0,by,bx0+max(1,(bx1-bx0)*initial/100),by,fill=col,width=4,capstyle="round")
@@ -2777,7 +2755,7 @@ def _update_task_widget(root, tasks):
             yy = y0 + ROW_H + 6
             # 第一行：完整项目名（自动换行，不截断）
             _name_item = cv.create_text(PAD + 2, yy, text=str(hover),
-                                        fill="#ffffff", anchor="nw",
+                                        fill="#243750", anchor="nw",
                                         width=W - PAD * 2 - 8,
                                         font=("Microsoft YaHei UI", 9, "bold"))
             _bb = cv.bbox(_name_item)

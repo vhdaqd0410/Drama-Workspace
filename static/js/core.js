@@ -887,13 +887,21 @@ function assignSummaryHTML(proj, actual){
   if(!groups.size)return '暂无分配';
   const data=actual||window._episodeStatusCache?.[proj.name]|| (typeof _episodeStatusCache!=='undefined'?_episodeStatusCache[proj.name]:null);
   const present=new Set(data?.present||[]),missing=new Set(data?.missing||[]);
-  const span=(eps,cls,label)=>eps.length?`<span class="assign-${cls}" title="${label}">${label} ${_compactRange(eps)}</span>`:'';
+  const span=(eps,cls,label)=>eps.length?`<span class="assign-${cls}" title="${label}">${_compactRange(eps)}</span>`:'';
   return Array.from(groups,([name,eps])=>{
     const done=[],todo=[],unknown=[];
     eps.sort((a,b)=>a-b).forEach(n=>(data?.ok&&present.has(n)?done:data?.ok&&missing.has(n)?todo:unknown).push(n));
-    return `<div class="assign-person"><b>${WB.escHtml(name)}</b>${span(done,'done','已输出')}${span(todo,'missing','未输出')}${span(unknown,'unknown','待核实')}</div>`;
-  }).join('');
+    const runs=[];
+    for(const n of eps){
+      const cls=data?.ok&&present.has(n)?'done':data?.ok&&missing.has(n)?'missing':'unknown';
+      const last=runs.at(-1);
+      if(last&&last.cls===cls&&last.eps.at(-1)+1===n)last.eps.push(n);
+      else runs.push({cls,eps:[n]});
+    }
+    return `<span class="assign-person"><b>${WB.escHtml(name)}</b> ${runs.map(r=>span(r.eps,r.cls,{'done':'已输出','missing':'未输出','unknown':'待核实'}[r.cls])).join('<span class="assign-comma">,</span>')}<span class="assign-unit">集</span></span>`;
+  }).join('<span class="assign-separator"> | </span>');
 }
+
 function renderActions(p){
   const s=String(p.custom_status||'');
   const btns=[];
