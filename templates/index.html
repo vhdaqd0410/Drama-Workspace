@@ -298,6 +298,25 @@ a{color:var(--blue);text-decoration:none}
 .toast.success{border-left-color:var(--green)}.toast.error{border-left-color:var(--red)}.toast.warning{border-left-color:var(--orange)}
 .toast-icon{font-size:18px}.toast-msg{flex:1;font-size:13px}.toast-close{color:var(--text-sec);cursor:pointer;font-size:16px}
 @keyframes slideIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:translateX(0)}}
+.fj-map-body{display:grid;grid-template-columns:clamp(112px,20%,170px) minmax(0,1fr);gap:14px}
+.fj-guide{font-size:12px;color:var(--text-sec);margin:10px 0}
+.fj-team,.fj-tiles{display:grid;align-content:start;gap:6px;max-height:440px;overflow:auto;padding:2px}
+.fj-tiles{grid-template-columns:repeat(auto-fill,minmax(58px,1fr))}
+#fjMap button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border);border-radius:9px;padding:6px;cursor:pointer}
+#fjMap button:hover{outline:2px solid #528aea;outline-offset:-2px}
+#fjMap .fj-team button{display:flex;align-items:center;justify-content:space-between;border-left:4px solid hsl(var(--h) 63% 55%);padding:10px;font-size:13px}
+#fjMap .taken{background:hsla(var(--h),70%,55%,.13);border-bottom:3px solid hsl(var(--h) 63% 55%)}
+#fjMap .mine,#fjMap [aria-pressed=true]{background:hsl(var(--h) 66% 39%);color:white}
+#fjMap .bad{background:#bd3646;color:white}
+.fj-tiles small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:11px;opacity:.84}
+.fj-tiles button{min-width:0;font-variant-numeric:tabular-nums}
+.fj-tiles button[class=""]{opacity:.68;border-style:dashed!important}
+.wb-person-card[role=button]{cursor:pointer}
+.wb-person-card[role=button]:is(:hover,:focus-visible){outline:2px solid #508be5}
+#personBreakdown{color:inherit;background:var(--card);border:1px solid var(--border);border-radius:18px;width:min(580px,90vw);padding:24px;margin:auto;max-height:76vh}
+#personBreakdown::backdrop{background:#101c344d;backdrop-filter:blur(3px)}
+#personBreakdown section{border-top:1px solid var(--border);padding:14px 0;overflow-wrap:anywhere}
+#personBreakdown p{margin:6px 0;color:var(--text-sec)}
 .fenji-wrap{display:grid;grid-template-columns:1fr 420px;gap:20px}
 .fj-top{display:flex;gap:14px}
 .fj-top .form-group{flex:1}
@@ -1726,7 +1745,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
         </div>
       </div>
 
-      <div class="fj-section-title">🎯 集数分配</div>
+      <div class="fj-section-title">集数分配　<button class="btn btn-sm btn-primary" id="fjGridBtn" onclick="fjView(true)">可视化</button> <button class="btn btn-sm" id="fjListBtn" onclick="fjView(false)">范围表</button></div>
       <div class="validation-box" id="fjValidation" role="status" style="display:none"></div>
       <div id="fjAdjustBar" style="display:none;margin:8px 0 10px;padding:10px 14px;background:linear-gradient(135deg,#fff7e6,#ffeccc);border:1px solid #f0b429;border-radius:8px;align-items:center;gap:12px;flex-wrap:wrap">
         <span style="font-size:13px;color:#8a5300">✏️ 正在调整 <b id="fjAdjustProj"></b> 的分集。改完后点右侧按钮替换并同步。</span>
@@ -1735,9 +1754,9 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
           <button class="btn btn-sm" style="background:#d97706;color:#fff;font-weight:bold" onclick="fjFinishAdjust()">✅ 完成调整（替换并同步到工作台）</button>
         </span>
       </div>
-      <div class="fj-table-head"><div style="width:40px">#</div><div>人员</div><div>集数范围</div><div style="width:90px">长度(集)</div><div style="width:140px;flex:0 0 140px">操作</div></div>
+      <div id="fjMap"></div><div id="fjClassic" hidden><div class="fj-table-head"><div style="width:40px">#</div><div>人员</div><div>集数范围</div><div style="width:90px">长度(集)</div><div style="width:140px;flex:0 0 140px">操作</div></div>
       <div id="fjTableEmpty" class="fj-empty">还没有分配任务。先选择剪辑师，再点「⚡ 一键分配」</div>
-      <div id="fjAllocBody"></div>
+      <div id="fjAllocBody"></div></div>
 
 
 
@@ -2409,10 +2428,10 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/wb-mobile.js?v=20261219work2"></script>
 <script src="/static/js/core.js?v=20261220compact2"></script>
 <script src="/static/js/project.js?v=20261219review2"></script>
-<script src="/static/js/tabs.js?v=20261219review2"></script>
+<script src="/static/js/tabs.js?v=20261221map"></script>
 <script src="/static/js/episode.js?v=20261220live1"></script>
 <script src="/static/js/fenji-init.js?v=20261219work2"></script>
-<script src="/static/js/fenji-assign.js?v=20261220live1"></script>
+<script src="/static/js/fenji-assign.js?v=20261221map"></script>
 <script src="/static/js/qa.js?v=20261219review2"></script>
 <script src="/static/js/team.js?v=20261219review2"></script>
 <script src="/static/js/deliverables.js?v=20261220live1"></script>

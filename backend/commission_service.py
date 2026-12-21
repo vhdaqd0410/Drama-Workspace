@@ -289,6 +289,7 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
         if len(str(month)) <= 2:
             month = year + "-" + str(month).zfill(2)
     roles, _rules, _groups = load_config(cfg_path, db=db)
+    details = defaultdict(list)
     # 逐月集数
     monthly = defaultdict(lambda: defaultdict(int))  # name -> month -> eps
     try:
@@ -310,9 +311,15 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
             continue
         if not isinstance(plan, dict):
             continue
+        by_editor = defaultdict(list)
         for _ep, ed in plan.items():
             if ed and str(ed).strip():
-                monthly[str(ed).strip()][pm] += 1
+                name = str(ed).strip()
+                monthly[name][pm] += 1
+                by_editor[name].append(str(_ep))
+        if month:
+            for name, episodes in by_editor.items():
+                details[name].append({"project": p.get("name") or "未命名项目", "episodes": episodes})
     # 汇总
     cards = []
     for name, by_month in monthly.items():
@@ -322,6 +329,7 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
             "name": name,
             "role": _normalize_role(roles.get(name, "二卡剪辑")),
             "annual_total": total,
+            "details": details[name],
             "month_count": len(by_month),
             "best_month": best_month,
             "best_eps": by_month.get(best_month, 0) if best_month else 0,

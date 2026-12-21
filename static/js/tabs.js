@@ -235,13 +235,38 @@ function renderPersonCards(panel,data,month){
   panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 按本月分集统计</span></div>
     <div class="person-grid">`+cards.map((c,i)=>{
       const eps=Number(c.annual_total)||0;
-      return `<article class="wb-sheet wb-person-card" style="--i:${Math.min(i,7)}">
+      return `<article role="button" tabindex="0" aria-haspopup="dialog" class="wb-sheet wb-person-card" style="--i:${Math.min(i,7)}">
         <div class="wb-tools"><b>${escHtml(c.name)}</b>${_roleBadge(c.role)}</div>
         <div class="wb-person-value"><strong>${eps}</strong> 集</div>
         <div class="wb-meter"><i style="width:${Math.max(0,eps/(max||1)*100)}%"></i></div>
-        <small class="wb-muted">本月最高 ${max} 集</small>
+        <small class="wb-muted">${(c.details||[]).length} 个项目　查看分集明细 →</small>
       </article>`;
     }).join('')+'</div>'+(cards.length?'':'<p class="wb-empty">本月暂无分集记录</p>');
+  panel.querySelectorAll('.wb-person-card').forEach((el,i)=>{
+    el.onclick=()=>openPersonBreakdown(cards[i],month);
+    el.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}
+    };
+  });
+}
+
+function openPersonBreakdown(card,month){
+  const dlg=document.createElement('dialog');
+  dlg.id='personBreakdown';
+  dlg.setAttribute('aria-labelledby','personTitle');
+  const rows=[...(card.details||[])].sort((a,b)=>b.episodes.length-a.episodes.length);
+  dlg.innerHTML='<button class="btn btn-sm" style="float:right">关闭</button>'+
+    '<h3 id="personTitle">'+escHtml(card.name)+' · 分集明细</h3><p>'+escHtml(month)+'　'+rows.length+' 个项目 · '+Number(card.annual_total)+' 集</p>'+
+    rows.map(row=>{
+      const nums=row.episodes.filter(v=>/^\d+$/.test(v)).map(Number);
+      const other=row.episodes.filter(v=>!/^\d+$/.test(v));
+      const ranges=[FenjiCore.numbersToRanges(nums),...other].filter(Boolean).join('、');
+      return '<section><b>'+escHtml(row.project)+'</b><p>'+row.episodes.length+' 集　·　'+escHtml(ranges)+'</p></section>';
+    }).join('');
+  dlg.querySelector('button').onclick=()=>dlg.close();
+  dlg.onclose=()=>dlg.remove();
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 let _commissionSort = {key:'commission',dir:-1};

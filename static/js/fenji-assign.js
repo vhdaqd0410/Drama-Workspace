@@ -476,6 +476,7 @@ function fjUpdateValidation(){
   const total = Number($('fjTotal').value);
   const result = FenjiCore.inspect(fjRanges,total);
   const {assign,missing,error,problems} = result;
+  if(document.getElementById('fjMap')) fjDrawMap(result,total);
   const box = $('fjValidation');
   const n = Object.keys(assign).length;
   const gaps = FenjiCore.numbersToRanges(missing);
@@ -1702,3 +1703,82 @@ function fjGetAssignList(checked=false){
 
 function escHtml(s){ return window.WB && WB.escHtml ? WB.escHtml(s) : String(s==null?'':s); }
 /* ============ QA Center ============ */
+
+
+let fjPicker='', fjAnchor=null, fjMapProject='', fjPage=0;
+function fjView(grid){
+  $('fjMap').hidden=!grid;
+  $('fjClassic').hidden=grid;
+  $('fjGridBtn').classList.toggle('btn-primary',grid);
+  $('fjListBtn').classList.toggle('btn-primary',!grid);
+  fjAnchor=null;
+  fjUpdateValidation();
+}
+function fjDrawMap(check,total){
+  const box=$('fjMap');
+  if(box.hidden) return;
+  const people=fjDisplayList(), project=$('fjProject').value;
+  if(project!==fjMapProject || !people.includes(fjPicker)){
+    fjPicker=people[0]||''; fjAnchor=null; fjMapProject=project; fjPage=0;
+  }
+  if(!people.length || !Number.isInteger(total) || total<1 || total>100000){
+    box.textContent=people.length?'请填写有效总集数':'先在上方选择剪辑师或套用人员模板';
+    return;
+  }
+  const hue=i=>(211+i*137)%360;
+  const start=Math.min(fjPage,Math.floor((total-1)/200)*200);
+  fjPage=start;
+  const tiles=[];
+  for(let n=start+1;n<=Math.min(total,start+200);n++){
+    const owner=check.assign[n], conflict=check.conflicts.get(n);
+    const label=conflict?'重复':owner||'空缺';
+    const cls=conflict?'bad':owner===fjPicker?'mine':owner?'taken':'';
+    tiles.push('<button class="'+cls+'" style="--h:'+hue(people.indexOf(owner))+'" data-ep="'+n+'" title="'+
+      escHtml(conflict?[...conflict].join('、'):label)+'"><b>'+n+'</b><small>'+escHtml(label)+'</small></button>');
+  }
+  const pos=box.querySelector('.fj-tiles')?.scrollTop||0;
+  const left=box.querySelector('.fj-team')?.scrollTop||0;
+  box.innerHTML='<div class="fj-guide">选择左侧人员，点击集号分配或取消 · Shift 连选 · 红色为重复</div>'+
+    '<div class="fj-map-body"><div class="fj-team">'+people.map((p,i)=>
+    '<button data-who="'+i+'" style="--h:'+hue(i)+'" aria-pressed="'+(fjPicker===p)+'"><span>'+escHtml(p)+'</span><b>'+new Set(fjParseRange(fjRanges[p])).size+'</b></button>').join('')+
+    '</div><div class="fj-tiles">'+tiles.join('')+'</div></div>'+
+    (total>200?'<button class="btn btn-sm" data-page="-200">上一页</button> '+(start+1)+'–'+Math.min(total,start+200)+' <button class="btn btn-sm" data-page="200">下一页</button>':'');
+  box.querySelector('.fj-tiles').scrollTop=pos;
+  box.querySelector('.fj-team').scrollTop=left;
+  box.onclick=e=>{
+    const btn=e.target.closest('button');
+    if(!btn)return;
+    const {who,ep,page}=btn.dataset;
+    if(who!=null){fjPicker=people[who];fjAnchor=null;fjUpdateValidation();}
+    if(page){fjPage=Math.max(0,start+Number(page));box.querySelector('.fj-tiles').scrollTop=0;fjUpdateValidation();}
+    if(ep)fjPickEpisode(Number(ep),e.shiftKey);
+  };
+}
+function fjPickEpisode(n,shift){
+  const total=Number($('fjTotal').value), stamp=fjStamp();
+  if(!fjPicker || !fjDisplayList().includes(fjPicker) || n<1 || n>total)return;
+  const from=shift && fjAnchor?.stamp===stamp ? fjAnchor.n : n;
+  const lo=Math.min(from,n), hi=Math.max(from,n);
+  const rows=Object.entries(fjRanges).map(([p,v])=>[p,FenjiCore.parseSegments(v)]);
+  if(rows.some(([,r])=>r.invalid.length || r.nums.some(k=>k>total))){
+    fjView(false);return toast('请先在范围表修正格式或越界集数','warning');
+  }
+  const check=FenjiCore.inspect(fjRanges,total);
+  const clear=!shift && check.assign[n]===fjPicker && !check.conflicts.has(n);
+  const next={...fjRanges}, transfers=[];
+  for(const [p,r] of rows){
+    const hits=r.nums.filter(k=>k>=lo && k<=hi);
+    if(!hits.length)continue;
+    if(p!==fjPicker)transfers.push(p+'：'+FenjiCore.numbersToRanges([...new Set(hits)]));
+    next[p]=FenjiCore.numbersToRanges(r.nums.filter(k=>k<lo || k>hi));
+  }
+  if(transfers.length && !confirm('将以下集数转给 '+fjPicker+'？\n'+transfers.join('\n')))return;
+  if(!clear){
+    const nums=fjParseRange(next[fjPicker]);
+    for(let k=lo;k<=hi;k++)nums.push(k);
+    next[fjPicker]=FenjiCore.numbersToRanges(nums);
+  }
+  fjRemember(); fjRanges=next;
+  fjAnchor={stamp:fjStamp(),n};
+  fjRenderTable(); fjSaveSession();
+}
