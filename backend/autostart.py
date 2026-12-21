@@ -26,12 +26,12 @@ def _autostart_command():
     for name in _LAUNCHERS:
         p = os.path.join(_BASE, name)
         if os.path.isfile(p) and p.lower().endswith(".vbs"):
-            return f'wscript.exe "{p}"'
+            return f'wscript.exe "{p}" --autostart' if name == "start_desktop.vbs" else f'wscript.exe "{p}"'
         if os.path.isfile(p) and p.lower().endswith(".bat"):
             return f'cmd /c ""{p}""'
     main_py = os.path.join(_BASE, "main_desktop.py")
     if os.path.isfile(main_py):
-        return f'pythonw "{main_py}"'
+        return f'pythonw "{main_py}" --autostart'
     return None
 
 

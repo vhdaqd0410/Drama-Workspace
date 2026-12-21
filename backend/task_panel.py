@@ -1,4 +1,7 @@
 """任务浮窗的共享绘制，主面板和图标悬停使用同一布局。"""
+import time
+
+
 COLORS={"deliver":"#77b8ff","delivery":"#77b8ff","qa":"#f4c579","sync":"#64d4ba","upload":"#bda3f6","edit":"#7fa8c9","watch":"#7fa8c9"}
 BG="#151c27"
 INK="#edf3fc"
@@ -58,3 +61,63 @@ def task_row(cv,width,y,task):
     cv.create_line(x0,y+72,x1,y+72,fill="#354155",width=3,capstyle="round")
     bar=cv.create_line(x0,y+72,x0+max(1,(x1-x0)*pct/100),y+72,fill=color,width=3,capstyle="round")
     return bar,ring,x0,x1,y+72,pct
+
+
+class FlyoutMotion:
+    """Tk 主循环内可反向的悬停过渡。进度更新只调整目标位置，不重播动画。"""
+
+    def __init__(self, tip):
+        self.tip = tip
+        self.job = None
+        self.opening = False
+        self.level = 0.0
+        self.bounds = None
+
+    def show(self, width, height, x, y, direction):
+        self.bounds = width, height, x, y, direction
+        if self.opening:
+            self._paint()
+            return
+        self._move(True)
+
+    def hide(self):
+        if self.opening:
+            self._move(False)
+
+    def cancel(self):
+        if self.job is not None:
+            self.tip.after_cancel(self.job)
+            self.job = None
+
+    def _paint(self):
+        width, height, x, y, direction = self.bounds
+        # 从图标一侧滑入，末段轻微回弹。透明度始终在合法范围内。
+        level = self.level
+        offset = (1 - level) * (1 - 2.05 * level)
+        px = max(0, x - direction * round(12 * offset))
+        py = max(0, y + round(7 * offset))
+        self.tip.geometry(f"{width}x{height}+{px}+{py}")
+        self.tip.attributes("-alpha", level)
+
+    def _move(self, opening):
+        self.cancel()
+        self.opening = opening
+        start, end = self.level, float(opening)
+        begin = time.monotonic()
+        duration = (0.19 if opening else 0.12) * max(0.35, abs(end - start))
+
+        def frame():
+            self.job = None
+            t = min(1.0, (time.monotonic() - begin) / duration)
+            eased = 1 - (1 - t) ** 2 if opening else t * t
+            self.level = start + (end - start) * eased
+            self._paint()
+            if t < 1:
+                self.job = self.tip.after(15, frame)
+            elif not opening:
+                self.tip.withdraw()
+
+        frame()
+        if opening:
+            self.tip.deiconify()
+            self.tip.lift()

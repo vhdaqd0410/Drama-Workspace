@@ -1186,15 +1186,8 @@ def _tray_sync_delivery(icon=None, item=None):
 # 启动设置（开机自启关联）：读取 min_to_tray / auto_scan 并应用
 # ============================================================
 def _api_secret():
-    """从 backend/config.yaml 读取 api_secret（用于本机 HTTP 鉴权）。"""
-    try:
-        import yaml as _y
-        cfg_path = os.path.join(BASE_DIR, "backend", "config.yaml")
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = _y.safe_load(f) or {}
-        return (cfg.get("web", {}) or {}).get("api_secret", "") or ""
-    except Exception:
-        return ""
+    """和同进程鉴权网关共用启动时加载的值，轮询线程不再打开、解析配置文件。"""
+    return getattr(sys.modules.get("backend.app"), "_API_SECRET", "") or ""
 
 
 def _read_startup_settings():
@@ -1249,15 +1242,10 @@ def _apply_startup_settings():
             print(f"[startup] 剪辑师视图预热失败: {e}")
     if os.environ.pop("DRAMA_CODE_UPDATE", "") != "1":
         threading.Thread(target=_warm_editor, daemon=True).start()
-    # 最小化到托盘：仅开机自启时执行（延迟到窗口创建完成后）
+    # 在创建窗口前确定可见性，禁止延时回调隐藏用户刚唤起的窗口。
     if min_tray and _is_autostart:
-        def _min():
-            time.sleep(2)
-            _hide_window()  # 内部按可见性变化触发节流菜单刷新
-            print("[startup] 已按设置最小化到托盘（开机自启）")
-        threading.Thread(target=_min, daemon=True).start()
-    elif min_tray:
-        print("[startup] 本次为手动启动/重启，保持窗口显示（不隐藏到托盘）")
+        return True
+    return False
 
 
 # ============================================================
@@ -1816,6 +1804,7 @@ def _truncate(text, n):
 
 def _hide_task_card():
     _task_hidden[0] = True
+    _hide_detail_tip()
     w = _task_win.get("win")
     if w is not None:
         try:
@@ -1872,10 +1861,15 @@ def _fetch_detail_async(project):
 
 
 def _hide_detail_tip():
-    """卡内展开方案下不再需要独立浮层，保留空实现供旧调用点使用。"""
+    """切换形态或清空任务时，释放浮层与尚未完成的动画。"""
     tip = _task_win.get("hover_tip")
     if tip is not None:
         try:
+            if hasattr(tip, "motion"):
+                _cancel_flyout_hide(tip.master)
+                tip.motion.cancel()
+                _task_win["flyout_pinned"] = False
+                _task_win["hover_proj"] = None
             tip.destroy()
         except Exception:
             pass
@@ -2050,38 +2044,34 @@ def _mini_flyout_side():
         return "left"
 
 
-def _schedule_flyout_hide(root, ms=2000):
-    """安排列表在 ms 毫秒后自动收起（重复调用会重置计时）。"""
-    try:
-        _tm = _task_win.get("flyout_timer")
-        if _tm is not None:
-            try:
-                root.after_cancel(_tm)
-            except Exception:
-                pass
+def _cancel_flyout_hide(root):
+    timer = _task_win.pop("flyout_timer", None)
+    if timer is not None:
+        root.after_cancel(timer)
 
-        def _do():
-            _task_win["flyout_timer"] = None
-            _task_win["flyout_pinned"] = False
-            _hide_mini_flyout()
 
-        _task_win["flyout_timer"] = root.after(int(ms), _do)
-    except Exception:
-        pass
+def _schedule_flyout_hide(root, ms=180):
+    """仅在离开图标或列表时计时，留出跨越间隙的时间。"""
+    _cancel_flyout_hide(root)
+
+    def close():
+        _task_win.pop("flyout_timer", None)
+        _hide_mini_flyout()
+
+    _task_win["flyout_timer"] = root.after(ms, close)
 
 
 def _hide_mini_flyout():
-    """收起最小化悬停列表。"""
     tip = _task_win.get("hover_tip")
+    _task_win["flyout_pinned"] = False
+    _task_win["hover_proj"] = None
     if tip is not None:
-        try:
-            tip.withdraw()
-        except Exception:
-            pass
+        _cancel_flyout_hide(tip.master)
+        tip.motion.hide()
 
 
 def _show_mini_flyout(root, pin=False):
-    """最小化悬停/右键：在图标旁弹出任务列表；pin=True 时常驻并可点击跳转。"""
+    """悬停时展示任务列表。重绘时复用窗口、事件绑定和动画。"""
     import tkinter as tk
 
     items = _task_win.get("tasks") or []
@@ -2102,8 +2092,15 @@ def _show_mini_flyout(root, pin=False):
             tip.attributes("-transparentcolor", TR)
         except Exception:
             pass
+        from task_panel import FlyoutMotion
+        tip.withdraw()
+        tip.motion = FlyoutMotion(tip)
         cv0 = tk.Canvas(tip, bg=TR, highlightthickness=0)
         cv0.pack()
+        cv0.bind("<Enter>", lambda e: _mini_hover(root, True))
+        cv0.bind("<Leave>", lambda e: _mini_hover(root, False))
+        cv0.bind("<Button-1>", lambda e: cv0.row_click(e))
+        cv0.bind("<Motion>", lambda e: cv0.row_motion(e))
         tip._cv = cv0
         _task_win["hover_tip"] = tip
 
@@ -2134,27 +2131,9 @@ def _show_mini_flyout(root, pin=False):
         try:
             for _it in items:
                 _fetch_detail_async(_it.get("project") or "")
-            # 列表内反馈：标题短暂变成“已刷新 N 个项目”
-            _task_win["flyout_hint"] = "已刷新 %d 个项目" % len(items)
-            _show_mini_flyout(root, pin=True)
-
-            def _clear():
-                _task_win["flyout_hint"] = ""
-                try:
-                    _show_mini_flyout(root, pin=True)
-                except Exception:
-                    pass
-            try:
-                tip.after(2000, _clear)
-            except Exception:
-                pass
+            # 异步详情返回后由任务队列重绘，不能延时重新唤起已收起的浮层。
         except Exception as e:
             print(f"[tasks] 列表刷新失败: {e}")
-
-    try:
-        cv.tag_bind("__rf__", "<Button-1>", _flyout_refresh)
-    except Exception:
-        pass
 
     _cur = PAD + 64
     for i,it in enumerate(items):
@@ -2203,6 +2182,8 @@ def _show_mini_flyout(root, pin=False):
         return -1
 
     def _row_click(_e):
+        if not _task_win.get("flyout_pinned"):
+            return
         # 右上角刷新按钮
         if _e.y <= 64 and _e.x >= W - PAD - 34:
             _flyout_refresh(_e)
@@ -2210,18 +2191,12 @@ def _show_mini_flyout(root, pin=False):
         _idx = _row_at_fly(_e.y)
         if 0 <= _idx < len(items):
             _proj = items[_idx].get("project") or ""
-            _task_win["flyout_pinned"] = False
-            _t2 = _task_win.get("flyout_timer")
-            if _t2 is not None:
-                try:
-                    tip.after_cancel(_t2)
-                except Exception:
-                    pass
-                _task_win["flyout_timer"] = None
             _hide_mini_flyout()
             if _proj:
                 _jump_to_project(_proj)
     def _fly_motion(e):
+        if not _task_win.get("flyout_pinned"):
+            return
         try:
             _idx = _row_at_fly(e.y)
             _nm = items[_idx].get("project") if 0 <= _idx < len(items) else None
@@ -2234,43 +2209,31 @@ def _show_mini_flyout(root, pin=False):
                 if _tm2.time() - _ts2.get(_nm, 0) > 10:
                     _ts2[_nm] = _tm2.time()
                     _fetch_detail_async(_nm)
-                _schedule_flyout_hide(root, 6000)   # 悬停时延长，别中途收起
             _show_mini_flyout(root, pin=True)
         except Exception:
             pass
 
-    try:
-        cv.bind("<Button-1>", _row_click)
-        cv.bind("<Motion>", _fly_motion)
-    except Exception:
-        pass
-
-    try:
-        tip.update_idletasks()
-        wx, wy, ww = win.winfo_x(), win.winfo_y(), win.winfo_width()
-        sw = tip.winfo_screenwidth()
-        if (wx + ww / 2.0) > (sw / 2.0):
-            tx = max(8, wx - W - 10)
-        else:
-            tx = min(sw - W - 8, wx + ww + 10)
-        ty = max(8, wy - H // 3)
-        tip.geometry("%dx%d+%d+%d" % (W, H, tx, ty))
-        tip.deiconify()
-        tip.lift()
-    except Exception as e:
-        print(f"[tasks] 悬停列表定位失败: {e}")
+    cv.row_click = _row_click
+    cv.row_motion = _fly_motion
+    wx, wy, ww = win.winfo_x(), win.winfo_y(), win.winfo_width()
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    direction = -1 if _mini_flyout_side() == "left" else 1
+    tx = wx - W - 8 if direction < 0 else wx + ww + 8
+    tx = max(8, min(sw - W - 8, tx))
+    ty = max(8, min(sh - H - 48, wy - H // 3))
+    tip.motion.show(W, H, tx, ty, direction)
 
 
 def _mini_hover(root, entering):
-    """最小化时悬停弹出任务列表（图标保留）；双击才永久展开。"""
-    if _task_win.get("mini_pinned"):
+    """鼠标在图标和浮层之间移动时保持打开，离开后快速收回。"""
+    if not _task_win.get("mini") or _task_win.get("mini_pinned"):
         return
     if entering:
-        _show_mini_flyout(root, pin=True)
-        _schedule_flyout_hide(root, 2000)
-    else:
-        # 离开不立即收，留给 2 秒定时器（期间仍可点击项目）
-        _schedule_flyout_hide(root, 2000)
+        _cancel_flyout_hide(root)
+        if not _task_win.get("flyout_pinned"):
+            _show_mini_flyout(root, pin=True)
+    elif _task_win.get("flyout_pinned"):
+        _schedule_flyout_hide(root)
 
 
 def _render_mini(root):
@@ -2322,22 +2285,6 @@ def _render_mini(root):
     except Exception:
         pass
 
-    # 悬停弹出列表（图标保留）/ 双击永久展开
-    try:
-        cv.bind("<Enter>", lambda e: _mini_hover(root, True))
-        cv.bind("<Leave>", lambda e: _mini_hover(root, False))
-        cv.bind("<Double-Button-1>", lambda e: _expand_from_mini(root, pin=True))
-        # 右键：沿用主卡那份菜单（置顶/穿透/透明度/最小化/刷新/隐藏）
-        def _mini_menu(e):
-            try:
-                _task_win["build_menu"]()
-                _task_win["menu"].tk_popup(e.x_root, e.y_root)
-            except Exception as _me:
-                print(f"[tasks] 最小化菜单失败: {_me}")
-        cv.bind("<Button-3>", _mini_menu)
-    except Exception:
-        pass
-
 
 def _update_task_widget(root, tasks):
     """刷新悬浮任务卡；无任务时隐藏。"""
@@ -2348,14 +2295,12 @@ def _update_task_widget(root, tasks):
         # 最小化但鼠标悬停时临时展开（离开收回）；mini_pinned=True 表示双击固定展开
         _render_mini(root)
         tip=_task_win.get("hover_tip")
-        if tip is not None:
-            try:
-                if tip.state()!="withdrawn":
-                    _show_mini_flyout(root,pin=_task_win.get("flyout_pinned",False))
-            except Exception:
-                pass
+        if tip is not None and _task_win.get("flyout_pinned"):
+            _show_mini_flyout(root, pin=True)
         return
 
+    if _task_win.get("hover_tip") is not None:
+        _hide_detail_tip()
     win = _task_win["win"]
     if not tasks:
         if win is not None:
@@ -2363,7 +2308,6 @@ def _update_task_widget(root, tasks):
                 win.withdraw()
             except Exception:
                 pass
-        _hide_detail_tip()
         return
 
     W = int(_task_win.get("width") or 400)
@@ -2503,6 +2447,8 @@ def _update_task_widget(root, tasks):
             return -1
 
         def _motion(e):
+            if _task_win.get("mini"):
+                return
             try:
                 # 标题栏图标悬停提示
                 _ix0 = W - PAD - 24 * 3 - 8
@@ -2537,22 +2483,27 @@ def _update_task_widget(root, tasks):
                 pass
 
         def _leave(_e=None):
+            if _task_win.get("mini"):
+                _mini_hover(root, False)
+                return
             _hide_detail_tip()
             _task_win["hover_proj"] = None
 
         cv.bind("<Motion>", _motion)
+        cv.bind("<Enter>", lambda e: _mini_hover(root, True))
         cv.bind("<Leave>", _leave)
+        cv.bind("<Double-Button-1>", lambda e: _expand_from_mini(root, pin=True)
+                if _task_win.get("mini") else None)
 
     cv = _task_win["canvas"]
 
     # 首次显示默认用图标形态：先正常渲染建立窗口，随后自动转成图标
     if not _task_win.get("started_mini"):
         _task_win["started_mini"] = True
-        _task_win["mini"] = True
-        try:
-            root.after(400, lambda: _render_mini(root))
-        except Exception:
-            pass
+        if not _task_win.get("mini_pinned"):
+            _task_win["mini"] = True
+            root.after(400, lambda: _render_mini(root) if _task_win.get("mini")
+                       and _task_win.get("tasks") and not _task_hidden[0] else None)
 
     # ---- 右键菜单（只建一次）----
     if not _task_win.get("menu_ready"):
@@ -4901,6 +4852,14 @@ def _run_server():
 # 主流程
 # ============================================================
 def _main():
+    # 独立文件描述符保留到进程结束，避免 desktop.log 轮转后写入失效。
+    try:
+        import faulthandler
+        fault_log = open(os.path.join(BASE_DIR, "desktop-fault.log"), "a", encoding="utf-8")
+        print(f"=== {datetime.now().isoformat()} pid={os.getpid()} ===", file=fault_log, flush=True)
+        faulthandler.enable(file=fault_log, all_threads=False)
+    except (OSError, RuntimeError) as exc:
+        print(f"[startup] 无法记录原生异常堆栈: {exc}")
     import webview
 
     # 1. Flask daemon
@@ -4979,10 +4938,17 @@ def _main():
         print(f"[hotkey] 全局热键启动失败: {e}")
 
     # 4. WebView 窗口（主线程阻塞）
+    try:
+        start_hidden = _apply_startup_settings()
+    except Exception as e:
+        print(f"[startup] 应用启动设置异常: {e}")
+        start_hidden = False
+    _window_visible[0] = not start_hidden
     window = webview.create_window(
         title=APP_TITLE,
         url=f"http://127.0.0.1:{_SERVER_PORT}/",
         width=1400, height=900,
+        hidden=start_hidden,
         min_size=(1100, 700),
         text_select=True,
         resizable=True,
@@ -5002,12 +4968,6 @@ def _main():
         print("[fm] 上传完成提醒已就绪")
     except Exception as e:
         print(f"[fm] 上传完成提醒注册失败: {e}")
-
-    # 应用启动设置（最小化到托盘 / 自动扫描）
-    try:
-        _apply_startup_settings()
-    except Exception as e:
-        print(f"[startup] 应用启动设置异常: {e}")
 
     # 关闭按钮 → 隐藏到托盘而非退出
     def _on_closing():

@@ -3,5 +3,9 @@
 Dim ws, appDir, cmd
 Set ws = CreateObject("WScript.Shell")
 appDir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
-cmd = "pythonw """ & appDir & "\main_desktop.py"" --autostart"
-ws.Run cmd, 0, False
+ws.CurrentDirectory = appDir
+cmd = "pythonw """ & appDir & "\main_desktop.py"""
+If WScript.Arguments.Count = 1 Then
+    If WScript.Arguments(0) = "--autostart" Then cmd = cmd & " --autostart"
+End If
+ws.Run cmd, 1, False
