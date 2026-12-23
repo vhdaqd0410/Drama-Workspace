@@ -4143,8 +4143,10 @@ def _register_quit_api(flask_app):
                 from backend.app import sync_engine as _se_live
             except Exception:
                 _se_live = None
+            voided = _se_live.db.voided_names() if _se_live else set()
+            monitored -= voided
             for _nm, _info in live.items():
-                if _nm in running_names:
+                if _nm in voided or _nm in running_names:
                     continue
                 _is_mon = _nm in monitored
                 _is_edit = _info.get("custom_status") == "剪辑中"

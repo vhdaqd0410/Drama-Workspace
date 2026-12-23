@@ -132,6 +132,9 @@ class Database:
     def init_db(self):
         with self.get_conn() as conn:
             c = conn.cursor()
+            c.execute("""CREATE TABLE IF NOT EXISTS voided_projects (
+                name TEXT PRIMARY KEY, snapshot TEXT NOT NULL,
+                voided_at TEXT DEFAULT (datetime('now','localtime')))""")
             c.execute("""CREATE TABLE IF NOT EXISTS projects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT UNIQUE NOT NULL,
@@ -481,7 +484,8 @@ class Database:
                 """INSERT INTO projects
                    (name, production_path, group_path, source_root, department,
                     is_special, special_config)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   SELECT ?, ?, ?, ?, ?, ?, ?
+                   WHERE NOT EXISTS (SELECT 1 FROM voided_projects WHERE name=?)
                    ON CONFLICT(name) DO UPDATE SET
                         production_path=excluded.production_path,
                         group_path=excluded.group_path,
@@ -490,7 +494,7 @@ class Database:
                         is_special=excluded.is_special,
                         special_config=excluded.special_config""",
                  (name, production_path, group_path, source_root, department,
-                  is_special, sc),
+                  is_special, sc, name),
             )
         _notify_projects_changed()
 
@@ -1051,7 +1055,43 @@ class Database:
 
     # ==================== 忽略/软删除项目（扫描时跳过） ====================
 
+    def voided_names(self):
+        with self.get_conn() as conn:
+            return {r[0] for r in conn.execute("SELECT name FROM voided_projects")}
+
+    def set_project_void(self, name, restore=False):
+        """在有效项目和作废清单间原子移动完整记录，不操作目录。"""
+        with self.get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if restore:
+                saved = conn.execute("SELECT snapshot FROM voided_projects WHERE name=?", (name,)).fetchone()
+                if not saved:
+                    raise ValueError("项目未作废或已恢复")
+                row = json.loads(saved[0])
+                columns = [r[1] for r in conn.execute("PRAGMA table_info(projects)") if r[1] in row]
+                if set(columns) != set(row) or row.get("name") != name:
+                    raise ValueError("项目字段不匹配，已保留原始记录")
+                fields = ",".join('"'+k+'"' for k in columns)
+                marks = ",".join("?" for k in columns)
+                conn.execute(f"INSERT INTO projects ({fields}) VALUES ({marks})", [row[k] for k in columns])
+                conn.execute("DELETE FROM voided_projects WHERE name=?", (name,))
+            else:
+                row = conn.execute("SELECT * FROM projects WHERE name=?", (name,)).fetchone()
+                if not row:
+                    raise ValueError("项目不存在或已作废")
+                if row["sync_status"] == "syncing":
+                    raise ValueError("项目正在同步，请稍后操作")
+                conn.execute("INSERT INTO voided_projects(name,snapshot) VALUES (?,?)",
+                             (name, json.dumps(dict(row), ensure_ascii=False)))
+                conn.execute("DELETE FROM projects WHERE name=?", (name,))
+            conn.execute("INSERT INTO audit_logs(project_name,action,detail) VALUES (?,?,?)",
+                         (name, "恢复作废项目" if restore else "作废项目", "含分集和工作量，保留文件"))
+        _notify_projects_changed()
+
     def get_ignored_projects(self):
+        return list(dict.fromkeys(self._ignored_only() + sorted(self.voided_names())))
+
+    def _ignored_only(self):
         """返回被忽略（软删除）的项目名列表。"""
         raw = self.get_setting("ignored_projects", "[]")
         try:
@@ -1062,14 +1102,14 @@ class Database:
 
     def add_ignored_project(self, name):
         """把项目加入忽略列表（扫描时跳过）。"""
-        ignored = self.get_ignored_projects()
+        ignored = self._ignored_only()
         if name not in ignored:
             ignored.append(name)
             self.set_setting("ignored_projects", ignored)
 
     def remove_ignored_project(self, name):
         """从忽略列表移除（恢复项目）。"""
-        ignored = [n for n in self.get_ignored_projects() if n != name]
+        ignored = [n for n in self._ignored_only() if n != name]
         self.set_setting("ignored_projects", ignored)
 
     # ==================== 项目待办事项 ====================
@@ -1077,7 +1117,7 @@ class Database:
         try:
             with self.get_conn() as conn:
                 rows = conn.execute(
-                    "SELECT * FROM project_todos WHERE project_name=? ORDER BY done ASC, priority DESC, id DESC",
+                    "SELECT * FROM project_todos WHERE project_name=? AND project_name NOT IN (SELECT name FROM voided_projects) ORDER BY done ASC, priority DESC, id DESC",
                     (project_name,)).fetchall()
                 return [dict(r) for r in rows]
         except Exception:
@@ -1090,7 +1130,7 @@ class Database:
             with self.get_conn() as conn:
                 sql = ("SELECT t.*, p.custom_status AS status "
                        "FROM project_todos t LEFT JOIN projects p ON p.name=t.project_name ")
-                conds = []
+                conds = ["NOT EXISTS (SELECT 1 FROM voided_projects v WHERE v.name=t.project_name)"]
                 args = []
                 if not include_done:
                     conds.append("t.done=0")

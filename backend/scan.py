@@ -624,7 +624,7 @@ class ScanMixin:
 
         # 同一轮只枚举一次归档目录。路径仅供读取，不在看板刷新时改写项目记录。
         group_completed = []
-        archived = {n: os.path.join(completed_root, n) for n in completed_names}
+        archived = {n: os.path.join(completed_root, n) for n in completed_names if n not in ignored_names}
         previous = getattr(self, "_archived_read_paths", None)
         current = {n: p for n, p in archived.items() if n not in group_names}
         self._archived_read_paths = current

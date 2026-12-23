@@ -143,6 +143,7 @@ async function openProjectDetail(name){
         ${p.production_path?`<button onclick="openFolder('production','${jsq(p.name)}')" class="secondary">📁 打开制作文件夹</button>`:''}
         <button onclick="closeDeliverablesModal();openFenjiFor('${jsq(p.name)}')" class="secondary">📑 管理分集</button>
         <button onclick="closeDeliverablesModal();qaStartFor('${jsq(p.name)}')" class="secondary">🔍 开始质检</button>
+        <button onclick="voidProject('${jsq(p.name)}')" class="secondary" style="color:var(--orange);border-color:var(--orange)" title="撤销全员分集，保留文件，可恢复">作废项目</button>
         <button onclick="deleteProject('${jsq(p.name)}')" class="secondary" style="color:var(--red);border-color:var(--red)" title="删除项目（不再统计集数）">🗑️ 删除项目</button>
       </div>
     `;
@@ -1134,3 +1135,17 @@ function savePastedEpisodes(){
   toast('已填入分集草稿，核对后可同步','info');
 }
 
+
+async function voidProject(name){
+  const message='确认作废「'+name+'」？\n\n所有人的分集将从任务和绩效中移除，扫描不会重新加入。保留 NAS 文件和原分集，可在设置的「作废与已忽略项目」中恢复。';
+  if(!await showConfirm(message,'作废项目','确认作废','取消'))return;
+  try{
+    const r=await api('POST','/api/project/'+encodeURIComponent(name)+'/void',{name});
+    if(!r?.ok)return toast(r?.message||'作废失败','error');
+    closeDeliverablesModal();
+    if(document.getElementById('fjProject')?.value===name)fjResetAfterSync();
+    toast(r.message,'success');
+    loadProjects();
+    if(typeof loadFenjiProjects==='function')loadFenjiProjects();
+  }catch(e){toast(e.message,'error');}
+}

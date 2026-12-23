@@ -1765,14 +1765,12 @@ function fjPickEpisode(n,shift){
   }
   const check=FenjiCore.inspect(fjRanges,total);
   const clear=!shift && check.assign[n]===fjPicker && !check.conflicts.has(n);
-  const next={...fjRanges}, transfers=[];
+  const next={...fjRanges};
   for(const [p,r] of rows){
     const hits=r.nums.filter(k=>k>=lo && k<=hi);
     if(!hits.length)continue;
-    if(p!==fjPicker)transfers.push(p+'：'+FenjiCore.numbersToRanges([...new Set(hits)]));
     next[p]=FenjiCore.numbersToRanges(r.nums.filter(k=>k<lo || k>hi));
   }
-  if(transfers.length && !confirm('将以下集数转给 '+fjPicker+'？\n'+transfers.join('\n')))return;
   if(!clear){
     const nums=fjParseRange(next[fjPicker]);
     for(let k=lo;k<=hi;k++)nums.push(k);

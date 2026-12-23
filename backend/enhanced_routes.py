@@ -200,6 +200,21 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             return jsonify({"ok": False, "message": str(e)}), 500
         return jsonify({"ok": True, "project": name})
 
+    @app.route("/api/project/<path:project_name>/void", methods=["POST"])
+    def void_project(project_name):
+        from task_status import live_tasks
+        if (request.get_json(silent=True) or {}).get("name") != project_name:
+            return jsonify(ok=False, message="项目名称不匹配"), 400
+        if any(t["project"] == project_name for t in live_tasks(sync_engine, qa_engine)):
+            return jsonify(ok=False, message="项目有正在执行的任务，请结束后再作废"), 409
+        try:
+            db.set_project_void(project_name)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 409
+        if sync_engine:
+            sync_engine.invalidate_projects_cache()
+        return jsonify(ok=True, message="已作废，所有分集已退出绩效统计")
+
     @app.route("/api/project/<path:project_name>", methods=["DELETE"])
     def api_project_delete(project_name):
         """删除项目。body 可选 { mode: "soft"|"hard" }。
@@ -266,6 +281,11 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """
         try:
             was_ignored = project_name in (db.get_ignored_projects() or [])
+            if project_name in db.voided_names():
+                db.set_project_void(project_name, restore=True)
+                if sync_engine:
+                    sync_engine.invalidate_projects_cache()
+                return jsonify(ok=True, message="项目与原分集已恢复，重新计入绩效")
             db.remove_ignored_project(project_name)
             # 让项目列表缓存立即失效，刷新即可看到
             try:
@@ -284,9 +304,13 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """列出当前被忽略（软删除）的项目名，供前端展示与恢复。"""
         try:
             names = db.get_ignored_projects()
+            voided = db.voided_names()
             group_root = (sync_engine.nas.get("group_root") or "") if sync_engine else ""
             items = []
             for n in names:
+                if n in voided:
+                    items.append({"name": n, "voided": True})
+                    continue
                 exists = False
                 try:
                     if group_root:
