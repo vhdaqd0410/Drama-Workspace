@@ -600,15 +600,16 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                         "last_time": str(r.get("started_at") or ""),
                     })
 
-            # 运行中任务
-            running = [r for r in runs if r.get("status") in ("running", "pending")]
-            active_names = [r.get("project_name") for r in running]
+            # 闪退留下的 running 记录只保留为历史，不能冒充当前进程的活动任务。
+            active_names = {name for name in by_project if qa_engine and qa_engine.is_running(name)}
 
             # 按状态归类项目
             by_status = {"pass": [], "warn": [], "fail": [], "running": []}
             for name, item in by_project.items():
                 if name in active_names:
                     by_status["running"].append(item)
+                elif not item["last_time"]:
+                    continue  # 没有完成记录的中断任务也不算通过
                 elif item["last_fail"] > 0:
                     by_status["fail"].append(item)
                 elif item["last_warn"] > 0:

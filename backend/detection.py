@@ -170,18 +170,26 @@ def detect_ending_black_frames(video_path, duration, check_seconds=END_CHECK_SEC
         return []
 
 
+_IN_VIDEO_WORKER = False
+
+
 def _extract_frame_opencv(video_path, timestamp, want_rgb=False):
     """OpenCV VideoCapture 帧提取：单次打开容器 + seek + 读帧。
     失败返回 None（调用方应 fallback 到 ffmpeg）。
     相比 subprocess ffmpeg：省掉进程创建 + 容器重开，从 ~200ms/帧 → ~5ms/帧。
     """
+    # 原生视频解码只能在单集子进程内运行。预览等主进程调用走外部 FFmpeg。
+    if not _IN_VIDEO_WORKER:
+        return None
     try:
         cap = cv2.VideoCapture(str(video_path))
-        if not cap.isOpened():
-            return None
-        cap.set(cv2.CAP_PROP_POS_MSEC, float(timestamp) * 1000.0)
-        ret, frame = cap.read()
-        cap.release()
+        try:
+            if not cap.isOpened():
+                return None
+            cap.set(cv2.CAP_PROP_POS_MSEC, float(timestamp) * 1000.0)
+            ret, frame = cap.read()
+        finally:
+            cap.release()
         if not ret or frame is None or frame.size == 0:
             return None
         if want_rgb:
@@ -217,7 +225,7 @@ def extract_gray_frame(video_path, timestamp, width, height, crop_y=None, crop_h
                 capture_output=True, timeout=30, creationflags=SUBPROCESS_FLAGS
             )
             expected = width * height
-            if not result.stdout or len(result.stdout) < expected:
+            if result.returncode or not result.stdout or len(result.stdout) < expected:
                 return None
             arr = np.frombuffer(result.stdout, dtype=np.uint8)[:expected]
             frame = arr.reshape(height, width)
@@ -538,7 +546,7 @@ def _extract_full_rgb_frame(video_path, timestamp, width=None, height=None):
              '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
             capture_output=True, timeout=30, creationflags=SUBPROCESS_FLAGS
         )
-        if not result.stdout:
+        if result.returncode or not result.stdout:
             return None
         if width is None or height is None:
             info = get_video_info(video_path)
@@ -1234,6 +1242,75 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
     return result
 
 
+def _video_job(proc):
+    """绑定本集及其 FFmpeg 子进程，父进程意外退出时一并释放文件句柄。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        import win32job
+        job = win32job.CreateJobObject(None, "")
+        cls = win32job.JobObjectExtendedLimitInformation
+        limits = win32job.QueryInformationJobObject(job, cls)
+        limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        win32job.SetInformationJobObject(job, cls, limits)
+        win32job.AssignProcessToJobObject(job, int(proc._handle))
+        return job
+    except (ImportError, AttributeError, OSError):
+        return None
+    except Exception:
+        _log_error("无法绑定质检进程组")
+        return None
+
+
+def _isolated_video(base, vfile, info, token):
+    """每集一个独立进程。解码库异常退出只影响当前集。"""
+    if token and token.cancelled:
+        return None
+    payload = json.dumps([str(base), vfile, info]).encode("utf8")
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1",
+               OPENCV_FFMPEG_THREADS="1")
+    with subprocess.Popen(
+        [sys.executable, "-X", "utf8", os.path.abspath(__file__), "--qa-video"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=SUBPROCESS_FLAGS, env=env,
+    ) as proc:
+        job = _video_job(proc)
+        if token:
+            token.register(proc)
+        try:
+            try:
+                output, _ = proc.communicate(payload, timeout=900)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise RuntimeError("单集检测超过 15 分钟") from None
+            if token and token.cancelled:
+                return None
+            if proc.returncode:
+                raise RuntimeError(f"检测进程退出 {proc.returncode} (0x{proc.returncode & 0xffffffff:08X})")
+            result = json.loads(output)
+            if (result.get("video") != os.path.splitext(vfile)[0] or
+                    result.get("status") not in ("pass", "warn", "fail")):
+                raise ValueError("单集返回结果无效")
+            return result
+        finally:
+            if token:
+                token.unregister(proc)
+            if job is not None:
+                try:
+                    if proc.returncode:
+                        import win32job
+                        win32job.TerminateJobObject(job, 1)
+                        deadline = time.monotonic() + 2
+                        while time.monotonic() < deadline:
+                            stats = win32job.QueryInformationJobObject(job, win32job.JobObjectBasicAccountingInformation)
+                            if not stats["ActiveProcesses"]:
+                                break
+                            time.sleep(.02)
+                finally:
+                    job.Close()
+
+
 def run_detection_batch(base, opts, cache=None, cancel_token=None,
                         on_progress=None, on_result=None, on_log=None,
                         only_videos=None):
@@ -1338,9 +1415,9 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
         'opt_duration': opts.get("opt_duration", True),
     }
 
-    workers = opts.get("workers", 4)
+    workers = min(4, max(1, int(opts.get("workers") or 4)))
     if on_log:
-        on_log(f"开始并行检测（{workers}线程）...")
+        on_log(f"开始并行检测（最多 {workers} 个独立进程）...")
 
     results = []
     completed = 0
@@ -1350,7 +1427,7 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
         futures = {}
         for vfile in video_files:
             future = executor.submit(
-                process_single_video, base, vfile, folder_info, cache, cancel_token
+                _isolated_video, base, vfile, folder_info, cancel_token
             )
             futures[future] = vfile
 
@@ -1361,29 +1438,34 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
                 break
             try:
                 result = future.result()
-                results.append(result)
-                completed += 1
-                pct = completed / total * 100 if total > 0 else 100
-                t_elapsed = time.perf_counter() - t_batch_start
-                avg_per_video = t_elapsed / completed
-                remaining = max(0, (total - completed) * avg_per_video)
-                if on_progress:
-                    on_progress(completed, total, pct)
-                if on_result:
-                    on_result(result)
-                if on_log:
-                    status_icon = {'pass': '✓', 'warn': '⚠', 'fail': '✗'}[result['status']]
-                    tmg = result.get('timing', {})
-                    on_log(
-                        f"[{completed}/{total}] {result['video']}: {status_icon} "
-                        f"{result.get('details', '')}  [{tmg.get('total', '?')}s]  "
-                        f"总用时 {t_elapsed:.1f}s  平均 {avg_per_video:.1f}s/个  "
-                        f"预计剩余 {remaining:.0f}s"
-                    )
-            except Exception as e:
-                if on_log:
-                    on_log(f"处理错误: {e}")
-                completed += 1
+            except Exception as exc:
+                if cancel_token and cancel_token.cancelled:
+                    break
+                result = dict(video=os.path.splitext(futures[future])[0], status="fail",
+                              duration=0, black_frames={}, hard_sub={}, duration_check={},
+                              fps_check={}, timing={}, issues=["DECODE_ERROR"],
+                              details=f"单集质检异常，请重检：{exc}")
+            if result is None or (cancel_token and cancel_token.cancelled):
+                break
+            results.append(result)
+            completed += 1
+            pct = completed / total * 100 if total > 0 else 100
+            t_elapsed = time.perf_counter() - t_batch_start
+            avg_per_video = t_elapsed / completed
+            remaining = max(0, (total - completed) * avg_per_video)
+            if on_progress:
+                on_progress(completed, total, pct)
+            if on_result:
+                on_result(result)
+            if on_log:
+                status_icon = {'pass': '✓', 'warn': '⚠', 'fail': '✗'}[result['status']]
+                tmg = result.get('timing', {})
+                on_log(
+                    f"[{completed}/{total}] {result['video']}: {status_icon} "
+                    f"{result.get('details', '')}  [{tmg.get('total', '?')}s]  "
+                    f"总用时 {t_elapsed:.1f}s  平均 {avg_per_video:.1f}s/个  "
+                    f"预计剩余 {remaining:.0f}s"
+                )
 
     t_batch_total = time.perf_counter() - t_batch_start
     if on_log:
@@ -1505,3 +1587,14 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
     folder_info['batch_total_seconds'] = round(t_batch_total, 2)
     folder_info['batch_videos_completed'] = completed
     return results, folder_info
+
+if __name__ == "__main__" and sys.argv[1:] == ["--qa-video"]:
+    _IN_VIDEO_WORKER = True
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002)
+    if cv2 is not None:
+        cv2.setNumThreads(1)
+    base, video, info = json.load(sys.stdin)
+    result = process_single_video(base, video, info, VideoInfoCache())
+    json.dump(result, sys.stdout, default=lambda value: value.item())

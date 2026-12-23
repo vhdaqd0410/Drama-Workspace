@@ -131,11 +131,20 @@ class QAEngine:
         progress_q = queue.Queue(maxsize=100)
 
         with self._status_lock:
+            # 目录探测期间另一个请求可能已启动，避免两个批次共用进度和断点。
+            if project_name in self._threads:
+                return False
             self._threads[project_name] = thread
             self._cancel_tokens[project_name] = cancel_token
             self._progress_queues[project_name] = progress_q
+            try:
+                thread.start()
+            except Exception:
+                self._threads.pop(project_name, None)
+                self._cancel_tokens.pop(project_name, None)
+                self._progress_queues.pop(project_name, None)
+                raise
 
-        thread.start()
         logger.info("已启动质检: project=%s path=%s workers=%d",
                     project_name, project_path, workers)
         return True
@@ -517,7 +526,7 @@ class QAEngine:
             skip_count = 0
             for vfile in video_files:
                 vname = os.path.splitext(vfile)[0]
-                if vname in checkpoint:
+                if vname in checkpoint and 'DECODE_ERROR' not in checkpoint[vname].get('issues', []):
                     results.append(checkpoint[vname])
                     skip_count += 1
                 else:
@@ -544,7 +553,8 @@ class QAEngine:
             def _on_progress(completed, total, pct):
                 # completed 只含「本轮」检测到的数量；加上 skip_count 才是 UI 进度
                 done_abs = skip_count + completed
-                progress_data['progress'] = round(pct, 1)
+                total += skip_count
+                progress_data['progress'] = round(100 * done_abs / max(total, 1), 1)
                 progress_data['done'] = done_abs
                 progress_data['total'] = total
                 progress_data['current_video'] = progress_data.get('_last_video', '')
@@ -595,6 +605,8 @@ class QAEngine:
                     new_results, folder_info = batch_ret
                 else:
                     new_results = batch_ret or []
+                if not (cancel_token and cancel_token.cancelled) and len(new_results) != len(pending_videos):
+                    raise RuntimeError("部分视频未返回质检结果，请检查视频路径和解码工具后重试")
                 results = results + new_results
             else:
                 # 全部来自 checkpoint，没跑 detection 批；取第一个视频信息凑 folder_info
@@ -799,7 +811,9 @@ class QAEngine:
         # ===== 质检完成自动流转工作流状态 =====
         # 仅正常完成时流转（取消/异常不改变状态）
         if run_status == 'done':
-            self._auto_advance_workflow(project_name, passed, failed)
+            # 解码进程中断不能判定内容质量，保留用户项目状态，仍报告具体失败集号。
+            if not any("DECODE_ERROR" in (r.get("issues") or []) for r in results):
+                self._auto_advance_workflow(project_name, passed, failed)
             # 广播质检完成事件：前端不管停在哪一页都能收到（否则切走就永远不弹）
             try:
                 sink = getattr(self, 'event_sink', None)
