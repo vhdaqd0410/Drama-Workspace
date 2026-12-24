@@ -75,13 +75,18 @@ async function loadFenjiProjects(targetName){
     // 目标项目可能不在 light 列表里（如已完成项目只在 group_completed 桶）：
     // 动态补进去，否则下拉选不中、后续 readFromProject 会拿到空项目名
     if(targetName && !fenjiLight.some(p => p && p.name === targetName)){
-      let _te = 0;
+      let _te = 0, _scope = 0;
       try{
         const _pd = await api('GET','/api/project/'+encodeURIComponent(targetName)+'/episodes_plan');
         _te = (_pd && _pd.total_episodes) || 0;
+        _scope = _pd?.leader_partial_episodes || 0;
       }catch(_){}
       if(!_isLatest()) return;
-      fenjiLight.unshift({ name: targetName, total_episodes: _te, custom_status: '', department: '' });
+      fenjiLight.unshift({ name: targetName, total_episodes: _te, leader_partial_episodes:_scope, custom_status: '', department: '' });
+    }
+    if(!targetName && fjScopeProject && !fenjiLight.some(p=>p.name===fjScopeProject)){
+      // 已归档项目不在轻量列表中，后台刷新时仍保留正在编辑的选项。
+      fenjiLight.unshift({name:fjScopeProject,total_episodes:Number($('fjTotal').value),leader_partial_episodes:fjScopeLimit});
     }
     if(fenjiLight.length > 0){
       const savedVal = targetName || $('fjProject').value;
@@ -91,6 +96,11 @@ async function loadFenjiProjects(targetName){
       }).join('');
       $('fjProject').innerHTML = '<option value="">— 选择项目 —</option>' + _opts;
       if(savedVal) $('fjProject').value = savedVal;
+      if(!targetName && savedVal){
+        const limit=fjScopeFor(savedVal);
+        if(fjScopeProject!==savedVal)fjScopeDraft(savedVal,limit,{});
+        else if(limit!==fjScopeLimit)fjScopeSaved(savedVal,limit);
+      }
       // Also update headTailPerson dropdown
       const sel = $('fjHeadTailPerson');
       if(sel){
@@ -119,13 +129,18 @@ async function loadFenjiProjects(targetName){
 async function loadQAProjects(){ await loadFenjiProjects(); }
 
 function fjOnProjectChange(){
+  const name=$('fjProject').value;
+  if(name===fjScopeProject)return;
   fjResetUndo();
-  const name = $('fjProject').value;
+  const entry=fenjiLight.find(p=>p.name===name) ||
+    (typeof projects!=='undefined' && projects.find(p=>p.name===name));
+  fjSetProjectTotal(entry?.total_episodes);
+  // 切项目时不将上个项目的集号和后段草稿带入新项目。
+  fjScopeDraft(name,entry?.leader_partial_episodes,{});
+  fjRenderTable();
   // 手动切换项目 → 退出调整模式
   try{ if(typeof fjAdjustMode !== 'undefined' && fjAdjustMode.active){ fjAdjustMode = { active:false, project:'' }; if(typeof fjRenderAdjustBar==='function') fjRenderAdjustBar(); } }catch(_){}
   if(!name){ fjClearAll(); fjResetUndo(); return; }
-  const entry=fenjiLight.find(p=>p.name===name);
-  if(entry && Number(entry.total_episodes)>0) $('fjTotal').value=entry.total_episodes;
   fjUpdateValidation();
   // Check reuse from history
   const hit = fjHist.find(h => h.path === name || h.name === name);

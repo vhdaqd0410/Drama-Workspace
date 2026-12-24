@@ -1133,6 +1133,9 @@ function savePastedEpisodes(){
   const ranges=Object.create(null);
   for(const [ep,name] of Object.entries(assign)) (ranges[name]??=[]).push(Number(ep));
   if(!Object.keys(ranges).length) return toast('未识别分集','warning');
+  if(fjScopeLimit && Object.keys(assign).some(ep=>Number(ep)>fjEffectiveTotal())){
+    return toast('当前仅分配前 '+fjEffectiveTotal()+' 集，粘贴内容含范围外集数，原草稿已保留','warning');
+  }
   if(Object.keys(fjRanges).length && !confirm('用粘贴的分配替换当前草稿？可撤销，尚未同步到工作台。')) return;
   fjRemember();
   fjSelected=Object.keys(ranges);

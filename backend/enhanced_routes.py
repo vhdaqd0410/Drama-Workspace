@@ -146,6 +146,37 @@ def _parse_assign_line(plan, line):
     from fenji_parser import parse_assign_line
     parse_assign_line(plan, line)
 
+
+def _assignment_plan(project):
+    raw = project.get("episode_plan") or "{}"
+    plan = _j.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(plan, dict):
+        raise ValueError("原有分集格式异常，请核对后再同步")
+    return plan
+
+
+def _assignment_limits(project, body):
+    """返回整剧总数写入值及本次可分配上限，0 表示保留已有总数。"""
+    from fenji_parser import check_total
+    requested = check_total(body.get("total_episodes"))
+    if "expected_scope" not in body:
+        # 旧版粘贴、手机等入口仍按其传入的总集数处理。
+        return requested, requested or check_total((project or {}).get("total_episodes")) or 100000
+    scope = body["expected_scope"]
+    if type(scope) is not int or scope not in (0, 30, 40):
+        raise ValueError("请选择整剧、前 30 集或前 40 集")
+    if not project or project["leader_partial_episodes"] != scope:
+        raise LookupError("项目已移除或计奖范围已变化，请重新读取后再同步")
+    if scope or "previous_plan" in body:
+        if body.get("previous_plan") != _assignment_plan(project):
+            raise LookupError("请重新读取并核对当前分集后再同步")
+    original = check_total(project.get("total_episodes"))
+    if scope:
+        # 已知整剧总数时不能被本次只剪的集数覆盖。
+        return (0 if original else requested), min(scope, original or requested or scope)
+    return requested, requested or original or 100000
+
+
 def _auto_sync_delivery_dates(target_path):
     """分集导出写入目标文件后，自动从表格读取胶片日期更新项目交付日期。"""
     try:
@@ -1253,19 +1284,17 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
     def api_bulk_import_episodes():
         """接收前端分集结果，保存到 DB（并同步写回提成工具的项目文件，保证口径一致）。"""
         body = request.get_json(silent=True) or {}
+        if not isinstance(body, dict):
+            return jsonify(ok=False, message="分集数据格式有误"), 400
         project_name = body.get("project_name") or ""
-        from fenji_parser import check_total
-        try:
-            total = check_total(body.get('total_episodes'))
-        except ValueError as e:
-            return jsonify(ok=False, message=str(e)), 400
         assign = body.get("assign") or {}
-        if not project_name:
+        if not isinstance(project_name, str) or not project_name:
             return jsonify({"ok": False, "message": "缺少 project_name"}), 400
         if not isinstance(assign, dict) or len(assign) == 0:
             return jsonify({"ok": False, "message": "assign 为空"}), 400
         try:
-            upper = total or check_total((db.get_project(project_name) or {}).get('total_episodes')) or 100000
+            project = db.get_project(project_name)
+            total, upper = _assignment_limits(project, body)
             clean = {}
             for key, person in assign.items():
                 if not key.isdecimal() or len(key) > 10 or not 1 <= int(key) <= upper:
@@ -1275,56 +1304,39 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     return jsonify(ok=False, message=f'第 {ep} 集重复或未填写人员'), 400
                 clean[ep] = person.strip()
             assign = clean
-            db.set_episode_plan(project_name, assign)
-            # 同步写回项目文件（提成工具的输入），保证两边分集一致
-            _file_synced = False
-            try:
-                _pf = _commission_project_file()
-                if _pf:
-                    from fenji_exporter import update_project_assign_in_file, assign_dict_to_list
-                    _ok, _msg = update_project_assign_in_file(
-                        _pf, project_name, assign_dict_to_list(assign))
-                    _file_synced = bool(_ok)
-            except Exception as _fe:
-                _logger.warning('同步分集到项目文件失败: %s', _fe)
-            # 失效 episodes_status 短 TTL 缓存，确保替换后卡片立即读到新分集
-            try:
-                if sync_engine is not None:
-                    _c = getattr(sync_engine, "_episode_status_cache", None)
-                    if isinstance(_c, dict):
-                        _c.pop(project_name, None)
-                    _d = getattr(sync_engine, "_delivery_stats_cache", None)
-                    if isinstance(_d, dict):
-                        _d.pop(project_name, None)
-            except Exception:
-                pass
-            # 问题6：同步分集时一并重算 editor_workload，保证所有统计口径跟随最新分集
-            try:
-                from collections import Counter as _Counter
-                _cnt = _Counter()
-                for _epn, _ed in assign.items():
-                    if _ed and str(_ed).strip():
-                        _cnt[str(_ed).strip()] += 1
-                db.set_editor_workload(project_name, dict(_cnt))
-            except Exception:
-                pass
-            if total > 0:
-                p = db.get_project(project_name)
-                cur = int((p or {}).get("current_episodes") or 0)
-                db.set_episodes(project_name, total, cur)
-            return jsonify({"ok": True, "message": "已保存 " + str(len(assign)) + " 集分集",
-                            "count": len(assign), "file_synced": _file_synced})
+            updated = db.replace_episode_assignment(
+                project_name, assign, total, previous=project if "expected_scope" in body else None)
+        except ValueError as e:
+            return jsonify(ok=False, message=str(e)), 400
+        except LookupError as e:
+            return jsonify(ok=False, message=str(e)), 409
         except Exception as e:
-            return jsonify({"ok": False, "message": str(e)}), 500
+            return jsonify(ok=False, message=str(e)), 500
+        # 提交后先使卡片缓存失效，写表较慢时也能读到最新分集。
+        for key in ("_episode_status_cache", "_delivery_stats_cache"):
+            cache = getattr(sync_engine, key, None)
+            if isinstance(cache, dict):
+                cache.pop(project_name, None)
+        file_synced = False
+        try:
+            path = _commission_project_file() if updated else ""
+            if path:
+                from fenji_exporter import update_project_assign_in_file, assign_dict_to_list
+                ok, _ = update_project_assign_in_file(path, project_name, assign_dict_to_list(assign))
+                file_synced = bool(ok)
+        except Exception as e:
+            _logger.warning('同步分集到项目文件失败: %s', e)
+        return jsonify({"ok": True, "message": "已保存 " + str(len(assign)) + " 集分集",
+                        "count": len(assign), "file_synced": file_synced})
 
     @app.route("/api/project/<path:project_name>/episodes_plan", methods=["GET"])
     def api_episodes_plan(project_name):
         """读取项目的分集 plan。"""
         try:
-            plan = db.get_episode_plan(project_name)
             p = db.get_project(project_name) or {}
             total = int(p.get("total_episodes") or 0)
-            return jsonify({"ok": True, "plan": plan, "total_episodes": total, "summary": {}})
+            return jsonify({"ok": True, "plan": _assignment_plan(p), "total_episodes": total,
+                            "leader_partial_episodes": p.get("leader_partial_episodes") or 0, "summary": {}})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
 
@@ -1970,11 +1982,21 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             if not isinstance(assign, list) or not all(isinstance(row, dict) for row in assign):
                 raise ValueError('分集格式有误')
             seen = {}
-            total = check_total(body.get('total_episodes'))
+            project = None
+            if "expected_scope" in body:
+                name = body.get("projectName")
+                if not isinstance(name, str) or not name:
+                    raise ValueError("缺少项目名称")
+                project = db.get_project(name)
+                _, total = _assignment_limits(project, body)
+            else:
+                total = check_total(body.get("total_episodes"))
             for row in assign:
                 row['range'] = add_checked_range(seen, row.get('person'), row.get('range'), total)
         except ValueError as e:
             return jsonify(ok=False, msg=str(e)), 400
+        except LookupError as e:
+            return jsonify(ok=False, msg=str(e)), 409
 
         # 1. 获取基准 bytes
         target_path = (body.get('target_path') or '').strip()
@@ -2089,6 +2111,12 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         #    - 没 target_path: 写回模板 (累积效果, 兼容"导出预览"里也保留旧数据)
         actually_saved = ''
         if use_target:
+            if project is not None:
+                # 生成工作簿耗时较长，写目标前再次核对生成所依据的分集。
+                latest = db.get_project(project["name"]) or {}
+                if any(latest.get(k) != project[k] for k in
+                       ("id", "episode_plan", "total_episodes", "leader_partial_episodes")):
+                    return jsonify(ok=False, msg="项目或分集已变化，请重新读取后再追加"), 409
             try:
                 safe_tgt = _os.path.abspath(target_path)
                 _os.makedirs(_os.path.dirname(safe_tgt), exist_ok=True)

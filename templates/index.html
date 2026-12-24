@@ -1496,12 +1496,30 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 .leader-options button{color:var(--text-sec);font:inherit;font-size:12px;padding:6px 11px;cursor:pointer;white-space:nowrap;border-radius:6px}
 .leader-options button:hover{color:var(--blue)}
 .leader-options button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 4px #24394b24;color:var(--blue);font-weight:600}
-.leader-options button[aria-pressed=true]:not([data-limit="0"]),.leader-flag{background:#ffefd4;color:#914800}
+.leader-options button[aria-pressed=true]:not([data-limit="0"]){background:#ffefd4;color:#914800}
 .leader-amber{color:var(--wb-warn)}
-.leader-flag{padding:2px 7px;border-radius:6px;font-weight:600;font-size:11px;cursor:pointer}
-.leader-flag[hidden]{display:none}
-[data-wb-theme=dark] :is(.leader-flag,.leader-options button[aria-pressed=true]:not([data-limit="0"])){background:#553914;color:#ffda98}
+.card-meta-line{gap:5px}
+.card-meta-line :is(.dept-badge,.card-fenji-btn){margin-left:0;padding-inline:6px}
+.card-meta-line .editable-badge{font-size:12px;padding-inline:5px}
+.card-meta-line button.leader-flag{display:inline-flex;align-items:center;gap:6px;flex:none;padding:3px 8px;border:1px solid var(--wb-gold,#f3c16b);border-radius:7px;font-size:12px;line-height:1.4;font-weight:600;color:var(--wb-gold,#924600);background:var(--wb-gold-bg,#ffefd4);cursor:pointer}
+.card-meta-line .leader-flag[data-scope="0"]{color:var(--wb-violet,#6044a1);background:var(--wb-violet-bg,#f2efff);border-color:var(--wb-border,#d8cdfb)}
+.card-meta-line .leader-flag:is(:hover,[aria-expanded=true]){border-color:currentColor}
+.leader-flag:after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-1.5px) rotate(45deg);transition:transform .15s}
+.leader-flag[aria-expanded=true]:after{transform:translateY(1.5px) rotate(225deg)}
+.card-scope-pop{position:fixed;z-index:calc(var(--z-modal) - 1);width:max-content;padding:12px 14px;border-radius:13px;background:var(--card);border:1px solid var(--wb-line);box-shadow:0 8px 32px #0f172a26;font-size:13px;color:var(--text)}
+.card-scope-pop>div:first-child{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.card-scope-pop>div:first-child button{font-size:18px;color:var(--text-sec);line-height:20px;width:22px;border-radius:5px}
+.card-scope-pop>div:first-child button:hover{background:var(--wb-panel)}
+.card-scope-pop .leader-options{display:flex}
+.card-scope-pop .leader-options button{flex:1}
+.card-scope-pop small{display:block;margin-top:8px;font-size:11px;color:var(--text-sec)}
+[data-wb-theme=dark] .leader-options button[aria-pressed=true]:not([data-limit="0"]){background:#553914;color:#ffda98}
 .leader-detail{font-size:14px;gap:14px}
+.fj-scope{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:10px 0;font-size:13px}
+.fj-scope .leader-options button:disabled{opacity:.6;cursor:default}
+#fjScopeInfo{color:var(--text-sec);font-size:12px}
+#fjScopeInfo b{color:var(--wb-warn)}
+#fjParkedNote{font-size:12px;color:var(--wb-warn);margin:6px 0 10px;line-height:1.6}
 .leader-options[aria-busy=true],.leader-pay[aria-busy=true] .leader-list{opacity:.65}
 .wb-pay-tools{padding:14px 18px}
 .wb-pay-tools input{margin-left:auto;width:178px}
@@ -1718,9 +1736,9 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
           <input type="text" id="fjProjectSearch" placeholder="🔍 搜索项目（输入名称/编号过滤）" oninput="fjFilterProject(this.value)" style="margin-bottom:6px;width:100%">
           <select id="fjProject" onchange="fjOnProjectChange()"><option value="">— 选择项目 —</option></select>
         </div>
-        <div class="form-group"><label>📊 总集数</label>
+        <div class="form-group"><label>📊 整剧总集数</label>
           <div style="display:flex;gap:6px;align-items:center">
-            <input type="number" id="fjTotal" value="70" min="1" oninput="fjUpdateValidation();fjRenderPreview();fjSaveSession()">
+            <input type="number" id="fjTotal" value="70" min="1" oninput="delete this.dataset.suggested;fjUpdateValidation();fjRenderPreview();fjSaveSession()">
             <button class="btn btn-sm" onclick="fjDetectTotal()" title="从素材文件夹自动推断总集数并填入">⚡ 自动获取</button>
           </div>
         </div>
@@ -1772,6 +1790,12 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
       </div>
 
       <div class="fj-section-title">集数分配　<button class="btn btn-sm btn-primary" id="fjGridBtn" onclick="fjView(true)">可视化</button> <button class="btn btn-sm" id="fjListBtn" onclick="fjView(false)">范围表</button></div>
+      <div class="fj-scope">
+        <strong>剪辑范围</strong>
+        <div id="fjScope" onclick="fjChooseScope(event)"></div>
+        <span id="fjScopeInfo" role="status"></span>
+      </div>
+      <div id="fjParkedNote" hidden></div>
       <div class="validation-box" id="fjValidation" role="status" style="display:none"></div>
       <div id="fjAdjustBar" style="display:none;margin:8px 0 10px;padding:10px 14px;background:linear-gradient(135deg,#fff7e6,#ffeccc);border:1px solid #f0b429;border-radius:8px;align-items:center;gap:12px;flex-wrap:wrap">
         <span style="font-size:13px;color:#8a5300">✏️ 正在调整 <b id="fjAdjustProj"></b> 的分集。改完后点右侧按钮替换并同步。</span>
@@ -2452,12 +2476,12 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/workbench-ui.js?v=20261219review2"></script>
 <script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261219work2"></script>
-<script src="/static/js/core.js?v=20261224leader"></script>
+<script src="/static/js/core.js?v=20261224scope"></script>
 <script src="/static/js/project.js?v=20261219review2"></script>
-<script src="/static/js/tabs.js?v=20261224leader"></script>
-<script src="/static/js/episode.js?v=20261224leader"></script>
-<script src="/static/js/fenji-init.js?v=20261219work2"></script>
-<script src="/static/js/fenji-assign.js?v=20261223void"></script>
+<script src="/static/js/tabs.js?v=20261224scope"></script>
+<script src="/static/js/episode.js?v=20261224scope"></script>
+<script src="/static/js/fenji-init.js?v=20261224scope"></script>
+<script src="/static/js/fenji-assign.js?v=20261224scope"></script>
 <script src="/static/js/qa.js?v=20261219review2"></script>
 <script src="/static/js/team.js?v=20261223void"></script>
 <script src="/static/js/deliverables.js?v=20261220live1"></script>

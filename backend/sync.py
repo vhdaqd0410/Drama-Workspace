@@ -73,6 +73,34 @@ def _exec_popen(cmd, label=""):
 
 
 
+class _DirectoryProgress:
+    """计数只含已核验的文件。系统复制占待复制部分的一半，另一半留给校验。"""
+    def __init__(self, total, progress, transfer):
+        self.total = total
+        self.progress = progress
+        self.transfer = transfer
+        self.done = self.pct = 0
+        self.copied = False
+
+    def tick(self, message, fraction=0):
+        if self.transfer:
+            units = min(self.done + fraction, self.total)
+            if self.copied:
+                units = (self.total + units) / 2
+            self.pct = min(99, max(self.pct, int(100 * units / self.total)))
+            self.transfer(self.done, self.total, self.pct, message)
+
+    def copying(self, current, count, pct, message):
+        if message.startswith("已复制"):
+            message = "已复制 %d/%d 文件" % (current, count)
+        self.tick(message, count * pct / 200)
+
+    def checked(self):
+        self.done += 1
+        if self.progress:
+            self.progress(self.done, self.total)
+
+
 class SyncMixin:
     def _to_unc(self, path):
         """将盘符路径转为 UNC 路径（管理员进程用 cmd+UNC 绕过权限隔离）"""
@@ -539,30 +567,93 @@ class SyncMixin:
         return entries
 
     @staticmethod
-    def _digest(path):
+    def _digest(path, pulse=None, expected_size=None):
         h = hashlib.sha256()
+        read = 0
+        last = time.monotonic()
         with open(path, "rb") as stream:
             for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b""):
                 h.update(chunk)
+                read += len(chunk)
+                if pulse and time.monotonic() - last >= .5:
+                    pulse(read)
+                    last = time.monotonic()
+        if expected_size is not None and read != expected_size:
+            raise OSError("读取长度异常: %d/%d 字节" % (read, expected_size))
         return h.digest()
 
-    def _dst_already_complete(self, src, dst, entries=None, *, content=True):
+    def _verify_pair(self, src, dst, rel, info, copied, tick):
+        """只重试读取，不重新复制。区分读取故障与证实的内容冲突。"""
+        source, target = Path(src) / rel, Path(dst) / rel
+        label = ("核验新文件" if copied else "校验已有文件") + " · " + target.name
+        def digest(path, offset):
+            def pulse(n):
+                tick(label, (offset + n) / (2 * max(1, info[0])))
+            return self._digest(path, pulse if tick else None, info[0])
+
+        if tick:
+            tick(label)
+        for attempt in range(3):
+            try:
+                before = target.lstat()
+                if not stat.S_ISREG(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
+                    raise ValueError("目标不是普通文件: " + str(rel))
+                if before.st_size != info[0]:
+                    reason = "大小不同"
+                else:
+                    source_hash = digest(source, 0)
+                    target_hash = digest(target, info[0])
+                    after = target.lstat()
+                    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                        raise OSError("校验期间目标发生变化")
+                    if source_hash == target_hash:
+                        return after.st_mtime_ns
+                    reason = "内容不同"
+                st = source.stat()
+                if (st.st_size, st.st_mtime_ns) != info:
+                    raise ValueError("源文件仍在变化: " + str(rel))
+                # 刚完成的系统复制可能仍在刷新共享目录元数据，只再读一次。
+                if not copied or attempt:
+                    prefix = "复制后核验失败，源与目标" if copied else "同名文件"
+                    raise ValueError(prefix + reason + "，已保留原文件: " + str(rel))
+            except OSError as exc:
+                if attempt == 2:
+                    raise OSError("校验读取失败，已保留文件: %s (%s)" % (rel, exc)) from exc
+                logger.warning("校验读取失败，准备重试 %s: %s", rel, exc)
+            if tick:
+                tick("重试校验 · " + target.name)
+            time.sleep(.3 * (attempt + 1))
+
+    def _dst_already_complete(self, src, dst, entries=None, *, content=True, strict=False,
+                              copied=False, tick=None, checked=None, stamps=None):
+        """回传的布尔检查保留原语义。同步严格检查时传递真实错误。"""
         try:
             if entries is None:
                 entries = self._source_tree(src)
             for rel, info in entries.items():
                 dest = Path(dst) / rel
-                if dest.is_symlink():
-                    return False
                 if info is None:
-                    if not dest.is_dir():
-                        return False
-                elif not dest.is_file() or os.path.getsize(dest) != info[0]:
-                    return False
-                elif content and self._digest(Path(src) / rel) != self._digest(dest):
-                    return False
+                    if dest.is_symlink() or not dest.is_dir():
+                        raise ValueError("目标目录校验失败: " + str(rel))
+                elif content:
+                    stamp = self._verify_pair(src, dst, rel, info, copied, tick)
+                    if stamps is not None:
+                        stamps[rel] = stamp
+                    if checked:
+                        checked()
+                elif stamps is None or rel not in stamps:
+                    if dest.is_symlink() or not dest.is_file() or os.path.getsize(dest) != info[0]:
+                        raise ValueError("目标文件校验失败: " + str(rel))
+                else:
+                    # 共享盘可能稍后才刷新修改时间。仅重读变动项，不能凭时间戳判冲突。
+                    st = dest.lstat()
+                    if (not stat.S_ISREG(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400
+                            or (st.st_size, st.st_mtime_ns) != (info[0], stamps[rel])):
+                        self._verify_pair(src, dst, rel, info, False, tick)
             return bool(entries)
         except (OSError, ValueError):
+            if strict:
+                raise
             return False
 
     def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None):
@@ -574,9 +665,19 @@ class SyncMixin:
             if src == dst or src in dst.parents or dst in src.parents:
                 raise ValueError("源目录与目标目录重叠")
             patterns = exclude_patterns or ()
+            if transfer_progress:
+                transfer_progress(0, 0, 0, "扫描源目录")
             entries = self._source_tree(src, patterns)
             dst.mkdir(parents=True, exist_ok=True)
+            total = sum(info is not None for info in entries.values())
+            status = _DirectoryProgress(total, progress, transfer_progress)
+            existing, pending, stamps = {}, {}, {}
+            status.tick("检查目标目录")
+            last = time.monotonic()
             for rel, info in entries.items():
+                if time.monotonic() - last >= .5:
+                    status.tick("检查目标目录 · " + rel.name)
+                    last = time.monotonic()
                 target = dst / rel
                 # 父目录先于子文件进入清单，拒绝目标中的目录联接。
                 if info is None:
@@ -584,45 +685,27 @@ class SyncMixin:
                     target.mkdir(exist_ok=True)
                 elif target.exists() or target.is_symlink():
                     self._real_path(target)
-            total = sum(info is not None for info in entries.values())
-            if self._dst_already_complete(src, dst, entries):
-                if entries != self._source_tree(src, patterns):
-                    raise ValueError("校验时源目录发生变化")
-                if progress:
-                    progress(total, total)
-                return True, "已校验，无需复制"
-            native = os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1"
-            if native:
-                pending = []
-                for rel, info in entries.items():
-                    if info is None:
-                        continue
-                    target = dst / rel
-                    if target.exists():
-                        if not self._dst_already_complete(src, dst, {rel: info}):
-                            raise ValueError("同名文件内容不同，已保留原文件: " + str(rel))
-                    else:
-                        pending.append((src / rel, target))
-                from windows_transfer import copy_files
-                copy_files(pending, transfer_progress)
-            done = 0
-            for rel, info in entries.items():
-                if info is None:
-                    continue
-                target = dst / rel
-                if target.exists():
-                    if not self._dst_already_complete(src, dst, {rel: info}):
-                        raise ValueError("同名文件内容不同，已保留原文件: " + str(rel))
+                    existing[rel] = info
                 else:
-                    self._publish_file(src / rel, target, info)
-                done += 1
-                if progress:
-                    progress(done, total)
+                    pending[rel] = info
+            self._dst_already_complete(src, dst, existing, strict=True, tick=status.tick,
+                                       checked=status.checked, stamps=stamps)
+            if pending and os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1":
+                from windows_transfer import copy_files
+                copy_files([(src / rel, dst / rel) for rel in pending], status.copying)
+                status.copied = True
+                self._dst_already_complete(src, dst, pending, strict=True, copied=True,
+                                           tick=status.tick, checked=status.checked, stamps=stamps)
+            else:
+                for rel, info in pending.items():
+                    status.tick("复制并校验 · " + rel.name)
+                    self._publish_file(src / rel, dst / rel, info)
+                    status.checked()
+            status.tick("复核源目录与目标目录")
             if entries != self._source_tree(src, patterns):
                 raise ValueError("复制时源目录发生变化，请重新核对")
-            if not self._dst_already_complete(src, dst, entries, content=False):
-                raise ValueError("目标目录校验失败，请重试")
-            return True, "复制完成，文件已校验"
+            self._dst_already_complete(src, dst, entries, content=False, strict=True, stamps=stamps, tick=status.tick)
+            return True, "复制完成，文件已校验" if pending else "已校验，无需复制"
         except (OSError, ValueError) as exc:
             return False, str(exc)
 
@@ -667,7 +750,7 @@ class SyncMixin:
             if project_name in hb:
                 return None
             now = time.time()
-            hb[project_name] = {"started": now, "last": now, "starting": True}
+            hb[project_name] = {"started": now, "started_at": now, "last": now, "starting": True}
             return hb[project_name]
 
     def sync_project(self, project_name, reservation=None):
@@ -737,7 +820,7 @@ class SyncMixin:
                 overall = min(99,int(5+90*(i+pct/100)/len(parts)))
                 with self._lock:
                     self._sync_heartbeat.get(project_name,{}).update(
-                        current=current,total=total,pct=overall,message=message)
+                        current=current,total=total,pct=overall,message=message,unit="已校验",updated_at=time.time())
                 if time.monotonic()-last_report[0] >= 1:
                     self.db.update_project_status(project_name, sync_progress="%d%% %s"%(overall,message))
                     last_report[0]=time.monotonic()

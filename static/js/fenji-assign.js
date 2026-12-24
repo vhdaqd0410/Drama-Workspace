@@ -32,9 +32,88 @@ function fjRenderChips(){
   }
   $('fjSelCount').textContent = '(已选 ' + fjSelected.length + ' 人)';
 }
+// 剪辑范围使用项目保存的计奖标记。fjTotal 始终是整剧集数，已分配的后段只暂存于草稿。
+let fjScopeProject='', fjScopeLimit=0, fjParked={};
+function fjSetProjectTotal(value){
+  const input=$('fjTotal');
+  input.value=Number(value)>0?value:70;
+  input.dataset.suggested=Number(value)>0?'':'1';
+}
+function fjEffectiveTotal(){
+  const total=Number($('fjTotal').value);
+  return fjScopeLimit && Number.isInteger(total) && total<=100000 ? Math.min(total,fjScopeLimit) : total;
+}
+function fjFullDraft(){
+  const draft={...fjRanges};
+  for(const [person,tail] of Object.entries(fjParked)){
+    const combined=[draft[person],tail].filter(Boolean).join(',');
+    const parsed=FenjiCore.parseSegments(combined);
+    draft[person]=parsed.invalid.length?combined:FenjiCore.numbersToRanges(parsed.nums);
+  }
+  return draft;
+}
+function fjScopeDraft(project,limit,draft){
+  fjScopeProject=project;
+  fjScopeLimit=[30,40].includes(Number(limit)) ? Number(limit) : 0;
+  fjParked={};
+  fjRanges={...draft};
+  if(fjScopeLimit){
+    for(const [person,raw] of Object.entries(draft)){
+      const parsed=FenjiCore.parseSegments(raw);
+      // 格式错误仍交给原校验，不通过压缩范围掩盖错误或重复。
+      if(parsed.invalid.length)continue;
+      const tail=parsed.nums.filter(n=>n>fjScopeLimit);
+      if(!tail.length)continue;
+      fjParked[person]=FenjiCore.numbersToRanges(tail);
+      fjRanges[person]=FenjiCore.numbersToRanges(parsed.nums.filter(n=>n<=fjScopeLimit));
+    }
+  }
+  for(const [person,r] of Object.entries(fjRanges)){
+    if(r && !fjSelected.includes(person))fjSelected.push(person);
+  }
+  fjAnchor=null;fjPage=0;
+}
+function fjRenderScope(total){
+  const host=$('fjScope');
+  if(!host)return;
+  const name=$('fjProject').value;
+  const ready=!!name && name===fjScopeProject;
+  const key=String(ready)+':'+fjScopeLimit;
+  if(host.dataset.key!==key){
+    host.dataset.key=key;
+    host.innerHTML=leaderScopeButtons({leader_partial_episodes:fjScopeLimit});
+    if(!ready)host.querySelectorAll('button').forEach(b=>b.disabled=true);
+  }
+  const valid=Number.isInteger(total)&&total>0&&total<=100000;
+  $('fjScopeInfo').innerHTML=!ready?'先选择项目':(valid?'本次分配 1–'+total+' 集 · ':'')+
+    (fjScopeLimit?'<b>组长半提成</b>':'组长整剧提成')+' · 点击即保存';
+  const note=$('fjParkedNote');
+  const parked=new Set(Object.values(fjParked).flatMap(fjParseRange));
+  note.hidden=!parked.size;
+  note.textContent=parked.size?'已暂存范围外的 '+parked.size+' 集分配，切回整剧可恢复。同步前原分集不变。':'';
+}
+function fjChooseScope(e){
+  const btn=e.target.closest('[data-limit]');
+  const name=$('fjProject').value;
+  if(!btn || !name || name!==fjScopeProject)return;
+  return saveLeaderScope({name,leader_partial_episodes:fjScopeLimit}, Number(btn.dataset.limit),btn.closest('.leader-options'));
+}
+function fjScopeSaved(name,limit){
+  if(typeof fenjiLight!=='undefined'){
+    const entry=fenjiLight.find(p=>p.name===name);
+    if(entry)entry.leader_partial_episodes=limit;
+  }
+  if($('fjProject')?.value!==name || fjScopeProject!==name || fjScopeLimit===limit)return;
+  fjScopeDraft(name,limit,fjFullDraft());
+  fjRenderChips(); fjRenderHeadTail(); fjRenderTable();
+}
+function fjScopeFor(name){
+  return (typeof fenjiLight!=='undefined' && fenjiLight.find(p=>p.name===name)?.leader_partial_episodes) || 0;
+}
+
 const fjUndoStack = [];
 function fjStamp(){
-  return JSON.stringify([$('fjProject').value,$('fjTotal').value,fjSelected,fjRanges]);
+  return JSON.stringify([$('fjProject').value,$('fjTotal').value,fjSelected,fjFullDraft(),fjScopeLimit]);
 }
 function fjRemember(){
   const stamp = fjStamp();
@@ -52,7 +131,8 @@ function fjUndo(){
     if(stamp===fjStamp()) continue;
     const [project,total,people,ranges] = JSON.parse(stamp);
     if(project!==$('fjProject').value){ fjResetUndo(); break; }
-    fjSelected = people; fjRanges = ranges; $('fjTotal').value=total;
+    fjSelected=people; $('fjTotal').value=total;
+    fjScopeDraft(project,fjScopeLimit,ranges);
     fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession();
     break;
   }
@@ -183,7 +263,7 @@ function fjRenderHeadTail(){
 
 // ===== Assign =====
 function fjAssign(){
-  const total = Number($('fjTotal').value);
+  const total = fjEffectiveTotal();
   if(!Number.isInteger(total) || total > 100000 || total <= 0){ toast('请填写总集数','warning'); return; }
   if(fjSelected.length === 0){ toast('请先选择剪辑师','warning'); return; }
 
@@ -302,7 +382,7 @@ function fjOnRangeBlur(person){
   const edited=fjEditingRange;
   fjEditingRange=null;
   if(edited?.person===person && edited.value!==(fjRanges[person]||'')){
-    const next=FenjiCore.alignFollowing(fjRanges,fjDisplayList(),person,Number($('fjTotal').value));
+    const next=FenjiCore.alignFollowing(fjRanges,fjDisplayList(),person,fjEffectiveTotal());
     if(next.error) toast(next.error,'warning');
     else{
       fjRanges=next.ranges;
@@ -373,7 +453,7 @@ function fjEpsToRangeStr(eps){
 // 依次填入"未被占用"的集号空隙（考虑多段已分集数）。
 // startIdx=0 表示全部重排（从 1 开始连续）。
 function fjFillGaps(ordered, startIdx){
-  const total = parseInt($('fjTotal').value) || 0;
+  const total = fjEffectiveTotal();
   if(!Number.isInteger(total) || total<1 || total>100000) return false;
   if(ordered.some(p=>FenjiCore.parseSegments(fjRanges[p]).invalid.length)) return toast('请先修正分段格式','error');
   const next = {...fjRanges};
@@ -473,7 +553,8 @@ function fjMoveRow(person, dir){
 }
 function fjParseRange(s){ return FenjiCore.rangeToNumbers(s); }
 function fjUpdateValidation(){
-  const total = Number($('fjTotal').value);
+  const total = fjEffectiveTotal();
+  fjRenderScope(total);
   const result = FenjiCore.inspect(fjRanges,total);
   const {assign,missing,error,problems} = result;
   if(document.getElementById('fjMap')) fjDrawMap(result,total);
@@ -495,6 +576,12 @@ function fjUpdateValidation(){
   return result;
 }
 function fjCheckedPlan(allowPartial=false){
+  if($('fjScope') && $('fjProject').value!==fjScopeProject){
+    toast('请等待项目加载完成，或重新从项目读取','warning');return null;
+  }
+  if(typeof scopeSaving!=='undefined' && scopeSaving){
+    toast('正在保存剪辑范围，请稍候','info');return null;
+  }
   const {assign,error,missing} = fjUpdateValidation();
   if(error){
     toast(error,'error');
@@ -520,7 +607,7 @@ function fjRenderPreview(){
   let html = '<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;padding:8px;background:#f5f5f7;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:6px">';
   html += '<div>剪辑师</div><div>集数</div><div>数量</div></div>';
 
-  const total = parseInt($('fjTotal').value) || 0;
+  const total = fjEffectiveTotal();
   const maxPer = Math.max(...names.map(n => byEditor[n].length), 1);
   const colors = ['#0071e3','#34c759','#ff9f0a','#af52de','#ff2d55','#5ac8fa','#ffcc00','#ff3b30'];
 
@@ -564,11 +651,11 @@ function fjFilterProject(q){
   });
   $('fjProject').innerHTML = '<option value="">— 选择项目 —</option>' +
     list.map(p => `<option value="${p.name}">${p.name} (${p.total_episodes||'?'}集)</option>`).join('');
-  if(savedVal && list.some(p=>p.name===savedVal)) $('fjProject').value = savedVal;
-  else if($('fjProject').options.length <= 2 && list.length === 0 && kw){
-    // 无匹配项，保持空下拉
+  // 搜索只过滤选项，直到真正选中别的项目才切换草稿。
+  if(savedVal){
+    if(!list.some(p=>p.name===savedVal))$('fjProject').add(new Option(savedVal,savedVal),1);
+    $('fjProject').value=savedVal;
   }
-  $('fjProject').onchange && $('fjProject').onchange();
   if(kw){
     const cnt = list.length;
     // 在下拉里给个计数提示（通过 title）
@@ -649,7 +736,7 @@ function fjConfirmSeg(){
   const clean = fjSegState.ranges.map(s => s.trim()).filter(Boolean);
   // Validate
   const raw = clean.join(',');
-  const checked = FenjiCore.inspect({...fjRanges,[fjSegState.person]:raw},Number($('fjTotal').value));
+  const checked = FenjiCore.inspect({...fjRanges,[fjSegState.person]:raw},fjEffectiveTotal());
   if(checked.problems.has(fjSegState.person)) return toast(checked.problems.get(fjSegState.person),'error');
   fjRemember();
   fjRanges[fjSegState.person] = FenjiCore.parseSegments(raw).segments.join(',');
@@ -718,7 +805,14 @@ function fjRestoreHistEntry(h){
       if(opt.value === h.path || opt.value === h.name){ projSel.value = opt.value; break; }
     }
   }
-  if(h.total) $('fjTotal').value = h.total;
+  const project=projSel.value;
+  if(fjAdjustMode.active && project!==fjAdjustMode.project){
+    fjAdjustMode={active:false,project:''};fjRenderAdjustBar();
+  }
+  const entry=fenjiLight.find(p=>p.name===project);
+  fjSetProjectTotal(entry?.total_episodes || (h.suggested ? 0 : h.total));
+  fjResetUndo();
+  fjScopeDraft(project,fjScopeFor(project),fjRanges);
   fjRenderChips();
   fjRenderHeadTail();
   fjRenderTable();
@@ -738,18 +832,18 @@ function fjClearAllHist(){
   fjRenderHistSelect();
   fjRenderHistList();
 }
-function fjMaybeSaveHist(){
+function fjMaybeSaveHist(synced=false){
   if(fjSuppressSaveHist) return;
   const name = $('fjProject').value;
   const total = parseInt($('fjTotal').value) || 0;
   if(!name || total === 0) return;
-  const rangesCopy = {};
-  Object.entries(fjRanges).forEach(([p,r]) => rangesCopy[p] = r);
+  const rangesCopy = synced ? {...fjRanges} : fjFullDraft();
   const entry = {
     time: new Date().toLocaleString('zh-CN'),
     name: name,
     path: name,
     total: total,
+    suggested: !!$('fjTotal').dataset?.suggested,
     assign: rangesCopy
   };
   // Remove duplicate for same project
@@ -787,7 +881,7 @@ function fjSaveSession(){
       path: $('fjProject').value,
       total: parseInt($('fjTotal').value)||0,
       selected: fjSelected,
-      ranges: fjRanges,
+      ranges: fjFullDraft(),
       htOn: $('fjHeadTailOn')?.checked || false,
       htPerson: $('fjHeadTailPerson')?.value || '',
       htNum: parseInt($('fjHeadTailNum')?.value)||3,
@@ -812,7 +906,7 @@ function fjRestoreSession(){
       const sel = $('fjProject');
       if(sel){
         // Try to match after options are loaded
-        setTimeout(() => { sel.value = s.path; }, 50);
+        sel.value = s.path;
       }
     }
     if(s.total) $('fjTotal').value = s.total;
@@ -823,6 +917,7 @@ function fjRestoreSession(){
       const _allow = function(p){ return !fjPersons.length || fjPersons.indexOf(p) >= 0; };
       Object.entries(s.ranges).forEach(([p,r]) => { if(r && _allow(p)) fjRanges[p] = String(r); });
     }
+    fjScopeDraft($('fjProject').value,fjScopeFor($('fjProject').value),fjRanges);
     if(s.htOn){ $('fjHeadTailOn').checked = true; fjRenderHeadTail(); }
     if(s.htPerson) setTimeout(() => { $('fjHeadTailPerson').value = s.htPerson; }, 50);
     if(s.htNum) $('fjHeadTailNum').value = s.htNum;
@@ -863,25 +958,54 @@ async function readFromProject(fromCard=false){
     fjSelected = Object.keys(fjRanges).sort(
       (a, b) => fjGetStartEpisode(fjRanges[a]) - fjGetStartEpisode(fjRanges[b]));
     fjSave(FJ_KEY_PERSONS, fjPersons);
-    if(data.total_episodes)$('fjTotal').value=data.total_episodes;
+    if(data.total_episodes || fromCard)fjSetProjectTotal(data.total_episodes);
+    const entry=fenjiLight.find(p=>p.name===project);
+    if(entry)entry.leader_partial_episodes=data.leader_partial_episodes||0;
+    fjScopeDraft(project,data.leader_partial_episodes,fjRanges);
     fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjUpdateValidation();
     fjSaveSession(); toast(`📥 已从 ${project} 读取分配`,'success'); return true;
   }catch(e){toast('读取失败: '+e.message,'error')}
 }
+// 在 Excel 追加和工作台整体替换之前核对范围和可能被替换的后段任务。
+async function fjSyncPayload(project,assign,stamp,adjust=false){
+  let removalConfirmed=false;
+  const input=$('fjTotal'), limit=fjScopeLimit;
+  const total=limit && input.dataset?.suggested ? 0 : Number(input.value);
+  const body={project_name:project,total_episodes:total,assign,expected_scope:limit};
+  if(limit){
+    const data=await api('GET','/api/project/'+encodeURIComponent(project)+'/episodes_plan');
+    if(!data?.ok || data.leader_partial_episodes!==limit || !data.plan){
+      throw new Error('项目剪辑范围已变化，请重新读取后再同步');
+    }
+    if(stamp!==fjStamp())throw new Error('分集已变化，请重新核对');
+    const tail=Object.keys(data.plan).map(Number).filter(ep=>ep>limit);
+    if(tail.length && !confirm('「'+project+'」只剪前 '+limit+' 集。同步会移除原先第 '+
+      FenjiCore.numbersToRanges(tail)+' 集的任务（共 '+tail.length+' 集），不删除素材。确认替换？'))return null;
+    removalConfirmed=tail.length>0;
+    body.previous_plan=data.plan;
+  }
+  if(stamp!==fjStamp())throw new Error('分集已变化，请重新核对');
+  if(adjust && !removalConfirmed && !confirm('确认用当前分集替换「'+project+'」的分集，并同步到工作台？'))return null;
+  return body;
+}
 async function syncAssign(){
+  if(fjSyncBusy)return;
   const stamp=fjStamp();
-  const project=$('fjProject').value;const total=parseInt($('fjTotal').value)||0;
+  const project=$('fjProject').value;
   if(!project){toast('请先选择项目','warning');return}
   const assign=buildAssignObj(); if(!assign) return;
   if(Object.keys(assign).length===0){toast('请先分配集数','warning');return}
+  fjSyncBusy=true;
   try{
+    const body=await fjSyncPayload(project,assign,stamp);if(!body)return;
     toast('正在同步...','info');
-    const result=await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    const result=await api('POST','/api/bulk/import_episodes',body);
     if(!result?.ok) throw new Error(result?.message||'未保存分配');
     if(stamp!==fjStamp()) return toast('已提交原分配，新改动尚未同步','warning');
     toast(`已同步 ${Object.keys(assign).length} 集到 ${project}`,'success');
-    fjMaybeSaveHist();
+    fjMaybeSaveHist(true);
   }catch(e){ toast('同步失败: '+e.message,'error'); return; }
+  finally{fjSyncBusy=false;}
   // 同步后把分集页恢初始（用户要求：不同保留上一轮内容）
   fjResetAfterSync();
   // 问题2：同步后自动把项目状态改为"剪辑中"
@@ -954,17 +1078,19 @@ function fjCancelAdjust(){
 }
 // 完成调整：用当前分集替换该项目分集，并同步到工作台 + 刷新卡片面板
 async function fjFinishAdjust(){
+  if(fjSyncBusy)return;
   const project = fjAdjustMode.project || $('fjProject').value;
   if(!project || project!==$('fjProject').value) return toast('项目已变更，请重新打开分集调整','warning');
   const stamp=fjStamp();
-  const total = parseInt($('fjTotal').value) || 0;
   const assign = buildAssignObj(); if(!assign) return;
   if(Object.keys(assign).length === 0){ toast('当前没有分集数据可替换','warning'); return; }
-  if(!confirm('确认用当前分集替换「'+project+'」的分集，并同步到工作台？')) return;
+
+  fjSyncBusy=true;
   try{
+    const body=await fjSyncPayload(project,assign,stamp,true);if(!body)return;
     toast('⏳ 正在替换并同步...', 'info');
     // 1) 覆盖式替换项目分集（import_episodes 为整体覆盖 episode_plan）
-    const result=await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    const result=await api('POST','/api/bulk/import_episodes',body);
     if(!result?.ok) throw new Error(result?.message||'未保存分配');
     // 2) 清缓存 + 刷新卡片面板（分集网格与缺集汇总）
     try{ if(typeof _episodeStatusCache === 'object' && _episodeStatusCache) delete _episodeStatusCache[project]; }catch(_){}
@@ -972,7 +1098,7 @@ async function fjFinishAdjust(){
     // 2.5) 刷新已展开的卡片分集面板
     try{ if(typeof refreshEpisodesPanel === 'function') refreshEpisodesPanel(project); }catch(_){}
     // 3) 刷新分集页历史
-    try{ fjMaybeSaveHist(); }catch(_){}
+    try{ if(stamp===fjStamp())fjMaybeSaveHist(true); }catch(_){}
     await loadProjects();
     if(stamp!==fjStamp()) return toast('已提交原分配，新改动尚未同步','warning');
     toast('已同步到工作台'+(result.file_synced===false?'，提成项目文件未同步':''),result.file_synced===false?'warning':'success');
@@ -987,7 +1113,7 @@ async function fjFinishAdjust(){
     }catch(_){ switchTab('dashboard'); }
   }catch(e){
     toast('替换/同步失败: '+e.message, 'error');
-  }
+  }finally{fjSyncBusy=false;}
 }
 
 // ===== 自动获取总集数：从素材文件夹推断并填入 =====
@@ -996,9 +1122,10 @@ async function fjDetectTotal(){
   if(!project){ toast('请先选择项目','warning'); return; }
   try{
     const r = await api('POST', '/api/project/' + encodeURIComponent(project) + '/detect_total_episodes', { fill: true });
+    if(project!==$('fjProject').value)return;
     if(r && r.ok && r.detected){
       const totalInput = $('fjTotal');
-      if(totalInput){ totalInput.value = r.detected; fjSaveSession(); }
+      if(totalInput){ fjSetProjectTotal(r.detected); fjRenderTable(); fjSaveSession(); }
       toast('✅ ' + (r.message || ('已填入 ' + r.detected + ' 集')), 'success');
       // 刷新项目下拉框：让项目名后的"(N集)"更新为获取到的集数
       try{
@@ -1050,6 +1177,7 @@ function fjResetAfterSync(){
     // 内存状态（人员/区间）
     try{ if(typeof fjSelected !== 'undefined') fjSelected = []; }catch(_){}
     try{ if(typeof fjRanges !== 'undefined') fjRanges = {}; }catch(_){}
+    fjScopeDraft('',0,{});
     // 人员 chip 全部取消
     fjRenderChips(); fjRenderHeadTail(); fjUpdateValidation();
     // 清掉会话记忆 + 5 分钟内禁止恢复（双保险，防止任何晚到的 fjSaveSession 把它复活）
@@ -1069,16 +1197,17 @@ async function fjSyncToWorkbench(){
   if(!project) return toast('请先选择项目','warning');
   const assign = buildAssignObj();
   if(!assign) return;
-  const total = Number($('fjTotal').value), stamp = fjStamp();
+  const stamp = fjStamp();
   fjSyncBusy = true;
   let appended = false;
   try{
+    const body=await fjSyncPayload(project,assign,stamp);if(!body)return;
     if(fjExportState.selectedTemplate && fjExportState.targetPath){
-      appended = await fjAppendToTarget(true);
+      appended = await fjAppendToTarget(true,body);
       if(!appended) return;
     }else if(!confirm('未设置模板或目标文件，仅复制并同步到工作台？本次将跳过 Excel 追加。')) return;
     if(stamp!==fjStamp()) return toast('分配已变动，未同步到工作台，请重新核对','warning');
-    const result = await api('POST','/api/bulk/import_episodes',{project_name:project,total_episodes:total,assign});
+    const result = await api('POST','/api/bulk/import_episodes',body);
     if(!result?.ok) throw new Error(result?.message || '分集未保存');
     let notice = '';
     try{
@@ -1087,7 +1216,7 @@ async function fjSyncToWorkbench(){
     if(result.file_synced===false) notice += '，提成项目文件未同步';
     toast(project+' 分集已同步'+notice,notice?'warning':'success');
     if(fjStamp()===stamp){
-      fjMaybeSaveHist();
+      fjMaybeSaveHist(true);
       fjCopyResult();
       fjResetAfterSync();
       if(typeof jumpToProject==='function') jumpToProject(project);
@@ -1445,7 +1574,7 @@ function fjClearTarget(){
 }
 
 // ===== 一键追加到目标（跳过预览，直接追加 + 自动打开 Excel） =====
-async function fjAppendToTarget(checked=false){
+async function fjAppendToTarget(checked=false,sync=null){
   const stamp = fjStamp();
   const assignList = fjGetAssignList(checked);
   if(!assignList.length) return false;
@@ -1453,7 +1582,7 @@ async function fjAppendToTarget(checked=false){
   if(!fjExportState.selectedTemplate){ toast('请先选模板','warning'); fjPickTemplate(); return; }
   if(!fjExportState.targetPath){ toast('请先设置目标文件','warning'); fjPickTargetPath(); return; }
   if(stamp!==fjStamp()) return toast('分配已变化，请重新追加','warning');
-  return fjOpenTimeModal(assignList, { skip_preview: true, open_excel: true });
+  return fjOpenTimeModal(assignList, { skip_preview: true, open_excel: true, sync });
 }
 
 // 点击"📊 导出预览"按钮
@@ -1516,6 +1645,7 @@ function fjOpenTimeModal(assignList, options){
     <div style="margin-bottom:14px"><h3 style="margin:0">⏰ 设置交片时间</h3></div>${html}</div>`;
   modal.style.display = 'flex';
   modal._assignList = assignList;
+  modal._sync = opts.sync;
   modal._stamp = fjStamp();
   modal.onclick = e => { if(e.target === modal) fjCloseTimeModal(); };
   modal._escape = e=>{ if(e.key==='Escape') fjCloseTimeModal(); };
@@ -1567,10 +1697,11 @@ async function fjSendExport(modal,skipPreview,openExcel){
     }catch(e){}
   }
 
+  if(modal._stamp!==fjStamp())throw new Error('分集或项目已变化，请重新确认');
   toast('⏳ 正在生成...');
   try{
     const payload = {
-      total_episodes:Number($('fjTotal').value),
+      total_episodes:fjEffectiveTotal(),
       template_name: fjExportState.selectedTemplate,
       originalTemplateName: fjExportState.selectedTemplate,
       projectName: project,
@@ -1579,6 +1710,10 @@ async function fjSendExport(modal,skipPreview,openExcel){
       statusText: '已分集',
       assign: assignList,
     };
+    if(modal._sync){
+      payload.expected_scope=modal._sync.expected_scope;
+      payload.previous_plan=modal._sync.previous_plan;
+    }
     if(skipPreview && fjExportState.targetPath){
       payload.target_path = fjExportState.targetPath;
       payload.open_excel = openExcel;
@@ -1755,7 +1890,7 @@ function fjDrawMap(check,total){
   };
 }
 function fjPickEpisode(n,shift){
-  const total=Number($('fjTotal').value), stamp=fjStamp();
+  const total=fjEffectiveTotal(), stamp=fjStamp();
   if(!fjPicker || !fjDisplayList().includes(fjPicker) || n<1 || n>total)return;
   const from=shift && fjAnchor?.stamp===stamp ? fjAnchor.n : n;
   const lo=Math.min(from,n), hi=Math.max(from,n);

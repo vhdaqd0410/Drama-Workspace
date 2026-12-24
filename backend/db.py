@@ -662,6 +662,27 @@ class Database:
             )
         _notify_projects_changed()
 
+    def replace_episode_assignment(self, name, plan, total, *, previous=None):
+        """同步替换分集和工作量。带快照的请求在写入时再次核对项目及分集。"""
+        from collections import Counter
+        sql = """UPDATE projects SET episode_plan=?, editor_workload=?,
+                 total_episodes=CASE WHEN ?>0 THEN ? ELSE total_episodes END
+                 WHERE name=?"""
+        args = [json.dumps(plan, ensure_ascii=False),
+                json.dumps(Counter(plan.values()), ensure_ascii=False), total, total, name]
+        if previous is not None:
+            sql += """ AND id=? AND leader_partial_episodes=?
+                       AND episode_plan IS ? AND total_episodes IS ?"""
+            args.extend([previous["id"], previous["leader_partial_episodes"],
+                         previous["episode_plan"], previous["total_episodes"]])
+        with self.get_conn() as conn:
+            updated = conn.execute(sql, args).rowcount == 1
+            if previous is not None and not updated:
+                raise LookupError("项目或分集已变化，请重新读取后再同步")
+        if updated:
+            _notify_projects_changed()
+        return updated
+
     def set_output_dir_name(self, name, dir_name):
         """设置项目单独的成片存放目录名（空串 = 使用全局默认）。"""
         with self.get_conn() as conn:

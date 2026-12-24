@@ -1620,7 +1620,63 @@ function toggleCardDetail(name, btn){
 }
 try{ window.toggleCardDetail = toggleCardDetail; }catch(_){}
 
+function leaderFlagLabel(limit){
+  return limit ? '前'+limit+'集 · 半提成' : '整剧提成';
+}
+function refreshLeaderFlag(flag,limit){
+  flag.dataset.scope=limit;
+  flag.textContent=leaderFlagLabel(limit);
+}
+
+// 仅在点击时创建一份选择器，避免为看板上每张卡片都挂载菜单和事件。
+let activeCardScope=null;
+function toggleCardScope(flag){
+  const same=activeCardScope?.flag===flag;
+  activeCardScope?.close();
+  if(same)return;
+  const item={name:flag.dataset.project,leader_partial_episodes:Number(flag.dataset.scope)};
+  const panel=document.createElement('div');
+  panel.className='card-scope-pop';
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label','组长提成');
+  panel.innerHTML=`<div><strong>组长提成</strong><button type="button" aria-label="关闭">×</button></div>
+    ${leaderScopeButtons(item)}<small>前 30 或 40 集按半部计，点击即保存</small>`;
+  document.body.append(panel);
+  const rect=flag.getBoundingClientRect(), margin=8;
+  const above=rect.bottom+panel.offsetHeight+margin>innerHeight && rect.top>=panel.offsetHeight+margin;
+  panel.style.left=Math.max(margin,Math.min(rect.left,innerWidth-panel.offsetWidth-margin))+'px';
+  panel.style.top=(above?rect.top-panel.offsetHeight-margin:rect.bottom+margin)+'px';
+  const events=new AbortController(), opts={capture:true,signal:events.signal};
+  function close(restoreFocus=false){
+    if(events.signal.aborted)return;
+    events.abort();
+    panel.remove();
+    flag.setAttribute('aria-expanded','false');
+    activeCardScope=null;
+    if(restoreFocus===true && flag.isConnected)flag.focus({preventScroll:true});
+  }
+  activeCardScope={flag,close};
+  flag.setAttribute('aria-expanded','true');
+  const outside=e=>{if(!flag.contains(e.target) && !panel.contains(e.target))close();};
+  document.addEventListener('pointerdown',outside,opts);
+  document.addEventListener('focusin',outside,opts);
+  window.addEventListener('resize',close,opts);
+  window.addEventListener('scroll',close,opts);
+  window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close(true);}
+  },opts);
+  panel.onclick=async e=>{
+    const button=e.target.closest('button');
+    if(!button)return;
+    const limit=Number(button.dataset.limit);
+    if(!button.hasAttribute('data-limit') || limit===item.leader_partial_episodes)return close(true);
+    if(await saveLeaderScope(item,limit,button.closest('.leader-options')))close(true);
+  };
+  panel.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+}
+
 function projectCardHTML(p){
+  const limit=Number(p.leader_partial_episodes)||0;
   const badge=getBadge(p.custom_status);
   const _st=p.custom_status||'';
   const synced=p.material_sync ?? p.sync_status==='synced';
@@ -1651,7 +1707,7 @@ function projectCardHTML(p){
     const label = m ? m[2] : sp;
     syncProgressHTML = `<div class="card-progress card-sync-progress" id="${syncProgId}">
       <div class="card-progress-bar"><div class="card-progress-fill sync-fill" style="width:${pct}%"></div></div>
-      <div class="card-progress-text"><span>📦 ${label}</span><span class="sync-pct">${pct}%</span></div>
+      <div class="card-progress-text"><span>📦 ${WB.escHtml(label)}</span><span class="sync-pct">${pct}%</span></div>
     </div>`;
   }
 
@@ -1709,7 +1765,7 @@ function projectCardHTML(p){
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
       <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
-      <div class="card-meta-line">${dept}${month}<button class="leader-flag" data-project="${pnameAttr}" ${p.leader_partial_episodes?'':'hidden'} onclick="openProjectDetail('${jsq(p.name)}')">${p.leader_partial_episodes?'前'+p.leader_partial_episodes+'集 · 半提成':''}</button>${(() => {
+      <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧、前 30 集或前 40 集，联动组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}${(() => {
   const cur = p.custom_status || '';
   const choices=WF_STATUS_OPTIONS.some(o=>o.v===cur)?WF_STATUS_OPTIONS:[...WF_STATUS_OPTIONS,{v:cur,label:cur}];
   const optsHtml = choices.map(o =>
@@ -2166,6 +2222,7 @@ function renderDashboard(filtersOnly){
   }
   const container=$('projectGrid');
   if(!container)return;
+  activeCardScope?.close();
   const opened=new Set([...container.querySelectorAll('.card-episodes-panel.open')].map(n=>panelKey(n)));
   function panelKey(node){
     return node.closest('[data-section-key]').dataset.sectionKey+'|'+node.id;

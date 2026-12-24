@@ -1545,6 +1545,7 @@ def api_projects_light():
                 result.append({
                     "name": name,
                     "total_episodes": proj.get("total_episodes", 0) or 0,
+                    "leader_partial_episodes": proj.get("leader_partial_episodes") or 0,
                     "custom_status": proj.get("custom_status", "") or "",
                     "department": proj.get("department", "") or "",
                 })

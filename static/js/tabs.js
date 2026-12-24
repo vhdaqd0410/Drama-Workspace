@@ -286,7 +286,8 @@ function leaderScopeButtons(item){
 let scopeSaving=false, exportingCommission=false;
 async function saveLeaderScope(item,limit,container){
   const previous=Number(item.leader_partial_episodes)||0;
-  if(previous===limit)return;
+  if(previous===limit)return true;
+  if(typeof fjSyncBusy!=='undefined' && fjSyncBusy){toast('分集正在同步，完成后再调整范围','info');return false;}
   if(exportingCommission)return toast('正在生成提成表，请生成后再调整范围','info');
   if(scopeSaving)return toast('正在保存，请稍后再试','info');
   scopeSaving=true;
@@ -306,9 +307,9 @@ async function saveLeaderScope(item,limit,container){
     }
     document.querySelectorAll('.leader-flag').forEach(flag=>{
       if(flag.dataset.project!==item.name)return;
-      flag.hidden=!limit;
-      flag.textContent=limit?'前'+limit+'集 · 半提成':'';
+      refreshLeaderFlag(flag,limit);
     });
+    if(typeof fjScopeSaved==='function')fjScopeSaved(item.name,limit);
     controls.forEach(b=>{
       if(b.closest('.leader-options')===container)b.setAttribute('aria-pressed',String(Number(b.dataset.limit)===limit));
     });
@@ -334,6 +335,7 @@ async function saveLeaderScope(item,limit,container){
     container.removeAttribute('aria-busy');
     scopeSaving=false;
   }
+  return saved;
 }
 
 function leaderSummary(row){
