@@ -56,3 +56,26 @@ def editor_for_filename(filename, editor_map):
     if n is None:
         return ""
     return editor_map.get(str(n), "")
+
+
+def valid_scope(value):
+    # 文件名解析支持 1–999 集。0 专用于整剧。
+    return type(value) is int and 0 <= value <= 999
+
+
+def scope_limit(project):
+    """前段项目的实际上限，整剧为 0。未知整剧长度时仍能按指定范围工作。"""
+    project = project or {}
+    limit = int(project.get('leader_partial_episodes') or 0)
+    total = int(project.get('total_episodes') or 0)
+    return min(total, limit) if total > 0 else limit
+
+
+def required_total(project):
+    """交付、输出进度与质检共同使用的应剪集数，不改素材总数。"""
+    return scope_limit(project) or int((project or {}).get('total_episodes') or 0)
+
+def qa_matches_scope(project, run):
+    """旧版报告没有范围字段，只能作为整剧报告使用。"""
+    summary = run.get('summary_json') or {}
+    return isinstance(summary, dict) and (summary.get('episode_limit') or 0) == scope_limit(project)

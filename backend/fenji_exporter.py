@@ -4,13 +4,17 @@
 被 enhanced_routes.py 的 /api/fenji/export_excel 路由调用。
 """
 import os as _os
+import re
+from copy import copy
 import io as _io
-import base64 as _b64
+import threading as _threading
 import datetime as _dt
 import logging as _logging
 
 import openpyxl
 from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
+
+from fenji_parser import add_checked_range
 
 _logger = _logging.getLogger(__name__)
 
@@ -30,90 +34,120 @@ CENTER = Alignment(horizontal='center', vertical='center', wrap_text=True)
 COL_WIDTHS = {'A': 32, 'B': 52, 'C': 26, 'D': 18, 'E': 12, 'F': 12}
 
 
+_workbook_lock = _threading.Lock()
+
+
+def _replace_workbook(path, contents, original):
+    # 同目录写完再替换。打开或等待确认期间若别人已保存，要求重新载入。
+    import tempfile
+    with tempfile.NamedTemporaryFile(dir=_os.path.dirname(_os.path.abspath(path)),
+                                     suffix='.tmp', delete=False) as temp:
+        stage = temp.name
+    try:
+        with open(stage, 'wb') as f:
+            f.write(contents)
+            f.flush()
+            _os.fsync(f.fileno())
+        with _workbook_lock:
+            if original is None:
+                if _os.path.exists(path):
+                    raise ValueError('目标文件刚刚被创建，请重新载入')
+            else:
+                with open(path, 'rb') as src:
+                    if src.read() != original:
+                        raise ValueError('目标文件已更新，请重新载入后再追加')
+            _os.replace(stage, path)
+    finally:
+        if _os.path.exists(stage):
+            _os.unlink(stage)
+
+
 def _clean_text(value):
     if not isinstance(value, str):
         return value
     return ''.join(c for c in value if ord(c) >= 32 or c in '\n\t')
 
 
-def _find_last_project_end(ws):
-    last_end = 0
-    for rng in ws.merged_cells.ranges:
-        if rng.min_col == 1 and rng.max_col == 1:
-            top_val = ws.cell(row=rng.min_row, column=1).value
-            if top_val:
-                last_end = max(last_end, rng.max_row)
-    if last_end == 0:
-        last_end = ws.max_row
-    return last_end
+def ordered_assignments(rows):
+    """只规范本次写入的分集，按每人最早集号排人并保留各段。"""
+    def first(part):
+        return int(part.partition('-')[0])
+
+    seen, by_person = {}, {}
+    for row in rows or ():
+        person = row.get('person')
+        ranges = add_checked_range(seen, person, row.get('range'))
+        by_person.setdefault(person.strip(), []).extend(ranges.split(','))
+    if not by_person:
+        raise ValueError("分集不能为空")
+    for parts in by_person.values():
+        parts.sort(key=first)
+    people = sorted(by_person, key=lambda p: first(by_person[p][0]))
+    return [{'person': p, 'range': ','.join(by_person[p])} for p in people]
 
 
-def _append_project(ws, start_row, project_name, path, assign_list, time_text, status_text):
-    n = len(assign_list)
-    end_row = start_row + n - 1
+def _is_assignment(value):
+    return bool(re.search(r"[:：]\s*\d", str(value or '')))
+
+
+def _append_project(ws, project_name, path, assign_list, time_text, status_text):
+    # 未合并的单人项目也占一行，不能只找最后一个合并区域。
+    start_row = ws.max_row + 1
+    end_row = start_row + len(assign_list) - 1
     for col in (1, 2, 4, 5):
         ws.merge_cells(start_row=start_row, end_row=end_row, start_column=col, end_column=col)
     ws.cell(row=start_row, column=1, value=_clean_text(project_name))
     ws.cell(row=start_row, column=2, value=_clean_text(path))
     ws.cell(row=start_row, column=4, value=_clean_text(time_text) if time_text else None)
     ws.cell(row=start_row, column=5, value=_clean_text(status_text) if status_text else None)
-    for i, d in enumerate(assign_list):
-        ws.cell(row=start_row + i, column=3,
-                value=_clean_text(f"{d['person']}：{d['range']}"))
-    return end_row
+    _write_assignments(ws, start_row, end_row, assign_list)
+    _beautify(ws, start_row, end_row)
 
 
-def _beautify(ws):
-    last_end = _find_last_project_end(ws)
-    blocks = []
-    for rng in ws.merged_cells.ranges:
-        if rng.min_col == 1 and rng.max_col == 1:
-            top_val = ws.cell(row=rng.min_row, column=1).value
-            if top_val:
-                blocks.append((rng.min_row, rng.max_row))
-    blocks.sort()
+def _beautify(ws, blk_start, blk_end):
+    # 仅在首个项目写入时初始化标题格式，不改其他项目的手动格式。
+    if blk_start <= 3 and not any(_is_assignment(ws.cell(r, 3).value) for r in range(1, blk_start)):
+        title_cell = ws.cell(row=1, column=1)
+        title_cell.font = Font(name='微软雅黑', size=TITLE_FONT_SIZE, bold=True, color='FFFFFF')
+        title_cell.fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
+        title_cell.alignment = Alignment(horizontal='center', vertical='center')
+        for col in range(1, 7):
+            for r in range(1, 3):
+                ws.cell(row=r, column=col).border = BORDER_ALL
 
-    title_cell = ws.cell(row=1, column=1)
-    title_cell.font = Font(name='微软雅黑', size=TITLE_FONT_SIZE, bold=True, color='FFFFFF')
-    title_cell.fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
-    title_cell.alignment = Alignment(horizontal='center', vertical='center')
-    for col in range(1, 7):
-        for r in range(1, 3):
-            ws.cell(row=r, column=col).border = BORDER_ALL
+        for col_letter, width in COL_WIDTHS.items():
+            ws.column_dimensions[col_letter].width = width
 
-    for col_letter, width in COL_WIDTHS.items():
-        ws.column_dimensions[col_letter].width = width
-
-    for (blk_start, blk_end) in blocks:
+    for col in (1, 2, 4, 5):
+        cell = ws.cell(row=blk_start, column=col)
+        cell.font = Font(name='微软雅黑', size=HEADER_FONT_SIZE, bold=True, color=HEADER_FONT)
+        cell.fill = PatternFill(start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type='solid')
+        cell.alignment = CENTER
+        cell.border = BORDER_ALL
+    for r in range(blk_start, blk_end + 1):
+        ws.row_dimensions[r].height = 22
+        cell_c = ws.cell(row=r, column=3)
+        cell_c.font = Font(name='微软雅黑', size=BODY_FONT_SIZE)
+        cell_c.alignment = CENTER
+        cell_c.border = BORDER_ALL
         for col in (1, 2, 4, 5):
-            cell = ws.cell(row=blk_start, column=col)
-            cell.font = Font(name='微软雅黑', size=HEADER_FONT_SIZE, bold=True, color=HEADER_FONT)
-            cell.fill = PatternFill(start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type='solid')
-            cell.alignment = CENTER
+            cell = ws.cell(row=r, column=col)
             cell.border = BORDER_ALL
-        c_cell = ws.cell(row=blk_start, column=3)
-        c_cell.font = Font(name='微软雅黑', size=BODY_FONT_SIZE)
-        c_cell.alignment = CENTER
-        c_cell.border = BORDER_ALL
+            cell.alignment = CENTER
+            if r != blk_start:
+                cell.fill = PatternFill(start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type='solid')
+    e_val = ws.cell(row=blk_start, column=5).value
+    if e_val and '已分集' in str(e_val):
         for r in range(blk_start, blk_end + 1):
-            ws.row_dimensions[r].height = 22
-            cell_c = ws.cell(row=r, column=3)
-            cell_c.font = Font(name='微软雅黑', size=BODY_FONT_SIZE)
-            cell_c.alignment = CENTER
-            cell_c.border = BORDER_ALL
-            for col in (1, 2, 4, 5):
-                cell = ws.cell(row=r, column=col)
-                cell.border = BORDER_ALL
-                cell.alignment = CENTER
-                if r != blk_start:
-                    cell.fill = PatternFill(start_color=HEADER_FILL, end_color=HEADER_FILL, fill_type='solid')
-        e_val = ws.cell(row=blk_start, column=5).value
-        if e_val and '已分集' in str(e_val):
-            for r in range(blk_start, blk_end + 1):
-                cell = ws.cell(row=r, column=5)
-                cell.font = Font(name='微软雅黑', size=HEADER_FONT_SIZE, bold=True, color=DONE_FONT)
-                cell.fill = PatternFill(start_color=DONE_FILL, end_color=DONE_FILL, fill_type='solid')
-    return blocks
+            cell = ws.cell(row=r, column=5)
+            cell.font = Font(name='微软雅黑', size=HEADER_FONT_SIZE, bold=True, color=DONE_FONT)
+            cell.fill = PatternFill(start_color=DONE_FILL, end_color=DONE_FILL, fill_type='solid')
+
+
+def _as_bytes(wb):
+    buf = _io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 def export_from_template(tpl_bytes, project_name, path, assign_list,
@@ -125,15 +159,8 @@ def export_from_template(tpl_bytes, project_name, path, assign_list,
     wb = openpyxl.load_workbook(_io.BytesIO(tpl_bytes))
     ws = wb[wb.sheetnames[0]]
 
-    last_end = _find_last_project_end(ws)
-    start_row = last_end + 1
-
-    _append_project(ws, start_row, project_name, path, assign_list, time_text, status_text)
-    _beautify(ws)
-
-    buf = _io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    _append_project(ws, project_name, path, ordered_assignments(assign_list), time_text, status_text)
+    return _as_bytes(wb)
 
 
 def backup_template(tpl_bytes, original_name, backup_dir):
@@ -156,117 +183,115 @@ def list_templates(tpl_dir):
             if f.lower().endswith(('.xlsx', '.xlsm')) and not f.startswith('~$')]
 
 
-def _iter_project_blocks(ws):
-    """解析工作表里的项目块，返回 [{start_row, end_row, name, path, time, status, assign_rows}]。
+def _find_project(ws, name):
+    """合并块以 A 列边界为准，未合并的旧表只取连续分集行。"""
+    if not name or not name.strip():
+        raise ValueError("缺少项目名称")
+    last = ws.max_row
+    for row in range(1, last + 1):
+        if str(ws.cell(row, 1).value or '').strip() != name:
+            continue
+        for rng in ws.merged_cells.ranges:
+            if rng.min_col == rng.max_col == 1 and rng.min_row == row:
+                return row, rng.max_row
+        end = row
+        while end < last and not ws.cell(end + 1, 1).value and _is_assignment(ws.cell(end + 1, 3).value):
+            end += 1
+        return row, end
+    return None
 
-    判定规则：第 1 列（A 列）非空的单元格标记一个项目块的起始行；
-    块结束行 = 下一个第 1 列非空行 - 1（或 max_row）。
-    第 3 列（C 列）逐行存 "剪辑师：范围"。
-    """
-    blocks = []
-    cur = None
-    for r in range(1, ws.max_row + 1):
-        val_a = ws.cell(row=r, column=1).value
-        a = (str(val_a).strip() if val_a is not None else '')
-        if a:
-            # 标题行（如"九月份"）不属于项目块：跳过单行且无 C 列内容的行
-            if cur is not None:
-                cur['end_row'] = r - 1
-                blocks.append(cur)
-            cur = {
-                'start_row': r,
-                'end_row': r,
-                'name': a,
-                'path': (str(ws.cell(row=r, column=2).value or '')).strip(),
-                'time': (str(ws.cell(row=r, column=4).value or '')).strip(),
-                'status': (str(ws.cell(row=r, column=5).value or '')).strip(),
-                'assign_rows': [],
-            }
-        if cur is not None:
-            c = ws.cell(row=r, column=3).value
-            if c and str(c).strip():
-                cur['assign_rows'].append(str(c).strip())
-    if cur is not None:
-        cur['end_row'] = ws.max_row
-        blocks.append(cur)
-    # 剔除"标题行"：块内没有任何 assign_rows 且只有 1 行
-    return [b for b in blocks if b['assign_rows'] or (b['end_row'] - b['start_row'] + 1) > 1]
+
+def _resize_project(ws, start, end, count):
+    """调整目标项目的行数。openpyxl 插删行不会自动平移后续合并区域和行高。"""
+    new_end = start + count - 1
+    delta = new_end - end
+    if not delta:
+        return end
+    if delta < 0:
+        # 尾行有额外数据时保留这些行，只清空多余的分集文本。
+        for row in ws.iter_rows(min_row=new_end + 1, max_row=end):
+            if any(c.comment or c.hyperlink or (c.column != 3 and c.value is not None) for c in row):
+                return end
+
+    headers, following = [], []
+    for rng in list(ws.merged_cells.ranges):
+        if rng.min_row > end:
+            following.append(rng)
+        elif (rng.min_row == start and rng.max_row == end and
+              rng.min_col == rng.max_col and rng.min_col in (1, 2, 4, 5)):
+            headers.append(rng)
+        elif rng.max_row > min(end, new_end):
+            if delta < 0:
+                return end
+            raise ValueError("项目边界有跨行合并，请先检查目标表")
+
+    for rng in headers:
+        ws.unmerge_cells(str(rng))
+    for rng in following:
+        ws.merged_cells.remove(rng)
+    if delta > 0:
+        ws.insert_rows(end + 1, delta)
+    else:
+        ws.delete_rows(new_end + 1, -delta)
+    for rng in following:
+        rng.shift(row_shift=delta)
+        ws.merged_cells.add(rng)
+
+    # 插删行时超链接仍指向旧单元格坐标，需要跟随原单元格移动。
+    for row in ws.iter_rows(min_row=new_end + 1):
+        for cell in row:
+            if cell.hyperlink:
+                cell.hyperlink.ref = cell.coordinate
+
+    dims = ws.row_dimensions
+    for index in sorted(list(dims), reverse=delta > 0):
+        if index > end:
+            dim = dims.pop(index)
+            dim.index = index + delta
+            dims[dim.index] = dim
+        elif index > new_end:
+            del dims[index]
+    for rng in headers:
+        ws.merge_cells(start_row=start, end_row=new_end,
+                       start_column=rng.min_col, end_column=rng.max_col)
+    for row in range(end + 1, new_end + 1):
+        dims[row].height = dims[end].height
+        ws.cell(row, 3)._style = copy(ws.cell(end, 3)._style)
+    return new_end
+
+
+def _write_assignments(ws, start, end, rows):
+    for row in range(start, end + 1):
+        current = ws.cell(row, 3).value
+        if current and not _is_assignment(current):
+            raise ValueError(f"第 {row} 行含非分集内容，已停止覆盖，请检查目标表")
+    end = _resize_project(ws, start, end, len(rows))
+    for row in range(start, end + 1):
+        item = rows[row - start] if row - start < len(rows) else None
+        ws.cell(row, 3).value = _clean_text(f"{item['person']}：{item['range']}") if item else None
 
 
 def export_upsert(tpl_bytes, project_name, path, assign_list,
                   time_text='', status_text='已分集'):
-    """upsert 模式：目标文件里同名项目块原地更新，否则追加到末尾。
-
-    返回新文件 bytes，以及 { updated: bool } 标记是更新还是新增。
-    """
+    """只更新同名项目或追加到末尾，原有项目不参与重新排序。"""
+    rows = ordered_assignments(assign_list)
     wb = openpyxl.load_workbook(_io.BytesIO(tpl_bytes))
     ws = wb[wb.sheetnames[0]]
-
-    blocks = _iter_project_blocks(ws)
-    # 收集标题行内容（row 1 通常是月份标题，保持不动）
-    title_val = ws.cell(row=1, column=1).value
-
-    updated = False
-    for b in blocks:
-        if b['name'] == project_name:
-            b['path'] = path
-            if time_text:
-                b['time'] = time_text
-            b['status'] = status_text
-            b['assign_rows'] = [f"{d['person']}：{d['range']}" for d in assign_list]
-            updated = True
-            break
-    if not updated:
-        blocks.append({
-            'start_row': 0, 'end_row': 0,
-            'name': project_name, 'path': path,
-            'time': time_text, 'status': status_text,
-            'assign_rows': [f"{d['person']}：{d['range']}" for d in assign_list],
-        })
-
-    # 清空数据区（第 2 行起）：先解除所有合并，再删除行
-    for rng in list(ws.merged_cells.ranges):
-        if rng.min_row >= 2:
-            try:
-                ws.unmerge_cells(str(rng))
-            except Exception:
-                pass
-    if ws.max_row >= 2:
-        ws.delete_rows(2, ws.max_row - 1)
-
-    # 重写所有项目块（保持原顺序，同名项目已原位更新）
-    start = 2
-    for b in blocks:
-        # 把 "剪辑师：范围" 字符串拆回 dict 列表，复用 _append_project 的合并逻辑
-        alist = []
-        for line in b['assign_rows']:
-            if '：' in line:
-                p, r = line.split('：', 1)
-            elif ':' in line:
-                p, r = line.split(':', 1)
-            else:
-                continue
-            alist.append({'person': p.strip(), 'range': r.strip()})
-        if not alist:
-            alist = [{'person': '', 'range': ''}]
-        end = _append_project(ws, start, b['name'], b['path'], alist, b['time'], b['status'])
-        start = end + 1
-
-    _beautify(ws)
-
-    buf = _io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue(), updated
+    target = _find_project(ws, project_name)
+    if not target:
+        _append_project(ws, project_name, path, rows, time_text, status_text)
+    else:
+        start, end = target
+        _write_assignments(ws, start, end, rows)
+        ws.cell(start, 2).value = _clean_text(path)
+        if time_text:
+            ws.cell(start, 4).value = _clean_text(time_text)
+        ws.cell(start, 5).value = _clean_text(status_text)
+    return _as_bytes(wb), bool(target)
 
 
 def update_project_assign_in_file(file_path, project_name, assign_list):
-    """把某项目的分集原地写回项目文件（保留交片时间/状态/路径等，仅替换分集行）。
-
-    仅当文件里已存在该项目块时才更新（不新增项目），用于保证工作台 DB 分集
-    与提成工具的输入项目文件一致（避免“工作台 155 集、提成表 153 集”）。
-
-    返回 (ok: bool, message: str)。失败（如文件被 Excel 占用）不抛异常。
-    """
+    """提成文件仅回写已有项目的分集，保留手填信息，写前核对原文件。"""
     if not file_path or not _os.path.isfile(file_path):
         return False, '目标文件不存在'
     try:
@@ -274,57 +299,14 @@ def update_project_assign_in_file(file_path, project_name, assign_list):
             data = f.read()
         wb = openpyxl.load_workbook(_io.BytesIO(data))
         ws = wb[wb.sheetnames[0]]
-        blocks = _iter_project_blocks(ws)
-        target = None
-        for b in blocks:
-            if b['name'] == project_name:
-                target = b
-                break
+        target = _find_project(ws, project_name)
         if target is None:
             return False, '项目不在目标文件中'
-        # 仅替换分集行，保留 path/time/status
-        target['assign_rows'] = [
-            "%s：%s" % (d.get('person', ''), d.get('range', ''))
-            for d in (assign_list or [])
-            if d.get('person') and str(d.get('range', '')).strip()
-        ]
-        # 清空数据区（第 2 行起）后重写所有块
-        for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= 2:
-                try:
-                    ws.unmerge_cells(str(rng))
-                except Exception:
-                    pass
-        if ws.max_row >= 2:
-            ws.delete_rows(2, ws.max_row - 1)
-        start = 2
-        for b in blocks:
-            alist = []
-            for line in b['assign_rows']:
-                if '：' in line:
-                    p, r = line.split('：', 1)
-                elif ':' in line:
-                    p, r = line.split(':', 1)
-                else:
-                    continue
-                alist.append({'person': p.strip(), 'range': r.strip()})
-            if not alist:
-                alist = [{'person': '', 'range': ''}]
-            end = _append_project(ws, start, b['name'], b['path'], alist,
-                                  b['time'], b['status'])
-            start = end + 1
-        _beautify(ws)
-        tmp = file_path + '.tmp'
-        wb.save(tmp)
-        _os.replace(tmp, file_path)
+        _write_assignments(ws, *target, ordered_assignments(assign_list))
+        _replace_workbook(file_path, _as_bytes(wb), data)
         return True, 'ok'
     except Exception as e:
         _logger.warning('更新项目文件分集失败(%s): %s', file_path, e)
-        try:
-            if _os.path.exists(file_path + '.tmp'):
-                _os.unlink(file_path + '.tmp')
-        except Exception:
-            pass
         return False, str(e)
 
 
@@ -336,13 +318,14 @@ def assign_dict_to_list(assign):
     from collections import defaultdict
     by_editor = defaultdict(list)
     for ep, name in (assign or {}).items():
-        if name and str(name).strip():
-            try:
-                by_editor[str(name).strip()].append(int(ep))
-            except (TypeError, ValueError):
-                continue
+        key = str(ep).strip()
+        if not name or not str(name).strip() or not key.isdecimal() or len(key) > 10:
+            continue
+        number = int(key)
+        if 1 <= number <= 100000:
+            by_editor[str(name).strip()].append(number)
     out = []
-    for person, eps in by_editor.items():
+    for person, eps in sorted(by_editor.items(), key=lambda pair: min(pair[1])):
         eps = sorted(set(eps))
         parts = []
         s = prev = eps[0]

@@ -813,7 +813,13 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
     sub_x = info.get('sub_x', 0)
     sub_w = info.get('sub_w', width)
 
-    cp_path = os.path.join(base, cp_folder, vfile)
+    # 前段项目按集号对应不同版本。同一集在各版本目录中的文件名可以不同。
+    version_files = info.get("version_files") or {}
+
+    def _version_path(folder):
+        return os.path.join(base, folder, version_files.get(folder, vfile))
+
+    cp_path = _version_path(cp_folder)
     if cache:
         duration = cache.get_duration(cp_path)
     else:
@@ -837,7 +843,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         for folder in all_video_folders:
             if cancel_token and cancel_token.cancelled:
                 break
-            path = os.path.join(base, folder, vfile)
+            path = _version_path(folder)
             if os.path.exists(path):
                 ver_duration = (duration if folder == cp_folder
                                 else (cache.get_duration(path) if cache
@@ -869,7 +875,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
                 break
             if _cpf not in all_video_folders:
                 continue
-            hpath = os.path.join(base, _cpf, vfile)
+            hpath = _version_path(_cpf)
             if not os.path.exists(hpath):
                 continue
             _cp_hs = check_hard_subtitle(
@@ -910,13 +916,13 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
             _ts += 2.0
 
         frame_diff_by_folder = {}  # {folder: compare_versions_by_framediff result}
-        cp_path_for_diff = os.path.join(base, cp_folder, vfile)
+        cp_path_for_diff = _version_path(cp_folder)
         for hf in all_video_folders:
             if hf in cp_like_folders:
                 continue  # 成片性质版本(成片/无码版)不参与"无字幕"帧差对比
             if cancel_token and cancel_token.cancelled:
                 break
-            hpath = os.path.join(base, hf, vfile)
+            hpath = _version_path(hf)
             if os.path.exists(hpath):
                 hs_duration = (cache.get_duration(hpath) if cache
                                else get_video_duration(hpath))
@@ -956,14 +962,14 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         for _clf in cp_like_folders:
             if _clf == cp_folder:
                 continue
-            _clf_path = os.path.join(base, _clf, vfile)
+            _clf_path = _version_path(_clf)
             if not os.path.exists(_clf_path) or not fd_timestamps:
                 continue
             _per_ns = {}
             for _nsf in all_video_folders:
                 if _nsf in cp_like_folders:
                     continue
-                _nsf_path = os.path.join(base, _nsf, vfile)
+                _nsf_path = _version_path(_nsf)
                 if not os.path.exists(_nsf_path):
                     continue
                 _fd2 = compare_versions_by_framediff(
@@ -1178,7 +1184,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
     if info.get('opt_duration'):
         ver_paths = {}
         for folder in all_video_folders:
-            path = os.path.join(base, folder, vfile)
+            path = _version_path(folder)
             if os.path.exists(path):
                 ver_paths[folder] = path
         if len(ver_paths) > 1:
@@ -1194,7 +1200,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
     for folder in all_video_folders:
         if cancel_token and cancel_token.cancelled:
             break
-        path = os.path.join(base, folder, vfile)
+        path = _version_path(folder)
         if os.path.exists(path):
             fps = cache.get_fps(path) if cache else get_video_fps(path)
             if fps > 0:
@@ -1334,12 +1340,13 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
     cp_folder = opts["cp_folder"]
     cp_dir = os.path.join(base, cp_folder)
     video_files = sorted(
-        [f for f in os.listdir(cp_dir) if f.endswith(VIDEO_EXTS)],
+        [f for f in os.listdir(cp_dir) if f.lower().endswith(VIDEO_EXTS)],
         key=natural_sort_key
     )
     # 断点续检：只检测传入的未检视频，避免与已检结果重复
-    if only_videos:
-        video_files = [f for f in video_files if f in set(only_videos)]
+    if only_videos is not None:
+        wanted = set(only_videos)
+        video_files = [f for f in video_files if f in wanted]
     total = len(video_files)
 
     if not video_files:
@@ -1426,8 +1433,11 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {}
         for vfile in video_files:
+            info = folder_info
+            if opts.get("version_files"):
+                info = {**folder_info, "version_files": opts["version_files"][vfile]}
             future = executor.submit(
-                _isolated_video, base, vfile, folder_info, cancel_token
+                _isolated_video, base, vfile, info, cancel_token
             )
             futures[future] = vfile
 

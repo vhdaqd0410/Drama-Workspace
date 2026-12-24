@@ -143,17 +143,24 @@ function qa2AddRecent(dir) {
 }
 
 // ---------- 设置目录 → 自动扫描 ----------
-function qa2SetDir(dir) {
+function qa2SetDir(dir, projectName) {
     if (!dir) return;
     $('qa2Dir').value = dir;
     qa2AddRecent(dir);
-    qa2ScanDir(dir);
+    qa2ScanDir(dir, projectName);
 }
 
-function qa2ScanDir(dir) {
+var qa2ScanSeq=0;
+function qa2ScanDir(dir, projectName) {
+    const scan=++qa2ScanSeq;
+    qa2State.layout=null;
+    $('qa2CpFolder').innerHTML='';
+    $('qa2FileLabel').textContent='正在核对文件…';
     qa2Log('扫描目录: ' + dir);
-    api('POST', '/api/qa/scan_dir', { project_path: dir }).then(function (resp) {
+    api('POST', '/api/qa/scan_dir', { project_path: dir, project_name:projectName||'' }).then(function (resp) {
+        if(scan!==qa2ScanSeq || $('qa2Dir').value.trim()!==dir.trim())return;
         if (!resp || !resp.ok) {
+            $('qa2FileLabel').textContent='扫描失败，请重新选择目录';
             qa2Log('✗ 扫描失败: ' + ((resp && resp.message) || '未知错误'));
             return;
         }
@@ -256,24 +263,7 @@ function qa2ScanDir(dir) {
             srtLbl.textContent = '✗ 未检测到字幕文件夹';
         }
 
-        // 文件校验标签
-        var fcLbl = $('qa2FileLabel');
-        var fileCounts = layout.file_counts || {};
-        var srtCount = layout.srt_count || 0;
-        var allVals = [];
-        Object.keys(fileCounts).forEach(function (k) { allVals.push(fileCounts[k]); });
-        if (layout.srt_folder) allVals.push(srtCount);
-        var consistent = allVals.length > 0 && allVals.every(function (v) { return v === allVals[0]; });
-        if (consistent && allVals.length > 0) {
-            fcLbl.className = 'qa-info qa-info-ok';
-            fcLbl.textContent = '✓ 一致（' + allVals[0] + '个 × ' + allVals.length + '个文件夹）';
-        } else {
-            var parts = [];
-            Object.keys(fileCounts).forEach(function (k) { parts.push(k + '=' + fileCounts[k]); });
-            if (layout.srt_folder) parts.push('字幕=' + srtCount);
-            fcLbl.className = 'qa-info qa-info-bad';
-            fcLbl.textContent = '✗ 不一致: ' + (parts.join(' / ') || '空');
-        }
+        qa2RefreshFileCheckLabel();
 
         // 字幕区域标签：按分辨率匹配已保存
         qa2UpdateSubRegionLabel();
@@ -283,6 +273,8 @@ function qa2ScanDir(dir) {
                '  硬字幕版本→' + (Object.keys(qa2State.hardsubVars).join(',') || '(无)') +
                '  字幕→' + (layout.srt_folder || '(无)'));
     }).catch(function (e) {
+        if(scan!==qa2ScanSeq)return;
+        $('qa2FileLabel').textContent='扫描失败，请重新选择目录';
         qa2Log('✗ 扫描异常: ' + e.message);
         toast('扫描失败: ' + e.message, 'error');
     });
@@ -396,16 +388,21 @@ function qa2RefreshFileCheckLabel() {
     folders.forEach(function (f) { if (typeof fileCounts[f] === 'number') allVals.push(fileCounts[f]); });
     if (layout.srt_folder) allVals.push(srtCount);
     var consistent = allVals.length > 0 && allVals.every(function (v) { return v === allVals[0]; });
+    var scope = layout.episode_limit;
+    var selected = folders.concat(layout.srt_folder || []);
+    var invalid = (layout.invalid_folders || []).filter(function(f){return selected.includes(f);});
+    if(scope) consistent = consistent && allVals[0]===scope && !invalid.length && allVals.length===selected.length;
+    var label = scope ? '前 '+scope+' 集 · ' : '';
     var fcLbl = $('qa2FileLabel');
     if (consistent && allVals.length > 0) {
         fcLbl.className = 'qa-info qa-info-ok';
-        fcLbl.textContent = '✓ 一致（' + allVals[0] + '个 × ' + allVals.length + '个文件夹）';
+        fcLbl.textContent = label + '✓ 一致（' + allVals[0] + '个 × ' + allVals.length + '个文件夹）';
     } else {
         var parts = [];
         folders.forEach(function (f) { if (typeof fileCounts[f] === 'number') parts.push(f + '=' + fileCounts[f]); });
         if (layout.srt_folder) parts.push('字幕=' + srtCount);
         fcLbl.className = 'qa-info qa-info-bad';
-        fcLbl.textContent = '✗ 不一致: ' + (parts.join(' / ') || '空');
+        fcLbl.textContent = label + (invalid.length ? '缺集或重复集号（'+invalid.join('、')+'）' : '✗ 数量不一致 ') + (parts.join(' / ') || '空');
     }
 }
 

@@ -13,6 +13,7 @@ except ImportError:
     FileSystemEventHandler = object
 
 from sync_engine import find_dir_recursive
+import episode_number
 from output_dir_util import get_output_dir_name as _resolve_output_dir_name
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,8 @@ class DeliveryHandler(FileSystemEventHandler):
 class Watcher:
     """成片目录监听器 — 递归查找并监听所有 01上映单集版"""
 
-    def __init__(self, config, db):
+    def __init__(self, config, db, sync_engine=None):
+        self.sync_engine = sync_engine
         self.config = config
         self.db = db
         self.nas = config["nas"]
@@ -220,6 +222,21 @@ class Watcher:
             return
 
         filename = os.path.basename(file_path)
+
+        # 只剪前段时，自动监听使用和手动回传相同的文件校验及缺集判定。
+        limit = episode_number.scope_limit(proj)
+        if limit:
+            n = episode_number.extract_episode_number(filename)
+            if not n or n > limit:
+                logger.info("不自动回传未识别或范围外成片: %s %s", project_name, filename)
+                return
+            if self.sync_engine is None:
+                logger.warning("自动回传引擎未初始化: %s", project_name)
+                return
+            ok, msg = self.sync_engine.deliver_file(project_name, file_path)
+            if not ok:
+                logger.warning("自动回传失败: %s %s", project_name, msg)
+            return
 
         # 递归查找制作部 NAS 中该项目的 01上映单集版 目录
         dir_name = self._get_output_dir_name(project_name)

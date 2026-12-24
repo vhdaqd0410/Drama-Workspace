@@ -38,9 +38,11 @@ function fjSetProjectTotal(value){
   const input=$('fjTotal');
   input.value=Number(value)>0?value:70;
   input.dataset.suggested=Number(value)>0?'':'1';
+  input.placeholder='';
 }
 function fjEffectiveTotal(){
-  const total=Number($('fjTotal').value);
+  const input=$('fjTotal'), total=Number(input.value);
+  if(fjScopeLimit && input.dataset?.suggested)return fjScopeLimit;
   return fjScopeLimit && Number.isInteger(total) && total<=100000 ? Math.min(total,fjScopeLimit) : total;
 }
 function fjFullDraft(){
@@ -54,7 +56,14 @@ function fjFullDraft(){
 }
 function fjScopeDraft(project,limit,draft){
   fjScopeProject=project;
-  fjScopeLimit=[30,40].includes(Number(limit)) ? Number(limit) : 0;
+  const n=Number(limit);
+  fjScopeLimit=Number.isInteger(n) && n>=1 && n<=999 ? n : 0;
+  // 原总数尚未确认时，分集按选择的前 N 集进行，不能被整剧默认值 70 截短。
+  const input=$('fjTotal');
+  if(input.dataset?.suggested){
+    input.value=fjScopeLimit?'':70;
+    input.placeholder=fjScopeLimit?'尚未确认':'';
+  }
   fjParked={};
   fjRanges={...draft};
   if(fjScopeLimit){
@@ -78,25 +87,22 @@ function fjRenderScope(total){
   if(!host)return;
   const name=$('fjProject').value;
   const ready=!!name && name===fjScopeProject;
-  const key=String(ready)+':'+fjScopeLimit;
+  const input=$('fjTotal');
+  const item={name,leader_partial_episodes:fjScopeLimit,total_episodes:input.dataset.suggested?0:Number(input.value)};
+  const key=JSON.stringify([name,ready,fjScopeLimit,leaderScopeMax(item)]);
   if(host.dataset.key!==key){
     host.dataset.key=key;
-    host.innerHTML=leaderScopeButtons({leader_partial_episodes:fjScopeLimit});
-    if(!ready)host.querySelectorAll('button').forEach(b=>b.disabled=true);
+    host.innerHTML=leaderScopeButtons(item);
+    if(ready)bindLeaderScope(host.querySelector('.leader-options'),item);
+    else host.querySelectorAll('button,input').forEach(el=>el.disabled=true);
   }
   const valid=Number.isInteger(total)&&total>0&&total<=100000;
   $('fjScopeInfo').innerHTML=!ready?'先选择项目':(valid?'本次分配 1–'+total+' 集 · ':'')+
-    (fjScopeLimit?'<b>组长半提成</b>':'组长整剧提成')+' · 点击即保存';
+    (fjScopeLimit?'<b>组长半提成</b>':'组长整剧提成')+' · 联动质检与回传';
   const note=$('fjParkedNote');
   const parked=new Set(Object.values(fjParked).flatMap(fjParseRange));
   note.hidden=!parked.size;
   note.textContent=parked.size?'已暂存范围外的 '+parked.size+' 集分配，切回整剧可恢复。同步前原分集不变。':'';
-}
-function fjChooseScope(e){
-  const btn=e.target.closest('[data-limit]');
-  const name=$('fjProject').value;
-  if(!btn || !name || name!==fjScopeProject)return;
-  return saveLeaderScope({name,leader_partial_episodes:fjScopeLimit}, Number(btn.dataset.limit),btn.closest('.leader-options'));
 }
 function fjScopeSaved(name,limit){
   if(typeof fenjiLight!=='undefined'){
@@ -113,7 +119,8 @@ function fjScopeFor(name){
 
 const fjUndoStack = [];
 function fjStamp(){
-  return JSON.stringify([$('fjProject').value,$('fjTotal').value,fjSelected,fjFullDraft(),fjScopeLimit]);
+  const input=$('fjTotal');
+  return JSON.stringify([$('fjProject').value,input.value,fjSelected,fjFullDraft(),fjScopeLimit,!!input.dataset?.suggested]);
 }
 function fjRemember(){
   const stamp = fjStamp();
@@ -129,9 +136,12 @@ function fjUndo(){
   while(fjUndoStack.length){
     const stamp = fjUndoStack.pop();
     if(stamp===fjStamp()) continue;
-    const [project,total,people,ranges] = JSON.parse(stamp);
+    const [project,total,people,ranges,,suggested] = JSON.parse(stamp);
     if(project!==$('fjProject').value){ fjResetUndo(); break; }
-    fjSelected=people; $('fjTotal').value=total;
+    fjSelected=people;
+    const input=$('fjTotal');
+    input.value=total;
+    if(input.dataset)input.dataset.suggested=suggested?'1':'';
     fjScopeDraft(project,fjScopeLimit,ranges);
     fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjSaveSession();
     break;
@@ -319,7 +329,7 @@ function fjRenderTable(){
   const body = $('fjAllocBody');
   const empty = $('fjTableEmpty');
   // 表格显示列表 = 已勾选的人（按勾选顺序，含尚未分配集数的）+ 已分配但未勾选的人
-  // 注意：fjOrderedPersons 只含已分配的人（供对齐/导出用），表格用 fjDisplayList
+  // 注意：fjOrderedPersons 只含已分配的人（供对齐用），表格用 fjDisplayList
   const names = fjDisplayList();
   if(names.length === 0){
     body.innerHTML = ''; fjUpdateValidation();
@@ -513,7 +523,7 @@ function fjGetStartEpisode(rangeStr){
   const eps = fjParseRange(rangeStr).sort((a,b)=>a-b);
   return eps[0] || 1;
 }
-// 分配/对齐顺序 = 勾选顺序（fjSelected）。供对齐/导出用（只含已分配的人）。
+// 分配/对齐顺序 = 勾选顺序（fjSelected）。供对齐用（只含已分配的人）。
 function fjOrderedPersons(){
   const inRanges = Object.keys(fjRanges);
   const ordered = fjSelected.filter(p => inRanges.includes(p));
@@ -593,50 +603,49 @@ function fjCheckedPlan(allowPartial=false){
   return assign;
 }
 
+// 仅结果按最早集号排序。编辑列表、模板与撤销记录仍保留原顺序。
+function fjResultRows(ranges=fjRanges){
+  const rows=[];
+  for(const [person,raw] of Object.entries(ranges)){
+    const {segments,nums}=FenjiCore.parseSegments(raw);
+    if(!segments.length)continue;
+    segments.sort((a,b)=>parseInt(a,10)-parseInt(b,10));
+    rows.push({person,segments,count:nums.length,start:parseInt(segments[0],10)});
+  }
+  return rows.sort((a,b)=>a.start-b.start);
+}
+
 function fjRenderPreview(){
-  const byEditor = Object.create(null);
-  Object.entries(fjRanges).forEach(([p,r]) => {
-    fjParseRange(r).forEach(ep => {
-      if(!byEditor[p]) byEditor[p] = [];
-      byEditor[p].push(ep);
-    });
-  });
-  const names = Object.keys(byEditor);
-  if(names.length === 0){ $('fjPreview').innerHTML = '<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>'; return; }
+  const rows=fjResultRows();
+  if(!rows.length){
+    $('fjPreview').innerHTML='<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>';
+    $('fjStats').innerHTML='';
+    return;
+  }
 
   let html = '<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;padding:8px;background:#f5f5f7;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:6px">';
   html += '<div>剪辑师</div><div>集数</div><div>数量</div></div>';
 
   const total = fjEffectiveTotal();
-  const maxPer = Math.max(...names.map(n => byEditor[n].length), 1);
   const colors = ['#0071e3','#34c759','#ff9f0a','#af52de','#ff2d55','#5ac8fa','#ffcc00','#ff3b30'];
 
-  names.forEach((name, idx) => {
-    const eps = byEditor[name].slice().sort((a,b)=>a-b);
-    const ranges = []; let s = eps[0], prev = eps[0];
-    for(let i=1;i<eps.length;i++){ if(eps[i]===prev+1) prev=eps[i]; else { ranges.push(s===prev?`${s}`:`${s}-${prev}`); s=prev=eps[i]; } }
-    ranges.push(s===prev?`${s}`:`${s}-${prev}`);
-    const pct = total > 0 ? (eps.length / total * 100) : 0;
+  rows.forEach(({person:name,segments,count},idx)=>{
     const color = colors[idx % colors.length];
 
     html += `<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid #f0f0f0;font-size:13px">`;
     html += `<div style="font-weight:600;color:${color}">${escHtml(name)}</div>`;
-    html += `<div style="font-family:Menlo,Consolas,monospace;color:var(--text-sec)">${ranges.join(', ')}</div>`;
-    html += `<div style="text-align:right;font-weight:600">${eps.length}</div></div>`;
-
-    // Stat bar
-    const barW = Math.max(4, eps.length / total * 100);
+    html += `<div style="font-family:Menlo,Consolas,monospace;color:var(--text-sec)">${segments.join(', ')}</div>`;
+    html += `<div style="text-align:right;font-weight:600">${count}</div></div>`;
   });
 
   $('fjPreview').innerHTML = html;
 
   // Stats bars
   let stats = '<div style="font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:6px">📊 工作量分布</div>';
-  names.forEach((name, idx) => {
-    const n = byEditor[name].length;
+  rows.forEach(({person:name,count:n},idx)=>{
     const pct = total > 0 ? n / total * 100 : 0;
     const color = colors[idx % colors.length];
-    stats += `<div class="fj-stat-bar"><div class="bar-label">${name}</div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div><div class="bar-count">${n}集</div></div>`;
+    stats += `<div class="fj-stat-bar"><div class="bar-label">${escHtml(name)}</div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div><div class="bar-count">${n}集</div></div>`;
   });
   $('fjStats').innerHTML = stats;
 }
@@ -684,21 +693,7 @@ async function fjGetProjectPath(){
 
 function fjCopyResult(){
   if(!fjCheckedPlan(true)) return;
-  const byEditor = Object.create(null);
-  Object.entries(fjRanges).forEach(([p,r]) => {
-    fjParseRange(r).forEach(ep => {
-      if(!byEditor[p]) byEditor[p] = [];
-      byEditor[p].push(ep);
-    });
-  });
-  let txt = '';
-  Object.entries(byEditor).forEach(([name, eps]) => {
-    eps.sort((a,b)=>a-b);
-    const ranges = []; let s = eps[0], prev = eps[0];
-    for(let i=1;i<eps.length;i++){ if(eps[i]===prev+1) prev=eps[i]; else { ranges.push(s===prev?`${s}`:`${s}-${prev}`); s=prev=eps[i]; } }
-    ranges.push(s===prev?`${s}`:`${s}-${prev}`);
-    txt += `${name}：${ranges.join(', ')}\n`;
-  });
+  const txt=fjResultRows().map(({person,segments})=>person+'：'+segments.join(', ')).join('\n');
   if(!txt){ toast('没有可复制的内容','warning'); return; }
   // 前置项目路径 + 名称
   fjGetProjectPath().then(function(path){
@@ -836,7 +831,7 @@ function fjMaybeSaveHist(synced=false){
   if(fjSuppressSaveHist) return;
   const name = $('fjProject').value;
   const total = parseInt($('fjTotal').value) || 0;
-  if(!name || total === 0) return;
+  if(!name || (total === 0 && !fjScopeLimit)) return;
   const rangesCopy = synced ? {...fjRanges} : fjFullDraft();
   const entry = {
     time: new Date().toLocaleString('zh-CN'),
@@ -863,7 +858,7 @@ function fjSaveHistNow(){
   if(!name){ toast('请先选择项目','warning'); return; }
   const total = parseInt($('fjTotal').value) || 0;
   if(Object.keys(fjRanges).length === 0){ toast('当前没有集数分配可保存','warning'); return; }
-  if(total === 0){ toast('请先填写总集数','warning'); return; }
+  if(total === 0 && !fjScopeLimit){ toast('请先填写总集数','warning'); return; }
   fjMaybeSaveHist();
   // 确保后端同步成功
   api('PUT', '/api/settings', { fj_history: JSON.stringify(fjHist) }).then(() => {
@@ -960,7 +955,10 @@ async function readFromProject(fromCard=false){
     fjSave(FJ_KEY_PERSONS, fjPersons);
     if(data.total_episodes || fromCard)fjSetProjectTotal(data.total_episodes);
     const entry=fenjiLight.find(p=>p.name===project);
-    if(entry)entry.leader_partial_episodes=data.leader_partial_episodes||0;
+    if(entry){
+      entry.leader_partial_episodes=data.leader_partial_episodes||0;
+      entry.total_episodes=data.total_episodes||0;
+    }
     fjScopeDraft(project,data.leader_partial_episodes,fjRanges);
     fjRenderChips(); fjRenderHeadTail(); fjRenderTable(); fjUpdateValidation();
     fjSaveSession(); toast(`📥 已从 ${project} 读取分配`,'success'); return true;
@@ -1831,9 +1829,7 @@ async function fjSaveToProjectFolder(){
 // 返回 [{person, range}] —— 后端 /api/fenji/export_excel 需要的格式
 function fjGetAssignList(checked=false){
   if(!checked && !fjCheckedPlan()) return [];
-  const ordered = fjOrderedPersons();
-  return ordered.map(name => ({ person: name, range: FenjiCore.parseSegments(fjRanges[name]).segments.join(',') }))
-               .filter(d => d.range && fjRangeToCount(d.range) > 0);
+  return fjResultRows().map(({person,segments})=>({person,range:segments.join(',')}));
 }
 
 function escHtml(s){ return window.WB && WB.escHtml ? WB.escHtml(s) : String(s==null?'':s); }

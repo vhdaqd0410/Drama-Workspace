@@ -5,12 +5,14 @@ import re
 import logging
 from datetime import datetime
 from scan import _natural_key
+from deliver import _included, _episode_media, _version_media
+import episode_number
 
 logger = logging.getLogger(__name__)
 
 
 class PreviewMixin:
-    def _list_dir_contents(self, root_path, editor_map=None):
+    def _list_dir_contents(self, root_path, editor_map=None, limit=0):
         """通用：列出目录下所有文件，返回 [dict, ...]
         每个 dict: name, path, size, size_mb, ext, mtime
         若传入 editor_map（{集号:剪辑师}），则给能识别出集号的文件附加 editor 字段。
@@ -20,6 +22,8 @@ class PreviewMixin:
             return files
         try:
             for name in os.listdir(root_path):
+                if not _included(name, limit):
+                    continue
                 full = os.path.join(root_path, name)
                 if os.path.isfile(full):
                     ext = os.path.splitext(name)[1].lower()
@@ -85,6 +89,7 @@ class PreviewMixin:
 
         # 项目分集计划（{集号:剪辑师}），供各模式文件列表按集标注剪辑师
         editor_map = self._build_editor_map(proj)
+        limit = episode_number.scope_limit(proj)
 
         # editing 模式：优先 production_path（成片实际在这里）
         if mode == "editing":
@@ -102,7 +107,7 @@ class PreviewMixin:
             if production_path:
                 dirs = self._find_output_dirs(production_path, project_name)
                 if dirs:
-                    return self._list_dir_contents(dirs[0])
+                    return self._list_dir_contents(dirs[0], limit=limit)
             return []
 
         # 根据 mode 决定要扫描的 root 目录
@@ -147,7 +152,7 @@ class PreviewMixin:
 
             if rev_path and os.path.isdir(rev_path):
                 result["breadcrumbs"].append({"name": rev_name, "path": rev_name})
-                files = self._list_dir_contents(rev_path, editor_map=editor_map)
+                files = self._list_dir_contents(rev_path, editor_map=editor_map, limit=limit)
                 for f in files:
                     f["parent_dir"] = rev_name
                 result["files"] = files
@@ -161,7 +166,8 @@ class PreviewMixin:
                 "folders": [],
                 "files": [],
                 "breadcrumbs": [],
-                "total_episodes": (proj.get("total_episodes", 0) or 0) if proj else 0,
+                "total_episodes": episode_number.required_total(proj),
+                "scope_limit": limit,
                 "screenshot_expected": 5,
                 "project_name": project_name,
             }
@@ -171,7 +177,7 @@ class PreviewMixin:
             #   subpath="000交付" -> 扫描真实 000交付 下的子文件夹
             #   subpath="000交付/xxx" -> 继续深入
             if not subpath:
-                dc = self._delivery_completeness_check(base, result["total_episodes"], editor_map)
+                dc = self._delivery_completeness_check(base, result["total_episodes"], editor_map, limit=limit)
                 result["delivery_check"] = dc
                 if os.path.isdir(base):
                     result["folders"].append({
@@ -212,7 +218,8 @@ class PreviewMixin:
                     if os.path.isdir(full):
                         rel_to_base = os.path.relpath(full, base)
                         try:
-                            file_count = sum(1 for sn in os.listdir(full) if os.path.isfile(os.path.join(full, sn)))
+                            file_count = sum(1 for sn in os.listdir(full)
+                                             if _included(sn, limit) and os.path.isfile(os.path.join(full, sn)))
                         except OSError:
                             file_count = 0
                         result["folders"].append({
@@ -223,7 +230,7 @@ class PreviewMixin:
             except OSError:
                 pass
 
-            files = self._list_dir_contents(target, editor_map=editor_map)
+            files = self._list_dir_contents(target, editor_map=editor_map, limit=limit)
             for f in files:
                 rel = os.path.relpath(f["path"], base)
                 f["rel_path"] = rel.replace("/", "\\")
@@ -235,7 +242,7 @@ class PreviewMixin:
 
         return []
 
-    def _delivery_completeness_check(self, base, total_episodes, editor_map=None):
+    def _delivery_completeness_check(self, base, total_episodes, editor_map=None, *, limit=0):
         """检测交付文件夹完整性。
         返回 dict: {
             folders: [...], all_ok, total_episodes, screenshot_expected, base_exists
@@ -251,6 +258,7 @@ class PreviewMixin:
             "folders": [],
             "all_ok": False,
             "total_episodes": total_episodes or 0,
+            "scope_limit": limit,
             "screenshot_expected": SCREENSHOT_EXPECTED,
             "base_exists": os.path.isdir(base),
         }
@@ -277,7 +285,9 @@ class PreviewMixin:
 
             # 收集该版本目录下实际存在的集号（截图目录不做集号缺失检测）
             present_eps = set()
+            duplicates = set()
             file_count = 0
+            kind = _version_media(name)
             if is_screenshot:
                 try:
                     file_count = sum(
@@ -291,14 +301,20 @@ class PreviewMixin:
                     for sn in os.listdir(full):
                         fpath = os.path.join(full, sn)
                         if os.path.isfile(fpath):
-                            file_count += 1
                             n = self._extract_episode_number(sn)
+                            if limit and (_episode_media(sn) != kind or not n or n > limit or not os.path.getsize(fpath)):
+                                continue
+                            file_count += 1
                             if n is not None:
+                                if limit and n in present_eps:
+                                    duplicates.add(n)
                                 present_eps.add(n)
                 except OSError:
                     pass
 
-            ok = (file_count >= expected and expected > 0) or (is_screenshot and file_count >= expected and expected > 0)
+            if limit and not is_screenshot:
+                file_count = len(present_eps)
+            ok = file_count >= expected > 0 and not duplicates
 
             # 缺失集号（仅对成片类版本做逐集检测）
             missing_episodes = []
@@ -317,6 +333,7 @@ class PreviewMixin:
                 "is_screenshot": is_screenshot,
                 "ok": ok,
                 "present_episodes": sorted(present_eps),
+                "duplicate_episodes": sorted(duplicates),
                 "missing_episodes": missing_episodes,
             })
 
@@ -325,6 +342,8 @@ class PreviewMixin:
             len(results) > 0
             and all(f["ok"] for f in results)
             and any(f["is_screenshot"] for f in results)
+            and (not limit or any(not f["is_screenshot"] and _version_media(f["name"]) == "video"
+                                  for f in results))
         )
         return check
 
@@ -355,8 +374,12 @@ class PreviewMixin:
         return self._find_file_by_episode_num(root, filename)
 
     def get_file_path_for_preview(self, project_name, filename, mode="editing", subpath=""):
+        """根据模式获取文件的实际路径用于预览。"""
         tried = set()
-        """根据模式获取文件的实际路径用于预览"""
+        proj = self.db.get_project(project_name)
+        limit = episode_number.scope_limit(proj)
+        if not _included(filename, limit) or (limit and str(filename).strip().isdecimal() and int(filename) > limit):
+            return None
         if mode in ("source", "auto", "editing"):
             files = self.list_output_files(project_name)
             for f in files:
@@ -374,7 +397,6 @@ class PreviewMixin:
                 if f["name"] == filename:
                     return f["path"]
         elif mode == "delivery":
-            proj = self.db.get_project(project_name)
             if not proj:
                 return None
             group_path = proj.get("group_path", "")

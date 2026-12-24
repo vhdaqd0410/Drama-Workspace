@@ -25,6 +25,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import detection
+import episode_number
 from db import db
 
 logger = logging.getLogger("qa_engine")
@@ -49,10 +50,48 @@ def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _scoped_plan(project_path, folders, srt_folder, limit, opts):
+    """各版本以同一集号相互对应。缺集、重复独立列为失败项，不送入解码器。"""
+    from qa_toolkits import scoped_files
+
+    indexes = {
+        folder: scoped_files(os.path.join(project_path, folder), VIDEO_EXTS, limit)
+        for folder in folders
+    }
+    subtitles = (scoped_files(os.path.join(project_path, srt_folder), SRT_EXTS, limit)
+                 if srt_folder else {})
+    required = list(indexes.items())
+    if srt_folder:
+        required.append((srt_folder + '（字幕）', subtitles))
+    counts = {folder: len(by_ep) for folder, by_ep in indexes.items()}
+    version_files, signatures, incomplete = {}, {}, []
+    for ep in range(1, limit + 1):
+        problems = []
+        for folder, by_ep in required:
+            matches = by_ep.get(ep, ())
+            if not matches:
+                problems.append(folder + ' 缺少文件')
+            elif len(matches) > 1:
+                problems.append(folder + ' 集号重复（' + '、'.join(sorted(x[0] for x in matches)) + '）')
+        if problems:
+            incomplete.append({
+                'video': f'第{ep}集', 'status': 'fail', 'issues': ['EPISODE_FILES'],
+                'details': f'第{ep}集未通过文件检查，' + '，'.join(problems),
+            })
+            continue
+        cp = indexes[folders[0]][ep][0][0]
+        version_files[cp] = {folder: by_ep[ep][0][0] for folder, by_ep in indexes.items()}
+        signatures[os.path.splitext(cp)[0]] = [list(by_ep[ep][0]) for _, by_ep in required]
+    opts['version_files'] = version_files
+    opts['file_signatures'] = signatures
+    return list(version_files), incomplete, counts, len(subtitles)
+
+
 class QAEngine:
     """视频质检引擎 — 后台线程执行，支持取消/查询/进度回调。"""
 
     def __init__(self):
+        self._report_cache = {}
         self._threads = {}
         self._cancel_tokens = {}
         self._progress_queues = {}
@@ -66,7 +105,7 @@ class QAEngine:
 
     def run(self, project_path, project_name, workers=4,
             progress_callback=None, opts=None, folder_layout=None,
-            only_files=None):
+            only_files=None, mark_running=False):
         """启动质检（后台线程，不阻塞调用方）。
 
         Args:
@@ -78,6 +117,7 @@ class QAEngine:
                   opt_blackframes / opt_hardsubs / opt_duration / sub_region /
                   workers。如果传入且包含 cp_folder，则跳过自动检测。
             folder_layout: 可选，预设的 folder_layout（来自 auto_detect_folders）。
+            mark_running: 单项或批量启动时，由质检线程在读取断点前把项目转为质检中。
             only_files: 可选，只强制重检这些文件（其余集沿用上次结果）。
                         用于「重检失败项」：改完失败的集后不必整项目重跑。
 
@@ -94,14 +134,18 @@ class QAEngine:
                 logger.warning("项目 %s 已有质检任务在运行", project_name)
                 return False
 
-        # 1. 优先用传入的 folder_layout；否则自动检测
-        if not folder_layout:
+        limit = episode_number.scope_limit(db.get_project(project_name))
+        # 批量质检也要识别嵌套的版本目录。前端只提供选项，检查范围始终从项目读取。
+        if limit and not folder_layout and not (opts or {}).get("cp_folder"):
+            import qa_toolkits
+            folder_layout = qa_toolkits.auto_detect_folders(project_path, scope_limit=limit, preview=False)
+        if not folder_layout or (not folder_layout.get("cp_folder") and not (opts or {}).get("cp_folder")):
             folder_layout = self._detect_folder_layout(project_path)
         # 2. 用 opts 覆盖 folder_layout 中的版本选择
         if opts:
             if opts.get('cp_folder'):
                 folder_layout['cp_folder'] = opts['cp_folder']
-            if opts.get('hardsub_folders') is not None:
+            if opts.get('hardsub_folders') is not None and (opts.get('cp_folder') or opts['hardsub_folders']):
                 folder_layout['hardsub_folders'] = list(opts['hardsub_folders'])
             if opts.get('srt_folder') is not None:
                 folder_layout['srt_folders'] = [opts['srt_folder']] if opts['srt_folder'] else []
@@ -116,13 +160,14 @@ class QAEngine:
         # 把 opts 合并进去（worker 再用）
         merged_opts = dict(opts) if opts else {}
         merged_opts.setdefault('workers', workers)
+        merged_opts['episode_limit'] = limit
         if only_files:
             merged_opts['only_files'] = list(only_files)
 
         thread = threading.Thread(
             target=self._run_worker,
             args=(project_path, project_name, folder_layout,
-                  workers, progress_callback, merged_opts),
+                  workers, progress_callback, merged_opts, mark_running),
             name=f"QA-{project_name}",
             daemon=True,
         )
@@ -137,12 +182,18 @@ class QAEngine:
             self._threads[project_name] = thread
             self._cancel_tokens[project_name] = cancel_token
             self._progress_queues[project_name] = progress_q
+            with self._progress_lock:
+                self._latest_progress[project_name] = dict(
+                    status='running', progress=0, current_video='', total=limit, done=0,
+                    episode_limit=limit, results=[])
             try:
                 thread.start()
             except Exception:
                 self._threads.pop(project_name, None)
                 self._cancel_tokens.pop(project_name, None)
                 self._progress_queues.pop(project_name, None)
+                with self._progress_lock:
+                    self._latest_progress.pop(project_name, None)
                 raise
 
         logger.info("已启动质检: project=%s path=%s workers=%d",
@@ -174,7 +225,7 @@ class QAEngine:
     def status(self, project_name):
         """查询项目当前质检状态（从 DB 最近一条 qa_run 读取）。"""
         runs = db.list_qa_runs_for_project(project_name, limit=1)
-        if runs:
+        if runs and episode_number.qa_matches_scope(db.get_project(project_name), runs[0]):
             return runs[0]
         return None
 
@@ -200,6 +251,10 @@ class QAEngine:
         with self._progress_lock:
             progress = dict(self._latest_progress.get(project_name) or {})
 
+        if progress and not running:
+            limit = episode_number.scope_limit(db.get_project(project_name))
+            if progress.get('episode_limit', 0) != limit:
+                progress = {}
         if not progress:
             # 没有运行中的进度数据 → 尝试从 DB 读取最近一次记录
             run = self.status(project_name)
@@ -207,6 +262,7 @@ class QAEngine:
                 return {
                     'is_running': running,
                     'status': run.get('status', 'idle'),
+                    'episode_limit': (run.get('summary_json') or {}).get('episode_limit', 0),
                     'progress': 100 if run.get('status') == 'done' else 0,
                     'current_video': '',
                     'total': run.get('total', 0) or 0,
@@ -389,7 +445,7 @@ class QAEngine:
     # ================================================================
 
     def _run_worker(self, project_path, project_name, folder_layout,
-                   workers, progress_callback, merged_opts=None):
+                   workers, progress_callback, merged_opts=None, mark_running=False):
         """后台工作线程。merged_opts 是 Web 端传入的所有选项（含检测项、版本选择、sub_region 等）。
 
         断点续检 / checkpoint / extra_data（报告需要）逻辑完全照搬独立工具 process_thread。
@@ -399,71 +455,83 @@ class QAEngine:
         progress_q = self._progress_queues.get(project_name)
         t_start = time.perf_counter()
         merged_opts = merged_opts or {}
+        limit = merged_opts.get('episode_limit', 0)
 
         try:
             # 延迟导入，避免循环依赖（qa_toolkits 顶部已经 import detection）
             import qa_toolkits
 
+            if mark_running or 'episode_limit' not in merged_opts:
+                project = db.get_project(project_name)
+                current_limit = episode_number.scope_limit(project)
+                if 'episode_limit' in merged_opts and limit != current_limit:
+                    raise RuntimeError("剪辑范围已变，请重新扫描质检目录")
+                limit = current_limit
+                # 启动和收尾在同一条线程顺序执行，避免续检瞬间完成后状态被覆盖。
+                if (mark_running and project and project.get('custom_status') != "质检中"
+                        and not (cancel_token and cancel_token.cancelled)):
+                    db.update_project_status(project_name, custom_status="质检中",
+                                             sync_progress="质检进行中...")
             cp_folder = folder_layout['cp_folder']
             # 兜底：即使 layout 里 hardsub_folders 为空/缺失，也至少保证有成片目录，
             # 避免后续遍历空列表导致 "for f in None" 类崩溃
             hardsub_folders = folder_layout.get('hardsub_folders') or [cp_folder]
-            srt_folder = ((folder_layout.get('srt_folders') or [None])[0]
-                          if not merged_opts.get('srt_folder') else merged_opts['srt_folder'])
+            srt_folder = ((folder_layout.get('srt_folders') or [folder_layout.get('srt_folder')])[0]
+                          if merged_opts.get('srt_folder') is None else merged_opts['srt_folder'])
 
             # opts 以 merged_opts 为基础（已包含检测项复选 / sub_region / hardsub_folders）
             opts = dict(merged_opts)
             # 注意：setdefault 在 key 存在但值为 None 时不会生效（前端可能传 hardsub_folders=null），
             # 因此这里用显式空值判断兜底，避免下方 `for f in opts['hardsub_folders']` 遍历 None 崩溃。
-            opts.setdefault('cp_folder', cp_folder)
+            opts['cp_folder'] = cp_folder
+            opts.pop('version_files', None)
+            opts.pop('file_signatures', None)
+            if limit:
+                opts['episode_limit'] = limit
+            else:
+                opts.pop('episode_limit', None)
             if not opts.get('cp_like_folders'):
                 opts['cp_like_folders'] = list(folder_layout.get('cp_like_folders') or [cp_folder])
             if not opts.get('hardsub_folders'):
                 opts['hardsub_folders'] = hardsub_folders
-            opts.setdefault('srt_folder', srt_folder)
+            opts['srt_folder'] = srt_folder
             opts.setdefault('opt_blackframes', True)
             opts.setdefault('opt_hardsubs', True)
             opts.setdefault('opt_duration', True)
             opts.setdefault('workers', workers)
 
-            # 文件数量一致性校验（完全照搬独立工具 process_thread 顶部逻辑）
+            run_id = db.create_qa_run(project_name, started_at=_now(), status='running')
+            if limit:
+                db.update_qa_run(run_id, summary_json={'episode_limit': limit})
             all_video_folders = [cp_folder]
-            for f in opts['hardsub_folders']:
+            for f in (*opts['hardsub_folders'], *opts['cp_like_folders']):
                 if f and f not in all_video_folders:
                     all_video_folders.append(f)
-            file_counts = {}
-            for folder in all_video_folders:
-                try:
-                    files = os.listdir(os.path.join(project_path, folder))
-                except OSError:
-                    files = []
-                file_counts[folder] = sum(1 for f in files if f.endswith(VIDEO_EXTS))
-            srt_count = 0
-            if srt_folder:
-                try:
-                    files = os.listdir(os.path.join(project_path, srt_folder))
-                except OSError:
-                    files = []
-                srt_count = sum(1 for f in files if f.endswith(SRT_EXTS))
-            all_vals = list(file_counts.values()) + ([srt_count] if srt_folder else [])
-            consistent = (len(set(all_vals)) == 1) if all_vals else True
-
-            # 视频文件列表
-            try:
-                cp_files = [f for f in os.listdir(os.path.join(project_path, cp_folder))
-                            if f.endswith(VIDEO_EXTS)]
-            except OSError:
-                cp_files = []
-            cp_files.sort(key=detection.natural_sort_key)
-            video_files = cp_files
-            total = len(video_files)
-
-            run_id = db.create_qa_run(project_name, started_at=_now(),
-                                      status='running')
+            incomplete = []
+            if limit:
+                video_files, incomplete, file_counts, srt_count = _scoped_plan(
+                    project_path, all_video_folders, srt_folder, limit, opts)
+                consistent = not incomplete
+            else:
+                def files_in(folder, extensions):
+                    try:
+                        return [f for f in os.listdir(os.path.join(project_path, folder))
+                                if f.lower().endswith(extensions)]
+                    except OSError:
+                        return []
+                video_files = sorted(files_in(cp_folder, VIDEO_EXTS), key=detection.natural_sort_key)
+                file_counts = {folder: len(video_files) if folder == cp_folder
+                               else len(files_in(folder, VIDEO_EXTS)) for folder in all_video_folders}
+                srt_count = len(files_in(srt_folder, SRT_EXTS)) if srt_folder else 0
+                counts = list(file_counts.values()) + ([srt_count] if srt_folder else [])
+                consistent = len(set(counts)) == 1
+            total = len(video_files) + len(incomplete)
             logger.info("qa_run 创建成功: id=%d project=%s", run_id, project_name)
 
             progress_data = {
                 'project_name': project_name,
+                'episode_limit': limit,
+                'cp_folder': cp_folder,
                 'status': 'running',
                 'progress': 0,
                 'current_video': '',
@@ -476,12 +544,13 @@ class QAEngine:
                 'log': [f"文件数量: {json.dumps(file_counts, ensure_ascii=False)}"
                         + (f", 字幕: {srt_count}" if srt_folder else "")],
             }
+            if limit:
+                progress_data['log'].insert(0, f"仅检查前 {limit} 集")
             if not consistent:
-                progress_data['log'].append("⚠ 文件数量不一致!")
+                progress_data['log'].append(f"⚠ {len(incomplete)} 集缺少文件或集号重复" if limit else "⚠ 文件数量不一致!")
             else:
-                progress_data['log'].append(
-                    f"✓ 文件数量一致: {all_vals[0] if all_vals else 0}个")
-            progress_data['log'].append(f"共 {total} 个视频待检")
+                progress_data['log'].append(f"✓ 文件数量一致: {total}个")
+            progress_data['log'].append(f"共 {len(video_files)} 个视频待检")
             self._emit(progress_q, progress_callback, progress_data)
 
             if total == 0:
@@ -522,8 +591,8 @@ class QAEngine:
                     f"🔁 重检模式：只重检上次失败的 %d 集" % len(_recheck))
 
             pending_videos = []
-            results = []
-            skip_count = 0
+            results = list(incomplete)
+            skip_count = len(incomplete)
             for vfile in video_files:
                 vname = os.path.splitext(vfile)[0]
                 if vname in checkpoint and 'DECODE_ERROR' not in checkpoint[vname].get('issues', []):
@@ -533,8 +602,10 @@ class QAEngine:
                     pending_videos.append(vfile)
 
             if skip_count > 0:
-                progress_data['log'].append(
-                    f"⏭ 断点续检：{skip_count}/{total} 已跳过（{total - skip_count} 待检）")
+                resumed = skip_count - len(incomplete)
+                if resumed:
+                    progress_data['log'].append(
+                        f"⏭ 断点续检：已复用 {resumed} 集（{total - skip_count} 待检）")
                 results.sort(key=lambda r: detection.natural_sort_key(r.get('video', '')))
                 for r in results:
                     self._persist_result(run_id, r, folder_layout)
@@ -607,8 +678,12 @@ class QAEngine:
                     new_results = batch_ret or []
                 if not (cancel_token and cancel_token.cancelled) and len(new_results) != len(pending_videos):
                     raise RuntimeError("部分视频未返回质检结果，请检查视频路径和解码工具后重试")
+                if limit and not (cancel_token and cancel_token.cancelled):
+                    expected = {os.path.splitext(v)[0] for v in pending_videos}
+                    if {r.get("video") for r in new_results} != expected:
+                        raise RuntimeError("质检结果集号与本次应检集数不符，请重检")
                 results = results + new_results
-            else:
+            elif video_files:
                 # 全部来自 checkpoint，没跑 detection 批；取第一个视频信息凑 folder_info
                 first_video = os.path.join(project_path, cp_folder, video_files[0])
                 info = detection.get_video_info(first_video)
@@ -634,7 +709,9 @@ class QAEngine:
 
             # 保存 checkpoint
             if results:
-                qa_toolkits.save_checkpoint(project_path, results, opts=opts)
+                qa_toolkits.save_checkpoint(project_path,
+                                            [r for r in results if 'EPISODE_FILES' not in (r.get('issues') or [])],
+                                            opts=opts)
 
             self._finalize_run(
                 run_id, project_name, project_path, cancel_token,
@@ -655,13 +732,14 @@ class QAEngine:
                         status='error',
                         finished_at=_now(),
                         elapsed_seconds=elapsed,
-                        summary_json={'error': str(e), 'traceback': tb[-2000:]},
+                        summary_json={'error': str(e), 'traceback': tb[-2000:], 'episode_limit': limit},
                     )
                 except Exception as db_err:
                     logger.error("更新 qa_run 失败: %s", db_err)
 
             err_data = {
                 'project_name': project_name,
+                'episode_limit': limit,
                 'status': 'error',
                 'progress': 0,
                 'current_video': '',
@@ -697,8 +775,6 @@ class QAEngine:
 
     # 报告生成后把 (results, extra_data, output_path) 缓存下来，供 /qa_report 路由直接取
     # 结构: {project_name: {results, extra_data, html_path, json_path, workers, project_path}}
-    _report_cache = {}
-
     def _finalize_run(self, run_id, project_name, project_path, cancel_token,
                       progress_q, progress_callback, progress_data,
                       results, folder_info, t_start, file_counts, srt_count,
@@ -714,13 +790,16 @@ class QAEngine:
         elapsed = round(time.perf_counter() - t_start, 2)
 
         # 把 folder_info 合并 all_video_folders 等字段
+        limit = progress_data.get('episode_limit', 0)
         folder_info = dict(folder_info or {})
+        folder_info['episode_limit'] = limit
         folder_info.setdefault('cp_folder', (progress_data or {}).get('cp_folder'))
         folder_info['all_video_folders'] = list(all_video_folders)
         folder_info['batch_total_seconds'] = elapsed
         folder_info['batch_videos_completed'] = total
 
         extra_data = {
+            'episode_limit': limit,
             'file_counts': file_counts,
             'srt_count': srt_count,
             'consistent': consistent,
@@ -732,6 +811,7 @@ class QAEngine:
         }
 
         summary = {
+            'episode_limit': limit,
             'total': total,
             'passed': passed,
             'warnings': warnings,
@@ -780,6 +860,7 @@ class QAEngine:
         # 缓存报告源数据（/qa_report HTML / JSON 下载路由要用）
         with self._status_lock:
             self._report_cache[project_name] = {
+                'episode_limit': limit,
                 'results': results,
                 'extra_data': extra_data,
                 'html_path': html_path,
@@ -812,14 +893,18 @@ class QAEngine:
         # 仅正常完成时流转（取消/异常不改变状态）
         if run_status == 'done':
             # 解码进程中断不能判定内容质量，保留用户项目状态，仍报告具体失败集号。
-            if not any("DECODE_ERROR" in (r.get("issues") or []) for r in results):
-                self._auto_advance_workflow(project_name, passed, failed)
+            if results and not any("DECODE_ERROR" in (r.get("issues") or []) for r in results):
+                try:
+                    if episode_number.scope_limit(db.get_project(project_name)) == limit:
+                        self._auto_advance_workflow(project_name, passed, failed)
+                except Exception as err:
+                    logger.warning("核对当前质检范围失败，跳过自动流转: %s", err)
             # 广播质检完成事件：前端不管停在哪一页都能收到（否则切走就永远不弹）
             try:
                 sink = getattr(self, 'event_sink', None)
                 if sink:
                     sink({
-                        "type": "qa_done", "run_id": run_id,
+                        "type": "qa_done", "run_id": run_id, "episode_limit": limit,
                         "problem_videos": [str(r.get("video") or "") for r in results if r.get("status") == "fail"][:12],
                         "project": project_name,
                         "passed": passed,
@@ -925,7 +1010,7 @@ class QAEngine:
         供 app.py 的 /api/project/<name>/qa_result 路由读取。
         """
         try:
-            ts_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             # 文件名去掉非法字符（路径分隔符等）
             safe_name = re.sub(r'[\\/:*?"<>|]', '_', str(project_name))
             out_path = os.path.join(
@@ -937,6 +1022,7 @@ class QAEngine:
                 "project_name": project_name,
                 "generated_at": datetime.now().isoformat(timespec='seconds'),
                 "total": len(results),
+                "episode_limit": folder_layout.get("episode_limit", 0),
                 "passed": passed,
                 "warnings": warnings,
                 "failed": failed,

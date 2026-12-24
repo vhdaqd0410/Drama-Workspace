@@ -370,10 +370,28 @@ class Database:
             except Exception:
                 pass
 
-            # 老项目一律默认整剧。作废项目的旧快照恢复时，新字段也使用此默认值。
-            if "leader_partial_episodes" not in {r[1] for r in c.execute("PRAGMA table_info(projects)")}:
-                c.execute("""ALTER TABLE projects ADD COLUMN leader_partial_episodes
-                             INTEGER NOT NULL DEFAULT 0 CHECK (leader_partial_episodes IN (0,30,40))""")
+            # 旧版本仅允许 0/30/40。只替换这一列的约束，保留项目行、ID 及已存范围。
+            scope_column = """ALTER TABLE projects ADD COLUMN leader_partial_episodes
+                INTEGER NOT NULL DEFAULT 0 CHECK (typeof(leader_partial_episodes) = 'integer'
+                                                  AND leader_partial_episodes BETWEEN 0 AND 999)"""
+            schema = c.execute("SELECT sql FROM sqlite_master WHERE name='projects'").fetchone()[0]
+            if "leader_partial_episodes" not in schema:
+                c.execute(scope_column)
+            elif "LEADER_PARTIAL_EPISODESIN(0,30,40)" in "".join(schema.upper().split()):
+                c.execute("SAVEPOINT expand_episode_scope")
+                try:
+                    c.execute("ALTER TABLE projects RENAME COLUMN leader_partial_episodes TO previous_episode_scope")
+                    c.execute(scope_column)
+                    c.execute("""UPDATE projects SET leader_partial_episodes=previous_episode_scope
+                                 WHERE previous_episode_scope<>0""")
+                    if c.execute("SELECT 1 FROM projects WHERE previous_episode_scope IS NOT leader_partial_episodes LIMIT 1").fetchone():
+                        raise RuntimeError("原剪辑范围核对失败，已取消升级")
+                    c.execute("ALTER TABLE projects DROP COLUMN previous_episode_scope")
+                except Exception:
+                    c.execute("ROLLBACK TO expand_episode_scope")
+                    raise
+                finally:
+                    c.execute("RELEASE expand_episode_scope")
 
     # ---------- migration from legacy DB ----------
 
@@ -606,19 +624,26 @@ class Database:
         _notify_projects_changed()
 
     def set_leader_scope(self, name, expected, limit):
-        """只改变组奖范围。并发修改时保留先提交的结果。"""
-        if any(type(n) is not int or n not in (0, 30, 40) for n in (expected, limit)):
-            raise ValueError("请选择整剧、前 30 集或前 40 集")
+        """保存应剪范围和计奖依据。原始集数、分集和文件保持不变。"""
+        from episode_number import valid_scope
+        if not valid_scope(expected) or not valid_scope(limit):
+            raise ValueError("请选择整剧或输入 1 到 999 的整数")
         with self.get_conn() as conn:
             result = conn.execute("""UPDATE projects SET leader_partial_episodes=?
-                                     WHERE name=? AND leader_partial_episodes=?""",
-                                  (limit, name, expected))
+                                     WHERE name=? AND leader_partial_episodes=?
+                                     AND (COALESCE(total_episodes,0)<=0 OR total_episodes>=? OR ?=0)""",
+                                  (limit, name, expected, limit, limit))
             if result.rowcount != 1:
-                raise LookupError("项目已移除或计奖范围已变化，请刷新后重试")
+                row = conn.execute("SELECT leader_partial_episodes,total_episodes FROM projects WHERE name=?",
+                                   (name,)).fetchone()
+                if row and row[0] == expected and 0 < row[1] < limit:
+                    raise ValueError(f"剪辑范围不能超过整剧的 {row[1]} 集")
+                raise LookupError("项目已移除或剪辑范围已变化，请刷新后重试")
             if expected != limit:
-                labels = {0: "整剧", 30: "前 30 集", 40: "前 40 集"}
+                def label(n):
+                    return f"前 {n} 集" if n else "整剧"
                 conn.execute("INSERT INTO audit_logs(project_name,action,detail) VALUES (?,?,?)",
-                             (name, "组长计奖范围", f"{labels[expected]} → {labels[limit]}"))
+                             (name, "组长计奖范围", f"{label(expected)} → {label(limit)}"))
         _notify_projects_changed()
 
     def finish_material_sync(self, name, now):

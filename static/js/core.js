@@ -208,6 +208,11 @@ function initDesktopSSE(){
           } else if(payload.status==='done'){
             if(!window.__IS_DESKTOP__) playNotifySound('ok');
             if(typeof loadNotifications==='function') loadNotifications();
+            if(payload.partial){
+              toast(payload.project+' · '+(payload.message||'仅回传部分集数'),'warning',8000);
+              _scheduleSseRefresh();
+              return;
+            }
             toast('✅ '+payload.project+' 回传完成','success');
             // 回传完成一律弹窗（含整目录交付）：后台/托盘时也能知道
             setTimeout(function(){
@@ -877,15 +882,26 @@ function qaBadgeHTML(qa){
   if(q==='fail'||q==='error')return`<span class="qa-badge fail">🔴❌ ${qa.count||qa.failed||1}</span>`;
   return`<span class="qa-badge pending">${WB.escHtml(qa.status)}</span>`;
 }
+function projectEpisodeLimit(p){
+  const n=Number(p?.leader_partial_episodes)||0,full=Number(p?.total_episodes)||0;
+  return n && full>0 ? Math.min(n,full) : n;
+}
+function episodeProgressPercent(current,total){
+  if(!total)return 0;
+  return current>=total ? 100 : Math.min(99,Math.round(current/total*100));
+}
 function assignSummaryHTML(proj, actual){
+  const limit=projectEpisodeLimit(proj);
   const plan=_parsePlan(proj.episode_plan||proj.episodes_plan||{});
   const groups=new Map();
   for(const [ep,name] of Object.entries(plan)){
+    if(limit && +ep>limit)continue;
     if(!groups.has(name))groups.set(name,[]);
     if(Number.isInteger(+ep)&&+ep>0)groups.get(name).push(+ep);
   }
   if(!groups.size)return '暂无分配';
-  const data=actual||window._episodeStatusCache?.[proj.name]|| (typeof _episodeStatusCache!=='undefined'?_episodeStatusCache[proj.name]:null);
+  const raw=actual||window._episodeStatusCache?.[proj.name]|| (typeof _episodeStatusCache!=='undefined'?_episodeStatusCache[proj.name]:null);
+  const data=Number(raw?.scope_limit||0)===limit ? raw : null;
   const present=new Set(data?.present||[]),missing=new Set(data?.missing||[]);
   const span=(eps,cls,label)=>eps.length?`<span class="assign-${cls}" title="${label}">${_compactRange(eps)}</span>`:'';
   return Array.from(groups,([name,eps])=>{
@@ -1634,13 +1650,13 @@ function toggleCardScope(flag){
   const same=activeCardScope?.flag===flag;
   activeCardScope?.close();
   if(same)return;
-  const item={name:flag.dataset.project,leader_partial_episodes:Number(flag.dataset.scope)};
+  const item={name:flag.dataset.project,leader_partial_episodes:Number(flag.dataset.scope),total_episodes:Number(flag.dataset.total)};
   const panel=document.createElement('div');
   panel.className='card-scope-pop';
   panel.setAttribute('role','dialog');
-  panel.setAttribute('aria-label','组长提成');
-  panel.innerHTML=`<div><strong>组长提成</strong><button type="button" aria-label="关闭">×</button></div>
-    ${leaderScopeButtons(item)}<small>前 30 或 40 集按半部计，点击即保存</small>`;
+  panel.setAttribute('aria-label','剪辑范围与组长提成');
+  panel.innerHTML=`<div><strong>剪辑范围与组长提成</strong><button type="button" aria-label="关闭">×</button></div>
+    ${leaderScopeButtons(item)}<small>只剪前段按半部计，联动输出、质检和回传</small>`;
   document.body.append(panel);
   const rect=flag.getBoundingClientRect(), margin=8;
   const above=rect.bottom+panel.offsetHeight+margin>innerHeight && rect.top>=panel.offsetHeight+margin;
@@ -1665,14 +1681,9 @@ function toggleCardScope(flag){
   window.addEventListener('keydown',e=>{
     if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close(true);}
   },opts);
-  panel.onclick=async e=>{
-    const button=e.target.closest('button');
-    if(!button)return;
-    const limit=Number(button.dataset.limit);
-    if(!button.hasAttribute('data-limit') || limit===item.leader_partial_episodes)return close(true);
-    if(await saveLeaderScope(item,limit,button.closest('.leader-options')))close(true);
-  };
-  panel.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  panel.querySelector('button[aria-label="关闭"]').onclick=()=>close(true);
+  bindLeaderScope(panel.querySelector('.leader-options'),item,()=>close(true));
+  panel.querySelector('[aria-pressed="true"], [data-scope-input]').focus({preventScroll:true});
 }
 
 function projectCardHTML(p){
@@ -1686,15 +1697,18 @@ function projectCardHTML(p){
   const qa=qaBadgeHTML(p.qa_status);
     const dept=p.department?`<span class="dept-badge" style="${getDeptStyle(p.department)}">${WB.escHtml(p.department)}</span>`:'';
 
-  const cached = window._episodeStatusCache?.[p.name];
-  const total = cached?.total || p.total_episodes || 0;
-  const current = cached?.current_count ?? cached?.present?.length ?? p.current_episodes ?? 0;
-  const pct = total ? Math.min(100,Math.round(current/total*100)) : 0;
+  const required=projectEpisodeLimit(p);
+  const raw=window._episodeStatusCache?.[p.name];
+  const cached=Number(raw?.scope_limit||0)===required ? raw : null;
+  const total=required || cached?.total || p.total_episodes || 0;
+  const current=cached?.current_count ?? cached?.present?.length ?? (required ? 0 : p.current_episodes || 0);
+  const pct=episodeProgressPercent(current,total);
+  const awaiting=required && !cached;
   const progressId = 'prog-' + WB.projectKey(p.name);
   const progressHTML = total && !['审核中','修改中'].includes(_st) ?
     `<div class="card-progress" id="${progressId}">
       <div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>
-      <div class="card-progress-text"><span>${cached?'输出进度':'上次记录'}</span><span>${current} / ${total} 集 · ${pct}%</span></div>
+      <div class="card-progress-text"><span>${cached?'输出进度':awaiting?'待核对':'上次记录'}</span><span>${awaiting?'—':current} / ${total} 集${awaiting?'':' · '+pct+'%'}</span></div>
     </div>` : '';
 
   // === 同步进度条 — syncing 时显示 ===
@@ -1765,7 +1779,7 @@ function projectCardHTML(p){
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
       <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">🔍 查剪辑</button></div>
-      <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧、前 30 集或前 40 集，联动组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}${(() => {
+      <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" data-total="${Number(p.total_episodes)||0}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧或自定前几集，联动输出、质检、回传及组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}${(() => {
   const cur = p.custom_status || '';
   const choices=WF_STATUS_OPTIONS.some(o=>o.v===cur)?WF_STATUS_OPTIONS:[...WF_STATUS_OPTIONS,{v:cur,label:cur}];
   const optsHtml = choices.map(o =>

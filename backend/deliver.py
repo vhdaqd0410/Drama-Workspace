@@ -9,7 +9,7 @@ import logging
 import threading
 from uuid import uuid4
 import json
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from datetime import datetime
 from scan import _natural_key, _quick_find_file
 from utils import decode_output
@@ -19,15 +19,121 @@ import episode_number
 logger = logging.getLogger(__name__)
 
 
+_VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts", ".m2ts", ".wmv", ".rmvb", ".rm", ".3gp",
+              ".mxf", ".mts", ".mpg", ".mpeg"}
+_SUBTITLE_EXT = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub", ".ttml", ".sbv", ".lrc"}
+
+
+def _episode_media(filename):
+    """仅成片和字幕按集筛选，工程截图、说明等附件的数字不是集号。"""
+    ext = os.path.splitext(filename)[1].lower()
+    return "video" if ext in _VIDEO_EXT else "subtitle" if ext in _SUBTITLE_EXT else ""
+
+
+def _version_media(folder):
+    """带字幕的成片仍按视频核对，字幕文件夹单独核对字幕。"""
+    low = folder.lower()
+    if "字幕文件" in folder or "srt" in low or "subtitle" in low:
+        return "subtitle"
+    if any(k in folder for k in ("成片", "音乐", "无字幕", "有字幕", "带字幕", "硬字幕", "单集版")):
+        return "video"
+    return "subtitle" if "字幕" in folder else "video"
+
+
+def _included(filename, limit, size=None):
+    if not limit or not _episode_media(filename):
+        return True
+    number = episode_number.extract_episode_number(os.path.basename(filename))
+    return number is not None and number <= limit and size != 0
+
+
+class _DeliveryScope:
+    """用复制清单记录每个版本的集号。未知集号保留原文件，但不能填补缺集。"""
+    def __init__(self, limit, initial=False):
+        self.limit = limit
+        self.initial = initial
+        self.versions = {}
+        self.seen_files = {}
+        self.duplicate = None
+
+    def expect_versions(self, names):
+        # 空版本目录不会触发文件回调，也必须参与缺集检查。
+        for name in names:
+            kind = _version_media(name)
+            if kind == "subtitle" or any(k in name for k in ("成片", "音乐", "字幕", "单集版", "无码", "去码")):
+                self.versions.setdefault((name, kind), set())
+
+    def include(self, rel, size):
+        kind = _episode_media(rel.name)
+        if not kind or not self.limit:
+            return True
+        if not _included(rel.name, self.limit, size):
+            return False
+        number = episode_number.extract_episode_number(rel.name)
+        # 只按版本目录直属成片核对。修改、备份等下层文件不能替上层补集。
+        if len(rel.parts) <= (1 if self.initial else 2):
+            version = rel.parts[0] if len(rel.parts) > 1 else "成片"
+            expected = _version_media(version)
+            present = self.versions.setdefault((version, expected), set())
+            if kind == expected:
+                key = (version, kind, number)
+                if self.seen_files.setdefault(key, rel) != rel:
+                    self.duplicate = f"{version}第 {number} 集有多个文件"
+                present.add(number)
+        return True
+
+    def incomplete(self):
+        if not self.limit:
+            return ""
+        for (version, kind), numbers in self.versions.items():
+            if len(numbers) != self.limit:
+                missing = sorted(set(range(1, self.limit + 1)) - numbers)
+                label = "字幕" if kind == "subtitle" else "视频"
+                return "%s%s缺第 %s 集%s" % (version, label, "、".join(map(str, missing[:8])),
+                                             "等" if len(missing) > 8 else "")
+        if self.duplicate:
+            return self.duplicate
+        if not any(kind == "video" for _, kind in self.versions):
+            return "本次未包含可核对集号的成片"
+        return ""
+
+
 class DeliverMixin:
     # 集号识别正则统一来自 episode_number 模块（单源，preview.py 亦共用）
     _EP_PATTERNS = episode_number.EP_PATTERNS
+
+    def _checked_delivery_limit(self, project_name, task):
+        """复核异步任务的起始范围，避免沿用旧范围完成交付。"""
+        project = self.db.get_project(project_name)
+        limit = episode_number.scope_limit(project)
+        if not project or task.get("scope_limit", limit) != limit:
+            raise ValueError("项目或剪辑范围已变化，请重新核对后回传")
+        return limit
+
+    def _selected_status(self, project_name, limit):
+        if not limit:
+            return "delivered"
+        return "delivered" if self.check_delivery_status(project_name) == "delivered" else "partial"
+
+    def _record_selected(self, project_name, limit, detail, *, batch=False):
+        status = self._selected_status(project_name, limit)
+        fields = {}
+        if status == "delivered":
+            fields["last_delivered_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            detail += "，前 %d 集成片尚未全部核对通过" % limit
+        if batch:
+            fields["sync_progress"] = detail
+        self.db.update_project_status(project_name, delivery_status=status, **fields)
+        return status == "partial", detail
 
     def _copy_selected(self, source, destination, transfer_progress=None):
         src, dst = self._real_path(source), self._real_path(destination)
         dst.mkdir(parents=True, exist_ok=True)
         target = dst / src.name
         st = src.stat()
+        if st.st_size == 0 and _episode_media(src.name):
+            raise ValueError("媒体文件为空，未回传: " + src.name)
         info = (st.st_size, st.st_mtime_ns)
         if target.exists() or target.is_symlink():
             self._real_path(target)
@@ -44,12 +150,13 @@ class DeliverMixin:
 
     def reserve_batch(self, project_name, total, mode, subpath):
         """先登记本次请求，避免客户端把上次的成功当作本次完成。"""
+        limit = episode_number.scope_limit(self.db.get_project(project_name))
         with self._lock:
             if self._deliver_task_active(project_name)[0]:
                 return None
             job = dict(batch_id=uuid4().hex, task_type="batch_files", status="starting",
                        current=0, total=total, pct=0, started_at=time.time(),
-                       mode=mode, subpath=subpath, message="正在核对文件")
+                       mode=mode, subpath=subpath, scope_limit=limit, message="正在核对文件")
             self._deliver_tasks[project_name] = job
             return job
 
@@ -92,6 +199,8 @@ class DeliverMixin:
         results = []
         status, detail = "error", "回传失败"
         try:
+            limit = self._checked_delivery_limit(project_name, task)
+            task["scope_limit"] = limit
             self.db.update_project_status(project_name, delivery_status="delivering",
                                           sync_progress="回传 0/%d 文件" % len(items))
             for index, (name, source, dest) in enumerate(items, 1):
@@ -106,10 +215,13 @@ class DeliverMixin:
                             task.update(pct=whole,message=message,last_beat=time.time())
                         tr.update(tid,pct=whole,message=message)
                     if folders:
-                        ok, msg = self._copy_dir(source, dest, None, transfer_progress=transfer)
+                        ok, msg = self._copy_dir(source, dest, None, transfer_progress=transfer,
+                                                 include_file=lambda rel, size: _included(rel.name, limit, size))
                         if not ok:
                             raise ValueError(msg)
                     else:
+                        if not _included(source, limit):
+                            raise ValueError("未识别集号或超出前 %d 集剪辑范围，未回传" % limit)
                         self._copy_selected(source, dest, transfer_progress=transfer)
                     ok, msg = True, "已校验"
                 except (OSError, ValueError) as exc:
@@ -124,12 +236,13 @@ class DeliverMixin:
                 self.db.update_project_status(project_name, sync_progress=progress)
             failures = [r for r in results if not r["ok"]]
             if failures:
+                task["partial"] = len(failures) < len(results)
                 detail = "回传失败: " + "、".join(r["name"] for r in failures) + " — " + failures[0]["message"]
                 self.db.update_project_status(project_name, delivery_status="error", sync_progress=detail)
             else:
+                self._checked_delivery_limit(project_name, task)
                 detail = f"批量回传完成（{len(items)} 项）"
-                self.db.update_project_status(project_name, delivery_status="delivered", sync_progress=detail,
-                    last_delivered_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                task["partial"], detail = self._record_selected(project_name, limit, detail, batch=True)
                 status = "done"
             self.db.add_sync_log(project_name, "批量回传", "group->production",
                 file_path=task.get("dst", ""), status="success" if not failures else "error", message=detail)
@@ -141,7 +254,7 @@ class DeliverMixin:
                     task["pct"] = 100
             tr.finish(tid, status, message=detail)
             self._sse_publish(dict(type="deliver", status=status, project=project_name, message=detail,
-                                   path=os.path.dirname(task.get("dst") or "") if status=="done" else "",
+                                   partial=bool(task.get("partial")), path=os.path.dirname(task.get("dst") or "") if status=="done" else "",
                                    mode=task.get("mode", "revising" if folders else "editing"),
                                    subpath=task.get("subpath", "")))
 
@@ -151,6 +264,9 @@ class DeliverMixin:
         if not proj:
             return False, "项目不存在"
 
+        limit = episode_number.scope_limit(proj)
+        if not _included(file_path, limit):
+            return False, "未识别集号或超出前 %d 集剪辑范围，未回传" % limit
         # 如果传了绝对路径直接使用；否则在 group 项目下查找
         src = file_path
         if not os.path.isabs(file_path):
@@ -188,14 +304,11 @@ class DeliverMixin:
             file_size = os.path.getsize(src)
             self._copy_selected(src, dst_dir)
 
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self.db.add_delivery_log(
                 project_name, filename, src, dst, file_size,
                 "success", "手动回传成功")
-            self.db.update_project_status(
-                project_name, delivery_status="delivered",
-                last_delivered_at=now)
-            return True, "回传成功: " + dst
+            _, detail = self._record_selected(project_name, limit, "回传成功: " + dst)
+            return True, detail
         except Exception as e:
             self.db.add_delivery_log(
                 project_name, filename, src, dst, 0,
@@ -368,12 +481,13 @@ class DeliverMixin:
                 except OSError:
                     continue
 
+        limit = episode_number.scope_limit(proj)
         files = []
         seen = set()
         for od in output_dirs:
             try:
                 for name in os.listdir(od):
-                    if name in seen:
+                    if name in seen or not _included(name, limit):
                         continue
                     seen.add(name)
                     full = os.path.join(od, name)
@@ -382,7 +496,7 @@ class DeliverMixin:
                         size = os.path.getsize(full)
                         delivered = name in dest_info
                         dest_size = dest_info.get(name, (0, 0))[0] if delivered else 0
-                        size_match = delivered and abs(size - dest_size) < 1024  # 允许 1KB 误差
+                        size_match = delivered and (size == dest_size > 0 if limit else abs(size - dest_size) < 1024)
                         status = "delivered" if delivered else "pending"
                         if delivered and not size_match:
                             status = "size_mismatch"
@@ -424,6 +538,28 @@ class DeliverMixin:
         source_dirs = self._find_output_dirs(group_path, project_name)
         if not source_dirs:
             return None  # 组内没有成片目录
+
+        limit = episode_number.scope_limit(proj)
+        if limit:
+            # 已存在的超范围文件、重复版本和字幕不能替代缺少的视频集。
+            def videos(directories):
+                files = {}
+                for folder in directories:
+                    try:
+                        for item in os.scandir(folder):
+                            if _episode_media(item.name) != "video" or not item.is_file():
+                                continue
+                            number = episode_number.extract_episode_number(item.name)
+                            if number and number <= limit and (size := item.stat().st_size) > 0:
+                                files[(item.name, size)] = number
+                    except OSError:
+                        continue
+                return files
+            expected = videos(source_dirs)
+            received = videos(self._find_output_dirs(prod_path, project_name))
+            matched = {expected[key] for key in expected.keys() & received.keys()}
+            complete = len(matched) == limit and len(expected) == limit
+            return "delivered" if complete else "partial" if matched else "pending"
 
         # 获取源文件名集合
         source_files = set()
@@ -473,8 +609,20 @@ class DeliverMixin:
                     current_status = proj.get("delivery_status", "pending")
                     if current_status == "delivering":
                         continue  # 正在回传中，跳过
+                    limit = episode_number.scope_limit(proj)
+                    if limit and (proj.get("custom_status") in ("待交付", "已完成")
+                                  or self._deliver_task_active(name)[0]):
+                        # 初版成片目录不能证明多版本交付已完成。
+                        continue
                     auto_status = self.check_delivery_status(name)
                     if auto_status and auto_status != current_status:
+                        if limit:
+                            latest = self.db.get_project(name)
+                            if (not latest or episode_number.scope_limit(latest) != limit
+                                    or latest.get("custom_status") != proj.get("custom_status")
+                                    or latest.get("delivery_status") != current_status
+                                    or self._deliver_task_active(name)[0]):
+                                continue
                         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                         delivered_at = proj.get("last_delivered_at") or ""
                         if auto_status == "delivered" and not delivered_at:
@@ -856,10 +1004,11 @@ class DeliverMixin:
         if _active:
             return False, "已有交付任务在进行中"
 
+        limit = episode_number.scope_limit(proj)
         total_files = 0
         try:
             for _, _, files in os.walk(src):
-                total_files += len(files)
+                total_files += sum(_included(name, limit) for name in files) if limit else len(files)
         except OSError:
             pass
 
@@ -874,7 +1023,7 @@ class DeliverMixin:
                     finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 return False, "已有交付任务在进行中"
             self._deliver_tasks[project_name] = {
-                "run_id": run_id, "verified_copy": True, "batch_id": batch_id or uuid4().hex,
+                "run_id": run_id, "verified_copy": True, "scope_limit": limit, "batch_id": batch_id or uuid4().hex,
                 "status": "starting",
                 "total": total_files,
                 "current": 0,
@@ -934,6 +1083,7 @@ class DeliverMixin:
                 return fail("已有回传任务在进行中")
             self._deliver_tasks[project_name] = dict(
                 task_type="delivery_folders", batch_id=batch_id, status="starting", total=len(names), current=0,
+                scope_limit=episode_number.scope_limit(proj),
                 pct=0, message="正在准备交付", started_at=time.time(), dst=dst)
         try:
             threading.Thread(target=self._run_delivery_folders_batch,
@@ -954,6 +1104,7 @@ class DeliverMixin:
         tid = None
         status, detail = "error", "批量回传失败"
         try:
+            limit = self._checked_delivery_limit(project_name, task)
             tid = tr.start("delivery", project_name, total, "正在回传", dst_parent)
             task["task_id"] = tid
             task["unit"] = "文件夹"
@@ -970,11 +1121,22 @@ class DeliverMixin:
                         with self._lock:
                             task.update(pct=whole,message=message,last_beat=time.time())
                         tr.update(tid,pct=whole,message=message)
-                    ok, msg = self._copy_dir(src, dst, exclude_patterns=None, transfer_progress=transfer)
+                    ok, msg = self._copy_dir(src, dst, exclude_patterns=None, transfer_progress=transfer,
+                                             include_file=lambda rel, size: _included(rel.name, limit, size))
                 except Exception as exc:
                     ok, msg = False, str(exc)
                 results.append(dict(name=name, ok=ok, message=msg))
-                size = self._count_dir_stats(src)[1] if ok else 0
+                size = 0
+                if ok and limit:
+                    for root, _, files in os.walk(src):
+                        for file in files:
+                            if _included(file, limit):
+                                try:
+                                    size += os.path.getsize(os.path.join(root, file))
+                                except OSError:
+                                    pass
+                elif ok:
+                    size = self._count_dir_stats(src)[1]
                 self.db.add_delivery_log(project_name, name + "/(整个交付文件夹)",
                                          src, dst, size, "success" if ok else "error", msg)
                 done = sum(r["ok"] for r in results)
@@ -993,13 +1155,36 @@ class DeliverMixin:
                     if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                         raise RuntimeError("任务已中断")
                 # 自动归档前再次检查整批目录，防止早先复制的文件在途中发生变化。
+                scope = _DeliveryScope(limit)
+                if limit:
+                    scope.expect_versions(folder_names)
                 for name in folder_names:
                     if not self._dst_already_complete(os.path.join(src_parent, name),
-                                                      os.path.join(dst_parent, name)):
+                                                      os.path.join(dst_parent, name),
+                                                      include_file=lambda rel, size, folder=Path(name): scope.include(folder / rel, size)):
                         raise RuntimeError(name + " 最终复核失败")
+                self._checked_delivery_limit(project_name, task)
                 with self._lock:
                     if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                         raise RuntimeError("复核期间任务已中断")
+                incomplete = scope.incomplete()
+                if limit and not incomplete:
+                    # 单选版本只完成本次拷贝，不能连同未选版本自动归档。
+                    selected = {name.casefold() for name in folder_names}
+                    with os.scandir(src_parent) as siblings:
+                        for sibling in siblings:
+                            if sibling.is_dir() and sibling.name.casefold() not in selected:
+                                incomplete = "尚未核对文件夹 " + sibling.name
+                                break
+                            if (sibling.is_file() and _episode_media(sibling.name)
+                                    and _included(sibling.name, limit)):
+                                incomplete = "尚未核对交付根目录文件 " + sibling.name
+                                break
+                if incomplete:
+                    status, detail = "done", "已回传所选文件夹，" + incomplete + "，未自动归档"
+                    task.update(partial=True, missing_note=incomplete)
+                    self.db.update_project_status(project_name, delivery_status="partial", sync_progress=detail)
+                    return
                 ok, msg = self.set_custom_status(project_name, "已完成")
                 if not ok:
                     raise RuntimeError(msg)
@@ -1020,7 +1205,7 @@ class DeliverMixin:
                 tr.finish(tid, status, message=detail)
             self.db.update_project_status(project_name, sync_progress=detail)
             self._sse_publish(dict(type="deliver", project=project_name, status=status,
-                                   message=detail, path=dst_parent, mode="delivery"))
+                                   partial=bool(task.get("partial")), message=detail, path=dst_parent, mode="delivery"))
 
     def deliver_initial_version(self, project_name):
         """把组内 NAS 的 01上映单集版 目录整体推送到制作部 NAS，完成后状态自动变为"审核中"。
@@ -1054,10 +1239,11 @@ class DeliverMixin:
         if _active:
             return False, "已有交付任务在进行中"
 
+        limit = episode_number.scope_limit(proj)
         total_files = 0
         try:
             for _, _, files in os.walk(src):
-                total_files += len(files)
+                total_files += sum(_included(name, limit) for name in files) if limit else len(files)
         except OSError:
             pass
 
@@ -1072,7 +1258,7 @@ class DeliverMixin:
                     finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 return False, "已有交付任务在进行中"
             self._deliver_tasks[project_name] = {
-                "run_id": run_id, "verified_copy": True,
+                "run_id": run_id, "verified_copy": True, "scope_limit": limit,
                 "task_type": "initial_version",
                 "status": "starting",
                 "total": total_files,
@@ -1107,18 +1293,26 @@ class DeliverMixin:
             ok, msg = self._copy_with_progress(project_name, task, src, dst)
             if not ok:
                 raise RuntimeError(msg)
-            self.db.update_project_status(project_name, custom_status="审核中",
-                delivery_status="delivered", last_delivered_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            detail = "初版交付完成"
+            if task.get("missing_note"):
+                detail = "已回传现有文件，" + task["missing_note"] + "，未进入审核"
+                self.db.update_project_status(project_name, delivery_status="partial", sync_progress=detail)
+            else:
+                self.db.update_project_status(project_name, custom_status="审核中",
+                    delivery_status="delivered", last_delivered_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
             with self._lock:
-                task.update(status="done", current=task["total"], pct=100, message="初版交付完成",
+                task.update(status="done", current=task["total"], pct=100, message=detail,
                             finished_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-            self._sse_publish(dict(type="deliver", project=project_name, status="done"))
-            self.db.add_sync_log(project_name, "初版交付完成", "group->production",
-                                 file_path=src, status="success", message=msg)
+            self._sse_publish(dict(type="deliver", project=project_name, status="done",
+                                   partial=bool(task.get("partial")), message=detail))
+            self.db.add_sync_log(project_name, "初版部分回传" if task.get("partial") else "初版交付完成",
+                                 "group->production", file_path=src, status="success",
+                                 message=detail if task.get("partial") else msg)
         except Exception as exc:
             with self._lock:
                 task.update(status="error", message="初版交付失败: " + str(exc))
-            self._sse_publish(dict(type="deliver", project=project_name, status="error", message=str(exc)))
+            self._sse_publish(dict(type="deliver", project=project_name, status="error",
+                                   partial=False, message=str(exc)))
         finally:
             tr.finish(tid, "done" if task.get("status")=="done" else "error", message=task.get("message"))
             run_id = task.get("run_id")
@@ -1160,7 +1354,17 @@ class DeliverMixin:
                 task.update(current=current, total=total, pct=pct, message=message, last_beat=time.time())
             if tid:
                 tr.update(tid, current=current, total=total, pct=pct, message=message)
-        result = self._copy_dir(src, dst, None, progress=report, transfer_progress=transfer)
+        scope = _DeliveryScope(self._checked_delivery_limit(project_name, task),
+                               initial=task.get("task_type") == "initial_version")
+        if scope.limit and not scope.initial:
+            with os.scandir(src) as folders:
+                scope.expect_versions(entry.name for entry in folders if entry.is_dir(follow_symlinks=False))
+        copy_options = {"include_file": scope.include} if scope.limit else {}
+        result = self._copy_dir(src, dst, None, progress=report, transfer_progress=transfer, **copy_options)
+        self._checked_delivery_limit(project_name, task)
+        if scope.limit and result[0]:
+            task["missing_note"] = scope.incomplete()
+            task["partial"] = bool(task["missing_note"])
         with self._lock:
             if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                 return False, "交付已中断"
@@ -1185,27 +1389,31 @@ class DeliverMixin:
             ok, msg = self._copy_with_progress(project_name, task, src, dst)
             if ok:
                 now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                self.db.update_project_status(project_name, delivery_status="delivered",
-                    last_delivered_at=now, custom_status="已完成",
-                    sync_progress="回传 %d/%d 文件（交付完成）" % (_total, _total))
-                archived, reason = self._move_to_completed(project_name)
-                detail = "交付完成" if archived else "交付完成，归档待处理：" + reason
+                if task.get("missing_note"):
+                    detail = "已回传现有文件，" + task["missing_note"] + "，未自动归档"
+                    self.db.update_project_status(project_name, delivery_status="partial", sync_progress=detail)
+                else:
+                    self.db.update_project_status(project_name, delivery_status="delivered",
+                        last_delivered_at=now, custom_status="已完成",
+                        sync_progress="回传 %d/%d 文件（交付完成）" % (_total, _total))
+                    archived, reason = self._move_to_completed(project_name)
+                    detail = "交付完成" if archived else "交付完成，归档待处理：" + reason
                 with self._lock:
                     task.update(current=task["total"], pct=100, status="done",
                                 message=detail, finished_at=now)
                 if _tid:
                     _tr.finish(_tid, "done", message=detail, path=dst)
                 self._sse_publish(dict(type="deliver", project=project_name, status="done",
-                                       mode="delivery", message=detail, path=dst))
+                                       mode="delivery", partial=bool(task.get("partial")), message=detail, path=dst))
                 self.db.add_sync_log(
-                    project_name, "一键交付完成", "group->production",
+                    project_name, "一键部分回传" if task.get("partial") else "一键交付完成", "group->production",
                     file_path=src, status="success",
-                    message="已交付到: " + dst + "（" + str(msg) + "）")
+                    message=detail if task.get("partial") else "已交付到: " + dst + "（" + str(msg) + "）")
             else:
                 err = str(msg or "未知错误")
                 with self._lock:
                     task["status"] = "error"
-                    self._sse_publish({"type":"deliver","project":project_name,"status":"error","message":err})
+                    self._sse_publish({"type":"deliver","project":project_name,"status":"error","partial":False,"message":err})
                     task["message"] = "交付失败: " + err
                 self.db.update_project_status(project_name, sync_progress="交付失败")
                 self.db.add_sync_log(
@@ -1214,7 +1422,7 @@ class DeliverMixin:
         except Exception as e:
             with self._lock:
                 task["status"] = "error"
-                self._sse_publish({"type":"deliver","project":project_name,"status":"error","message":str(e)})
+                self._sse_publish({"type":"deliver","project":project_name,"status":"error","partial":False,"message":str(e)})
                 task["message"] = "交付异常: " + str(e)
             self.db.update_project_status(project_name, sync_progress="交付异常: " + str(e))
             self.db.add_sync_log(
@@ -1258,6 +1466,7 @@ class DeliverMixin:
             if not task:
                 return {"status": "idle"}
             resp = {k: v for k, v in task.items() if k not in ("src",)}
+            resp.setdefault("partial", False)
         return resp
 
     def set_episodes(self, project_name, total, current):
@@ -1281,7 +1490,12 @@ class DeliverMixin:
             project_name, total_episodes=total, current_episodes=current)
         logger.info("集数设置: %s 总%d集 当前%d集", project_name, total, current)
 
-        completed = total > 0 and current >= total
+        if episode_number.scope_limit(proj):
+            status = self.get_episode_status(project_name, force=True)
+            completed = bool(status.get("ok") and status["total"] and not status["missing"]
+                             and not status["pending_count"])
+        else:
+            completed = total > 0 and current >= total
         return True, "集数已更新", completed
 
     def auto_count_episodes(self, project_name):
@@ -1289,6 +1503,8 @@ class DeliverMixin:
         proj = self.db.get_project(project_name)
         if not proj:
             return 0
+        if episode_number.scope_limit(proj):
+            return self.get_episode_status(project_name, force=True).get("current_count", 0)
         group_path = proj.get("group_path", "")
         if not group_path:
             return 0
@@ -1378,8 +1594,8 @@ class DeliverMixin:
         """返回项目剪辑进度详情，供前端渲染：
         {
             ok, project_name,
-            total: int (来自 DB),
-            current_count: int (实际视频文件数),
+            total: int (应剪集数),
+            current_count: int (前段项目按已完成集号去重),
             present: [1, 2, 3, ...],          # 从文件名识别的集号
             missing: [4, 27, ...],             # 缺失集号
             unnamed: [文件名...],               # 文件名里没识别出集号的
@@ -1390,6 +1606,11 @@ class DeliverMixin:
             ]
         }
         """
+        proj = self.db.get_project(project_name)
+        if not proj:
+            return {"ok": False, "message": "项目不存在"}
+        limit = episode_number.scope_limit(proj)
+        total = episode_number.required_total(proj)
         # 短 TTL 缓存：episodes_status 每次实时扫 NAS（_collect_video_filenames），
         # 批量面板刷新频繁调用会把 waitress 线程池占满导致"掉线"。
         # force=True（手动刷新） 时跳过缓存，必须拿磁盘最新状态。
@@ -1398,7 +1619,10 @@ class DeliverMixin:
             if not force and _cached is not None and project_name in _cached:
                 _ts, _res = _cached[project_name]
                 ttl = getattr(self, "_episode_status_ttl", 600.0)
-                if time.time() - _ts < ttl:
+                if limit:
+                    ttl = min(ttl, 30 if _res.get("pending_count") else 60)
+                if (time.time() - _ts < ttl and _res.get("scope_limit", 0) == limit
+                        and _res.get("source_total", total) == int(proj.get("total_episodes") or 0)):
                     return _res
         except Exception:
             pass
@@ -1419,12 +1643,10 @@ class DeliverMixin:
             except Exception:
                 pass
 
-        proj = self.db.get_project(project_name)
-        if not proj:
-            return {"ok": False, "message": "项目不存在"}
-
-        total = int(proj.get("total_episodes") or 0)
         editor_plan = self.db.get_episode_plan(project_name)
+        if limit:
+            editor_plan = {ep: owner for ep, owner in editor_plan.items()
+                           if str(ep).isdecimal() and 1 <= int(ep) <= limit}
 
         video_names = self._collect_video_filenames(project_name, which="group", settled_only=True)
         if not video_names:
@@ -1445,7 +1667,11 @@ class DeliverMixin:
         # 正在输出中（文件已出现但还没写完）的数量，供前端提示
         try:
             _all = self._collect_video_filenames(project_name, which="group", settled_only=False)
-            pending_count = max(0, len(_all) - current_count)
+            if limit:
+                pending_count = sum(1 for name in set(_all) - set(video_names)
+                                    if 0 < (self._extract_episode_number(name) or 0) <= limit)
+            else:
+                pending_count = max(0, len(_all) - current_count)
         except Exception:
             pending_count = 0
 
@@ -1454,14 +1680,17 @@ class DeliverMixin:
         for name in video_names:
             n = self._extract_episode_number(name)
             if n is not None:
-                present_set.add(n)
+                if not limit or n <= limit:
+                    present_set.add(n)
             else:
                 unnamed.append(name)
 
         present = sorted(present_set)
 
         # 进度查询可按磁盘上实际集号估算范围，不能因此覆盖人工填写的总集数。
-        if present:
+        if limit:
+            current_count = len(present_set)
+        elif present:
             total = max(total, present[-1])
 
         missing = []
@@ -1477,6 +1706,8 @@ class DeliverMixin:
             "ok": True,
             "project_name": project_name,
             "total": total,
+            "scope_limit": limit,
+            "source_total": int(proj.get("total_episodes") or 0),
             "current_count": current_count,
             "pending_count": pending_count,
             "present": present,
@@ -1649,6 +1880,9 @@ class DeliverMixin:
                 "overall_pct": int,            # 综合完成百分比
             }
         """
+        proj = self.db.get_project(project_name)
+        limit = episode_number.scope_limit(proj)
+        total_episodes = episode_number.required_total(proj)
         # 短时缓存：交付文件数量短时间内不变，命中 20 秒内缓存则跳过全目录扫描
         # （解决 /api/projects 对"待交付/已完成"项目逐个 get_delivery_stats 的 N+1 性能瓶颈）
         try:
@@ -1656,12 +1890,12 @@ class DeliverMixin:
             if _cached is not None and project_name in _cached:
                 _ts, _res = _cached[project_name]
                 ttl = getattr(self, "_delivery_stats_ttl", 20.0)
-                if time.time() - _ts < ttl:
+                if (time.time() - _ts < ttl and _res.get("scope_limit", 0) == limit
+                        and _res.get("total_episodes") == total_episodes):
                     return _res
         except Exception:
             pass
 
-        proj = self.db.get_project(project_name)
         group_path = ""
         if proj:
             group_path = self._group_read_path(project_name, proj)
@@ -1671,7 +1905,6 @@ class DeliverMixin:
 
         folder_name = self.get_delivery_folder_name(project_name)
         base = os.path.join(group_path, folder_name)
-        total_episodes = (proj.get("total_episodes", 0) or 0) if proj else 0
 
         items = [
             {"key": "成片", "label": "成片", "type": "episode", "current": 0, "total": total_episodes},
@@ -1699,31 +1932,43 @@ class DeliverMixin:
                                     break
                             if skip:
                                 continue
-                        if it["key"].lower() in low:
+                        if it["key"].lower() in low or (limit and it["key"] == "字幕"
+                                                        and _version_media(name) == "subtitle"):
                             matched_idx = idx
                             break
                     if matched_idx >= 0:
                         found_folders.add(name)
-                        cnt = 0
+                        item = items[matched_idx]
+                        kind = "subtitle" if item["key"] == "字幕" else "video"
+                        cnt, present = 0, set()
                         try:
                             for sub in os.listdir(full):
-                                if os.path.isfile(os.path.join(full, sub)):
+                                if not os.path.isfile(os.path.join(full, sub)):
+                                    continue
+                                if limit and item["type"] == "episode":
+                                    number = self._extract_episode_number(sub)
+                                    if _episode_media(sub) == kind and number and number <= limit:
+                                        present.add(number)
+                                else:
                                     cnt += 1
                         except OSError:
                             pass
-                        items[matched_idx]["current"] = cnt
+                        item["current"] = len(present) if limit and item["type"] == "episode" else cnt
             except OSError:
                 pass
 
         # 综合完成率（只算项目已设置了 total_episodes 的 episode 项 + 截图）
         checked_items = [it for it in items if it["type"] == "screenshot" or it["total"] > 0]
-        total_cur = sum(it["current"] for it in checked_items)
+        total_cur = sum(min(it["current"], it["total"]) if limit else it["current"] for it in checked_items)
         total_max = sum(it["total"] for it in checked_items)
         overall_pct = round(total_cur / total_max * 100) if total_max > 0 else 0
+        if limit and total_cur < total_max:
+            overall_pct = min(99, overall_pct)
 
         result = {
             "found": len(found_folders) > 0,
             "total_episodes": total_episodes,
+            "scope_limit": limit,
             "items": items,
             "overall_pct": overall_pct,
         }
@@ -1768,6 +2013,9 @@ class DeliverMixin:
 
         if not self._delivery_leaf(file_name):
             return False, "修改文件名无效"
+        limit = episode_number.scope_limit(proj)
+        if not _included(file_name, limit):
+            return False, "未识别集号或超出前 %d 集剪辑范围，未回传" % limit
         src = os.path.join(rev_path, file_name)
         if not os.path.isfile(src):
             for name in os.listdir(rev_path):
@@ -1793,14 +2041,11 @@ class DeliverMixin:
 
             self._copy_selected(src, dst_dir)
 
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             self.db.add_delivery_log(
                 project_name, file_name, src, dst, file_size,
                 "success", "修改回传成功 -> " + rev_name)
-            self.db.update_project_status(
-                project_name, delivery_status="delivered",
-                last_delivered_at=now)
-            return True, "修改回传成功: " + dst
+            _, detail = self._record_selected(project_name, limit, "修改回传成功: " + dst)
+            return True, detail
         except Exception as e:
             self.db.add_delivery_log(
                 project_name, file_name, src, dst, 0,

@@ -26,6 +26,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import detection
+import episode_number
 
 logger = logging.getLogger("qa_toolkits")
 
@@ -85,7 +86,22 @@ REPORT_CSS = r"""
 # ============================================================
 # 1. 文件夹自动检测（完全照搬 video_qa_tool.py auto_detect_folders）
 # ============================================================
-def auto_detect_folders(base):
+def scoped_files(path, extensions, limit):
+    """按集号索引文件，保留同集多个候选，避免重复集抵消缺集。"""
+    by_ep = {}
+    with os.scandir(path) as entries:
+        for entry in entries:
+            if not entry.name.lower().endswith(extensions):
+                continue
+            ep = episode_number.extract_episode_number(entry.name)
+            if not ep or ep > limit or not entry.is_file(follow_symlinks=False):
+                continue
+            st = entry.stat(follow_symlinks=False)
+            by_ep.setdefault(ep, []).append((entry.name, st.st_size, st.st_mtime_ns))
+    return by_ep
+
+
+def auto_detect_folders(base, scope_limit=0, *, preview=True):
     """扫描项目目录，返回完整的文件夹布局与数量统计。
 
     返回:
@@ -99,12 +115,16 @@ def auto_detect_folders(base):
           "srt_count": 3,
           "file_counts": {"成片": 10, "无字幕版": 10},
           "consistent": True,
+          "episode_limit": 0,                           # 整剧为 0
+          "invalid_folders": [],                        # 前段项目缺集或重复的版本目录
           "first_video_path": "D:/项目X/成片/01.mp4" 或 None,
           "first_video_info": {width, height, fps, duration, codec} 或 None,
         }
     """
     base = os.path.abspath(base)
     out = {
+        "episode_limit": scope_limit,
+        "invalid_folders": [],
         "available_folders": [],
         "cp_folder": None,
         "cp_match_auto": False,
@@ -148,7 +168,7 @@ def auto_detect_folders(base):
             files = os.listdir(full)
         except OSError:
             continue
-        if any(f.endswith(VIDEO_EXTS) for f in files) or any(f.endswith('.srt') for f in files):
+        if any(f.lower().endswith(VIDEO_EXTS) for f in files) or any(f.lower().endswith(SRT_EXTS) for f in files):
             available.append(name)
             continue
         # 再向下看一层：交付目录结构（如 000交付-二部/01上映单集版-有码版本）
@@ -167,8 +187,8 @@ def auto_detect_folders(base):
                 sfiles = os.listdir(subfull)
             except OSError:
                 continue
-            if (any(x.endswith(VIDEO_EXTS) for x in sfiles)
-                    or any(x.endswith('.srt') for x in sfiles)):
+            if (any(x.lower().endswith(VIDEO_EXTS) for x in sfiles)
+                    or any(x.lower().endswith(SRT_EXTS) for x in sfiles)):
                 available.append(name + "/" + sub)
     out["available_folders"] = available
 
@@ -186,8 +206,8 @@ def auto_detect_folders(base):
             files = os.listdir(full)
         except OSError:
             continue
-        has_video = any(x.endswith(VIDEO_EXTS) for x in files)
-        has_srt = any(x.endswith('.srt') for x in files)
+        has_video = any(x.lower().endswith(VIDEO_EXTS) for x in files)
+        has_srt = any(x.lower().endswith(SRT_EXTS) for x in files)
 
         # 字幕目录：目录里只有字幕（有 srt 且没视频），或名字明确叫字幕文件/srt。
         # 注意：不能再按「3 开头」粗暴归类——交付结构里「3.无音乐有字幕」
@@ -217,11 +237,24 @@ def auto_detect_folders(base):
             hardsub_matches.append(f)
             continue
 
+    if scope_limit and not cp_match and cp_like_matches:
+        cp_match = cp_like_matches[0]
+
+    def _has_candidate(folder):
+        for filename in os.listdir(os.path.join(base, folder)):
+            if not filename.lower().endswith(VIDEO_EXTS):
+                continue
+            if not scope_limit:
+                return True
+            number = episode_number.extract_episode_number(filename)
+            if number and number <= scope_limit:
+                return True
+        return False
+
     if not cp_match:
         for f in available:
-            full = os.path.join(base, f)
             try:
-                if any(x.endswith('.mp4') for x in os.listdir(full)):
+                if _has_candidate(f):
                     cp_match = f
                     break
             except OSError:
@@ -232,9 +265,9 @@ def auto_detect_folders(base):
     if not hardsub_matches:
         for f in available:
             if f != cp_match and f != srt_match:
-                full = os.path.join(base, f)
                 try:
-                    if any(x.endswith(VIDEO_EXTS) for x in os.listdir(full)):
+                    # 未知目录仅有预告或范围外集数时，不自动把它当成缺整组文件的版本。
+                    if _has_candidate(f):
                         hardsub_matches.append(f)
                 except OSError:
                     continue
@@ -243,10 +276,10 @@ def auto_detect_folders(base):
     out["srt_folder"] = srt_match
 
     # srt 数量
-    if srt_match:
+    if srt_match and not scope_limit:
         srt_dir = os.path.join(base, srt_match)
         try:
-            out["srt_count"] = len([f for f in os.listdir(srt_dir) if f.endswith(SRT_EXTS)])
+            out["srt_count"] = len([f for f in os.listdir(srt_dir) if f.lower().endswith(SRT_EXTS)])
         except OSError:
             pass
 
@@ -262,13 +295,25 @@ def auto_detect_folders(base):
             all_video_folders.append(f)
 
     file_counts = {}
-    for folder in all_video_folders:
-        try:
-            n = len([f for f in os.listdir(os.path.join(base, folder))
-                     if f.endswith(VIDEO_EXTS)])
-        except OSError:
-            n = 0
-        file_counts[folder] = n
+    scoped = {}
+    if scope_limit:
+        for folder in all_video_folders + ([srt_match] if srt_match else []):
+            ext = SRT_EXTS if folder == srt_match else VIDEO_EXTS
+            try:
+                scoped[folder] = scoped_files(os.path.join(base, folder), ext, scope_limit)
+            except OSError:
+                scoped[folder] = {}
+        if srt_match:
+            out["srt_count"] = len(scoped[srt_match])
+        file_counts = {f: len(scoped[f]) for f in all_video_folders}
+    else:
+        for folder in all_video_folders:
+            try:
+                n = len([f for f in os.listdir(os.path.join(base, folder))
+                         if f.lower().endswith(VIDEO_EXTS)])
+            except OSError:
+                n = 0
+            file_counts[folder] = n
 
     # 成片性质版本 = 成片 + 无码版（去重，成片在前）
     cp_like = []
@@ -306,16 +351,26 @@ def auto_detect_folders(base):
     all_vals = list(file_counts.values()) + ([out["srt_count"]] if srt_match else [])
     out["consistent"] = (len(set(all_vals)) == 1) if all_vals else False
 
+    if scope_limit:
+        out["invalid_folders"] = [
+            folder for folder, by_ep in scoped.items()
+            if len(by_ep) != scope_limit or any(len(files) != 1 for files in by_ep.values())
+        ]
+        out["consistent"] = bool(cp_match) and not out["invalid_folders"]
+
     # 第一个视频信息（用于字幕区域框选预览）
-    if cp_match:
+    if cp_match and preview:
         cp_dir = os.path.join(base, cp_match)
-        try:
-            vfiles = sorted(
-                [f for f in os.listdir(cp_dir) if f.endswith(VIDEO_EXTS)],
-                key=detection.natural_sort_key
-            )
-        except OSError:
-            vfiles = []
+        if scope_limit:
+            vfiles = [files[0][0] for _, files in sorted(scoped[cp_match].items()) if len(files) == 1]
+        else:
+            try:
+                vfiles = sorted(
+                    [f for f in os.listdir(cp_dir) if f.lower().endswith(VIDEO_EXTS)],
+                    key=detection.natural_sort_key
+                )
+            except OSError:
+                vfiles = []
         if vfiles:
             first = os.path.join(cp_dir, vfiles[0])
             out["first_video_path"] = first
@@ -413,12 +468,24 @@ def load_checkpoint(project_path, opts=None):
     if not isinstance(data, dict):
         return {}
     # options 不匹配 → 丢弃
+    if data.get('options') and not isinstance(data['options'], dict):
+        return {}
     if opts is not None and data.get('options') and not _opts_match(data.get('options'), opts):
         logger.info("断点 options 不匹配，丢弃断点: %s", path)
         return {}
     results = data.get('results')
     if not isinstance(results, dict):
         return {}
+    if opts and opts.get("episode_limit"):
+        # 仅复用范围、主成片和参与检查各版本均相同的结果（含文件名、大小、修改时间）。
+        saved = data.get("file_signatures") or {}
+        if not isinstance(saved, dict) or not data.get('options'):
+            return {}
+        current = opts.get("file_signatures") or {}
+        return {name: row for name, row in results.items()
+                if name in current and current[name] == saved.get(name)
+                and isinstance(row, dict) and row.get("video") == name
+                and row.get("status") in ("pass", "warn", "fail")}
     return results
 
 
@@ -430,6 +497,8 @@ def save_checkpoint(project_path, results, opts=None):
         'options': _sanitize_opts(opts) if opts else None,
         'results': {r.get('video', ''): r for r in results},
     }
+    if opts and opts.get('episode_limit'):
+        payload['file_signatures'] = opts.get('file_signatures') or {}
     try:
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -452,13 +521,12 @@ def clear_checkpoint(project_path):
 
 def _sanitize_opts(opts):
     """只保留与检测结果相关的关键字段，用于对比 checkpoint 一致性。"""
-    return {
-        k: opts.get(k) for k in (
-            'cp_folder', 'hardsub_folders', 'srt_folder',
+    keys = ('cp_folder', 'hardsub_folders', 'srt_folder',
             'opt_blackframes', 'opt_hardsubs', 'opt_duration',
-            'sub_region', 'skip_hardsub_folders',
-        ) if k in opts
-    }
+            'sub_region', 'skip_hardsub_folders')
+    if opts.get('episode_limit'):
+        keys += ('episode_limit', 'cp_like_folders')
+    return {k: opts.get(k) for k in keys if k in opts}
 
 
 def _opts_match(saved, current):
@@ -474,10 +542,12 @@ def generate_report_html(project_path, project_name, results, total,
     if not output_path:
         output_path = os.path.join(
             tempfile.gettempdir(),
-            f"质检报告_{datetime.now().strftime('%Y%m%d_%H%M%S')}.html"
+            f"质检报告_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.html"
         )
 
     extra_data = extra_data or {}
+    limit = int(extra_data.get('episode_limit') or 0)
+    scope_text = f' · 仅检前 {limit} 集' if limit else ''
     file_counts = extra_data.get('file_counts', {})
     srt_count = extra_data.get('srt_count', 0)
     consistent = extra_data.get('consistent', True)
@@ -513,7 +583,8 @@ def generate_report_html(project_path, project_name, results, total,
     hs_total = sum(1 for r in results if r.get('hard_sub'))
     hs_pass = sum(
         1 for r in results if r.get('hard_sub')
-        and all(not v.get('has_hardsub') for v in (r.get('hard_sub') or {}).values())
+        and all(bool(v.get('has_hardsub')) == (folder in cp_like_set)
+                for folder, v in r['hard_sub'].items())
     )
     hs_fail = hs_total - hs_pass
 
@@ -593,11 +664,14 @@ def generate_report_html(project_path, project_name, results, total,
         )
 
     # === 问题清单 ===
+    from html import escape
     issues = {
         'hardsub_cp_missing': [],
         'hardsub_version_present': [],
         'black_frame': [],
         'count_mismatch': [],
+        'episode_files': [r.get('details') or r.get('video') or '' for r in results
+                          if 'EPISODE_FILES' in (r.get('issues') or [])],
         'duration_mismatch': [],
         'fps_mismatch': [],
     }
@@ -649,6 +723,7 @@ def generate_report_html(project_path, project_name, results, total,
             ('black_frame', '结尾黑帧（按版本列出）', 'warning'),
             ('duration_mismatch', '时长跨版本不一致', 'danger'),
             ('fps_mismatch', '帧率异常', 'danger'),
+            ('episode_files', '缺少文件或集号重复', 'danger'),
             ('count_mismatch', '文件数量不一致', 'danger'),
         ]
         for cat_key, title, cls in cats:
@@ -688,12 +763,12 @@ def generate_report_html(project_path, project_name, results, total,
                         issue_html += f'<li>第 <strong>{vname}</strong> 集 — {fps_s}</li>\n'
                     else:
                         issue_html += f'<li>第 <strong>{vname}</strong> 集 — 帧率异常</li>\n'
-            elif cat_key == 'count_mismatch':
+            elif cat_key in ('count_mismatch', 'episode_files'):
                 for d in items:
-                    issue_html += f'<li>{d}</li>\n'
+                    issue_html += f'<li>{escape(d)}</li>\n'
             issue_html += '</ul>\n'
         issue_html += '</div>\n'
-    else:
+    elif not fail_n and not warn_n and consistent:
         issue_html = (
             '<div class="issues-box" style="background:#ecfdf5; border-left:4px solid var(--success); '
             'border-radius:8px; padding:16px 20px; margin-bottom:24px;">\n'
@@ -702,7 +777,6 @@ def generate_report_html(project_path, project_name, results, total,
         )
 
     # 报告与工作台使用相同的逐文件结论，包括分类清单尚未涵盖的解码等异常。
-    from html import escape
     problem_links, problem_rows = [], []
     for severity, label in (("fail", "失败"), ("warn", "警告")):
         for i, row in enumerate(results):
@@ -840,7 +914,7 @@ def generate_report_html(project_path, project_name, results, total,
 </head>
 <body>
 <div class="container">
-<h1>{project_name} — 视频质检报告</h1>
+<h1>{project_name} — 视频质检报告{scope_text}</h1>
 <p class="meta">生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | 视频总数：{total} | 检测版本：{', '.join(all_video_folders) if all_video_folders else '—'} | 并行线程：{workers}</p>
 
 <div class="summary">
@@ -849,7 +923,7 @@ def generate_report_html(project_path, project_name, results, total,
     <div class="stat-label">结尾黑帧{'（场景转场）' if bf_consistent else '（需检查）'}</div>
   </div>
   <div class="stat-card {'success' if hs_fail == 0 else 'danger'}">
-    <div class="stat-value">{hs_pass}/{hs_total if hs_total else total}</div>
+    <div class="stat-value">{f'{hs_pass}/{hs_total}' if hs_total else '—'}</div>
     <div class="stat-label">硬字幕检测（各版本）</div>
   </div>
   <div class="stat-card {'success' if consistent else 'danger'}">
@@ -952,6 +1026,7 @@ def generate_report_json(project_path, project_name, results, extra_data=None):
         'project_name': project_name,
         'generated_at': datetime.now().isoformat(timespec='seconds'),
         'total': len(results),
+        'episode_limit': extra_data.get('episode_limit', 0),
         'file_counts': extra_data.get('file_counts', {}),
         'srt_count': extra_data.get('srt_count', 0),
         'consistent': extra_data.get('consistent', True),
@@ -1015,7 +1090,10 @@ def generate_batch_report_html(runs, output_path=None):
             status_badge = '<span style="background:#e2efda;color:#2E7D32;padding:2px 8px;border-radius:4px;font-weight:600">通过</span>'
         # 失败明细
         fail_detail = ""
-        videos = (it.get("summary_json") or {}).get("videos") if isinstance(it.get("summary_json"), dict) else None
+        summary = it.get("summary_json") if isinstance(it.get("summary_json"), dict) else {}
+        limit = summary.get("episode_limit")
+        scope_text = f' · 仅检前 {_html.escape(str(limit))} 集' if limit else ''
+        videos = summary.get("videos")
         if videos:
             fail_vids = [v for v in videos if v.get("status") == "fail"]
             if fail_vids:
@@ -1023,7 +1101,7 @@ def generate_batch_report_html(runs, output_path=None):
                 fail_detail = f'<div style="font-size:12px;color:#c5221f;margin-top:4px">失败: {names}{" 等" if len(fail_vids)>5 else ""}</div>'
 
         rows += f"""<tr>
-            <td style="padding:10px 12px;border-bottom:1px solid #eee">{_html.escape(str(it.get("project_name") or ""))}</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #eee">{_html.escape(str(it.get("project_name") or ""))}{scope_text}</td>
             <td style="text-align:center;border-bottom:1px solid #eee">{_html.escape(str(it.get("started_at") or ""))[:16]}</td>
             <td style="text-align:center;border-bottom:1px solid #eee">{total}</td>
             <td style="text-align:center;color:#2E7D32;border-bottom:1px solid #eee">{passed}</td>

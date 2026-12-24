@@ -22,6 +22,7 @@ from logging.handlers import RotatingFileHandler
 from flask import Flask, render_template, jsonify, request, send_file
 
 from db import Database
+import episode_number
 from sync_engine import SyncEngine
 from watcher import Watcher
 from qa_engine import qa_engine
@@ -83,7 +84,7 @@ logger = logging.getLogger("nas-bridge")
 db = Database(config.get("database", "nas_bridge.db"))
 sync_engine = SyncEngine(config, db)
 qa_engine.event_sink = sync_engine._sse_publish
-watcher = Watcher(config, db)
+watcher = Watcher(config, db, sync_engine=sync_engine)
 
 _BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = Flask(__name__,
@@ -192,12 +193,12 @@ def _get_db_info_for_list(db_inst, project_name):
         return "", "", 0, 0, None
     cs = p.get("custom_status") or ""
     ds = p.get("delivery_status") or ""
-    te = p.get("total_episodes") or 0
-    ce = p.get("current_episodes") or 0
+    te = episode_number.required_total(p)
+    ce = min(te, p.get("current_episodes") or 0) if episode_number.scope_limit(p) else p.get("current_episodes") or 0
     qa = None
     try:
         qr = db_inst.list_qa_runs_for_project(project_name, limit=1)
-        if qr and qr[0].get("status") == "done":
+        if qr and qr[0].get("status") == "done" and episode_number.qa_matches_scope(p, qr[0]):
             r = qr[0]
             if r.get("failed", 0) > 0: qa = "fail"
             elif r.get("warnings", 0) > 0: qa = "warning"
@@ -327,7 +328,7 @@ def api_projects_mobile():
         return jsonify({"ok": False, "message": "加载失败"}), 500
     d = full.get_json()
     keep = ["name", "custom_status", "delivery_status", "department", "project_month",
-            "total_episodes", "current_episodes", "due_date", "delivered_date",
+            "total_episodes", "leader_partial_episodes", "current_episodes", "due_date", "delivered_date",
             "project_type", "on_group", "has_production_match", "is_completed",
             "need_sync", "sync_status", "sync_progress"]
     sections = []
@@ -1926,7 +1927,7 @@ except ImportError as e:
 
 try:
     from commission import register_routes as _register_commission
-    _register_commission(app, db)
+    _register_commission(app, db, sync_engine=sync_engine, qa_engine=qa_engine)
     print("[OK] commission(提成工具) 已注册")
 except ImportError as e:
     print("[WARN] commission(提成工具) 未加载:", e)

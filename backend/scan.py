@@ -5,6 +5,7 @@ import time
 import logging
 from datetime import datetime
 from utils import scan_dir
+import episode_number
 
 logger = logging.getLogger(__name__)
 
@@ -615,6 +616,7 @@ class ScanMixin:
                 g["production_path"] = p.get("production_path", "") or ""
                 g["total_episodes"] = p.get("total_episodes", 0) or 0
                 g["current_episodes"] = p.get("current_episodes", 0) or 0
+                g["leader_partial_episodes"] = p.get("leader_partial_episodes") or 0
                 g["episode_plan"] = p.get("episode_plan") or "{}"
                 g["project_month"] = p.get("project_month") or ""
                 if not g.get("created_at"):
@@ -715,13 +717,17 @@ class ScanMixin:
                 if proj.get("custom_status") not in ("待交付", "已完成"):
                     continue
                 _cached = self.peek_delivery_stats(proj["name"])
+                if _cached is not None and (_cached.get("scope_limit") or 0) != episode_number.scope_limit(proj):
+                    self._delivery_stats_cache.pop(proj["name"], None)
+                    self._delivery_stats_dirty = True
+                    _cached = None
                 if _cached is not None:
                     proj["delivery_stats"] = _cached
                 else:
                     # 无缓存：先给占位（标记 pending，前端不会拿到脏数据），
                     # 后台算完通过 SSE 通知前端刷新
                     proj["delivery_stats"] = {
-                        "found": False, "total_episodes": proj.get("total_episodes", 0) or 0,
+                        "found": False, "total_episodes": episode_number.required_total(proj),
                         "items": [], "overall_pct": 0, "pending": True,
                     }
                     _need_warm.append(proj["name"])

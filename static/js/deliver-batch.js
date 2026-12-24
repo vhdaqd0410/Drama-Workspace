@@ -153,13 +153,17 @@ async function pasteEpSave(projectName, modalId){
 
   const numbers=Object.keys(assign).map(Number);
   if(numbers.some(n=>n<1 || n>total))return toast('分集范围超出总集数，请检查后再保存','error');
-  if(!confirm(`将用这 ${numbers.length} 集的分配替换「${projectName}」原有分集，共 ${total} 集。确认保存？`))return;
   try {
-    const result=await api('POST', '/api/bulk/import_episodes', {
-      project_name: projectName,
-      total_episodes: total,
-      assign: assign,
-    });
+    const live=await api('GET','/api/project/'+encodeURIComponent(projectName)+'/episodes_plan');
+    if(!live?.ok || !live.plan)throw Error('无法核对原分集，请刷新后重试');
+    const scope=Number(live.leader_partial_episodes)||0;
+    const payload={project_name:projectName,expected_scope:scope,previous_plan:live.plan,total_episodes:scope?0:total,assign};
+    const limit=projectEpisodeLimit(live);
+    if(limit && numbers.some(ep=>ep>limit))return toast('当前只剪前 '+limit+' 集，请检查范围','error');
+    const tail=limit?Object.keys(live.plan).map(Number).filter(n=>n>limit):[];
+    const note=tail.length?'将移除第 '+FenjiCore.numbersToRanges(tail)+' 集的原任务。':'';
+    if(!confirm(`将用这 ${numbers.length} 集的分配替换「${projectName}」原有分集，${limit?'只剪前 '+limit:'共 '+total} 集。${note}确认保存？`))return;
+    const result=await api('POST','/api/bulk/import_episodes',payload);
     if(!result?.ok)throw new Error(result?.message||'保存未完成');
     toast('已保存 '+numbers.length+' 集分集数据'+(result.file_synced===false?'，提成项目文件未同步':''), result.file_synced===false?'warning':'success');
     document.getElementById(modalId).remove();

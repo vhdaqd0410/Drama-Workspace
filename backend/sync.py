@@ -543,7 +543,7 @@ class SyncMixin:
         return path.resolve()
 
     @staticmethod
-    def _source_tree(root, patterns=()):
+    def _source_tree(root, patterns=(), *, include_file=None):
         entries = {}
         def visit(folder):
             with os.scandir(folder) as it:
@@ -558,6 +558,8 @@ class SyncMixin:
                         entries[rel] = None
                         visit(entry.path)
                     elif stat.S_ISREG(st.st_mode):
+                        if include_file is not None and not include_file(rel, st.st_size):
+                            continue
                         entries[rel] = (st.st_size, st.st_mtime_ns)
                     else:
                         raise ValueError("不支持的文件: " + str(rel))
@@ -625,11 +627,11 @@ class SyncMixin:
             time.sleep(.3 * (attempt + 1))
 
     def _dst_already_complete(self, src, dst, entries=None, *, content=True, strict=False,
-                              copied=False, tick=None, checked=None, stamps=None):
+                              copied=False, tick=None, checked=None, stamps=None, include_file=None):
         """回传的布尔检查保留原语义。同步严格检查时传递真实错误。"""
         try:
             if entries is None:
-                entries = self._source_tree(src)
+                entries = self._source_tree(src, include_file=include_file)
             for rel, info in entries.items():
                 dest = Path(dst) / rel
                 if info is None:
@@ -656,7 +658,7 @@ class SyncMixin:
                 raise
             return False
 
-    def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None):
+    def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None, *, include_file=None):
         """按相对路径增量复制。独占发布已校验文件，不清理目标中已有内容。"""
         try:
             if not src or not dst:
@@ -667,7 +669,7 @@ class SyncMixin:
             patterns = exclude_patterns or ()
             if transfer_progress:
                 transfer_progress(0, 0, 0, "扫描源目录")
-            entries = self._source_tree(src, patterns)
+            entries = self._source_tree(src, patterns, include_file=include_file)
             dst.mkdir(parents=True, exist_ok=True)
             total = sum(info is not None for info in entries.values())
             status = _DirectoryProgress(total, progress, transfer_progress)
@@ -702,7 +704,7 @@ class SyncMixin:
                     self._publish_file(src / rel, dst / rel, info)
                     status.checked()
             status.tick("复核源目录与目标目录")
-            if entries != self._source_tree(src, patterns):
+            if entries != self._source_tree(src, patterns, include_file=include_file):
                 raise ValueError("复制时源目录发生变化，请重新核对")
             self._dst_already_complete(src, dst, entries, content=False, strict=True, stamps=stamps, tick=status.tick)
             return True, "复制完成，文件已校验" if pending else "已校验，无需复制"

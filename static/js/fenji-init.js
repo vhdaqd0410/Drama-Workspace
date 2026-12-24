@@ -86,7 +86,8 @@ async function loadFenjiProjects(targetName){
     }
     if(!targetName && fjScopeProject && !fenjiLight.some(p=>p.name===fjScopeProject)){
       // 已归档项目不在轻量列表中，后台刷新时仍保留正在编辑的选项。
-      fenjiLight.unshift({name:fjScopeProject,total_episodes:Number($('fjTotal').value),leader_partial_episodes:fjScopeLimit});
+      const input=$('fjTotal');
+      fenjiLight.unshift({name:fjScopeProject,total_episodes:input.dataset.suggested?0:Number(input.value),leader_partial_episodes:fjScopeLimit});
     }
     if(fenjiLight.length > 0){
       const savedVal = targetName || $('fjProject').value;
@@ -98,8 +99,14 @@ async function loadFenjiProjects(targetName){
       if(savedVal) $('fjProject').value = savedVal;
       if(!targetName && savedVal){
         const limit=fjScopeFor(savedVal);
-        if(fjScopeProject!==savedVal)fjScopeDraft(savedVal,limit,{});
-        else if(limit!==fjScopeLimit)fjScopeSaved(savedVal,limit);
+        const knownTotal=fenjiLight.find(p=>p.name===savedVal)?.total_episodes;
+        if(fjScopeProject!==savedVal){
+          fjSetProjectTotal(knownTotal);
+          fjScopeDraft(savedVal,limit,{});
+        }else{
+          if(knownTotal && $('fjTotal').dataset.suggested)fjSetProjectTotal(knownTotal);
+          if(limit!==fjScopeLimit)fjScopeSaved(savedVal,limit);
+        }
       }
       // Also update headTailPerson dropdown
       const sel = $('fjHeadTailPerson');

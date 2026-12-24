@@ -476,7 +476,8 @@ def sync_episode_plan_from_target(target_path, db=None, clear_stale=True):
             cur_name = a
             raw_plans.setdefault(cur_name, {})
             raw_workloads.setdefault(cur_name, {})
-        elif c and cur_name:
+        # 项目名与第一位剪辑师通常在同一行，单人项目也只有这一行。
+        if c and cur_name:
             _parse_assign_range_str(raw_plans[cur_name], c)
             # 独立计数（逐行算每人出现的集数，不与其他行去重）
             if '：' in c:

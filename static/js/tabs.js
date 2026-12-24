@@ -275,12 +275,55 @@ function payAmount(n,positive=false){
   const v=Number(n)||0;
   return (v<0?'−':v>0&&positive?'+':'')+'¥'+wbMoney.format(Math.abs(v));
 }
-// 计奖范围独立于总集数和分集表。项目详情与月报使用相同的选项和保存入口。
+// 四处共用同一范围选择器。快捷选项直接保存，自填只在按回车或点击应用时提交。
+const scopeShortcuts=[0,30,40];
+function leaderScopeMax(item){
+  const total=Number(item.total_episodes);
+  return Number.isInteger(total) && total>0 ? Math.min(999,total) : 999;
+}
 function leaderScopeButtons(item){
-  const current=Number(item.leader_partial_episodes)||0;
-  return `<div class="leader-options" role="group" aria-label="组长计奖范围">${[0,30,40].map(n=>
-    `<button type="button" data-limit="${n}" aria-pressed="${n===current}">${n?'前 '+n+' 集':'整剧'}</button>`
-  ).join('')}</div>`;
+  const current=Number(item.leader_partial_episodes)||0, max=leaderScopeMax(item);
+  const custom=current>0 && !scopeShortcuts.includes(current);
+  return `<div class="leader-options" role="group" aria-label="项目剪辑范围">${scopeShortcuts.map(n=>
+    `<button type="button" data-limit="${n}" aria-pressed="${n===current}"${n>max?' disabled title="超出整剧总集数"':''}>${n?'前 '+n+' 集':'整剧'}</button>`
+  ).join('')}
+    <label class="leader-custom${custom?' is-set':''}">前
+      <input data-scope-input type="text" inputmode="numeric" autocomplete="off" value="${custom?current:''}" placeholder="自填"
+        aria-label="自定义前几集" title="填写 1 到 ${max} 的整数，按回车保存">集</label>
+    <button type="button" data-scope-apply>应用</button></div>`;
+}
+
+function bindLeaderScope(container,item,onSaved){
+  const input=container.querySelector('[data-scope-input]');
+  async function submit(button){
+    const typed=!button.hasAttribute('data-limit');
+    const value=typed?input.value.normalize('NFKC').trim():button.dataset.limit;
+    const limit=Number(value), max=leaderScopeMax(item);
+    if(!/^\d{1,3}$/.test(value) || limit>max || (typed && !limit)){
+      toast('请填写 1 到 '+max+' 的整数，整剧请直接选「整剧」','warning');
+      input.setAttribute('aria-invalid','true');
+      input.focus();input.select();
+      return;
+    }
+    if(await saveLeaderScope(item,limit,container)){
+      input.removeAttribute('aria-invalid');
+      const custom=!scopeShortcuts.includes(limit);
+      input.value=custom?String(limit):'';
+      input.closest('.leader-custom').classList.toggle('is-set',custom);
+      if(onSaved)onSaved();
+    }
+  }
+  input.oninput=()=>input.removeAttribute('aria-invalid');
+  input.onfocus=()=>input.select();
+  input.onkeydown=e=>{
+    if(e.key!=='Enter'||e.isComposing)return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)return submit(container.querySelector('[data-scope-apply]'));
+  };
+  container.onclick=e=>{
+    const button=e.target.closest('[data-limit],[data-scope-apply]');
+    if(button && !button.disabled)return submit(button);
+  };
 }
 
 let scopeSaving=false, exportingCommission=false;
@@ -293,7 +336,7 @@ async function saveLeaderScope(item,limit,container){
   scopeSaving=true;
   const seq=reportEpoch;
   container.setAttribute('aria-busy','true');
-  const controls=[...container.querySelectorAll('[data-limit]')];
+  const controls=[...container.querySelectorAll('button:enabled,input:enabled')];
   controls.forEach(b=>b.disabled=true);
   let saved=false;
   try{
@@ -310,9 +353,11 @@ async function saveLeaderScope(item,limit,container){
       refreshLeaderFlag(flag,limit);
     });
     if(typeof fjScopeSaved==='function')fjScopeSaved(item.name,limit);
-    controls.forEach(b=>{
-      if(b.closest('.leader-options')===container)b.setAttribute('aria-pressed',String(Number(b.dataset.limit)===limit));
-    });
+    container.querySelectorAll('[data-limit]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.limit)===limit)));
+    if(typeof onProjectScopeChanged==='function'){
+      try{await onProjectScopeChanged(item.name,limit);}
+      catch(_){toast('剪辑范围已保存，请刷新项目进度','warning');}
+    }
     if(reportPage==='pay' && commissionData && $('commissionBoard')?.isConnected){
       const month=$('reportMonth').value;
       const latest=await api('GET','/api/commission/monthly?month='+encodeURIComponent(month));
@@ -323,11 +368,11 @@ async function saveLeaderScope(item,limit,container){
         paintPayRows();
       }
     }
-    toast(limit?'已保存前 '+limit+' 集，组长组奖按半部计':'已恢复整剧组奖','success');
+    toast(limit?'已设为前 '+limit+' 集，组长按半部计奖':'已恢复整剧剪辑和计奖','success');
   }catch(err){
     if(saved && seq===reportEpoch && reportPage==='pay' && $('commissionBoard')){
       commissionData=null;
-      $('commissionBoard').innerHTML='<p class="wb-empty">计奖范围已保存，金额需要重新核对。 <button class="btn" onclick="showCommissionReport()">刷新提成</button></p>';
+      $('commissionBoard').innerHTML='<p class="wb-empty">剪辑范围已保存，金额需要重新核对。 <button class="btn" onclick="showCommissionReport()">刷新提成</button></p>';
     }
     toast(saved?'范围已保存，请刷新月报核对金额':err.message,'error');
   }finally{
@@ -352,7 +397,7 @@ function leaderPanels(data){
       <div class="wb-tools leader-filter">
         <input type="search" placeholder="搜索项目名或编号" aria-label="搜索组奖项目">
         <label><input type="checkbox"> 只看半提成</label>
-        <small class="wb-muted">整剧 ${payAmount(r.group_rate)} · 只剪前 30 或 40 集 ${payAmount(r.group_rate/2)}，点击即保存</small>
+        <small class="wb-muted">整剧 ${payAmount(r.group_rate)} · 只剪前段 ${payAmount(r.group_rate/2)}，范围同步到分集、质检和回传</small>
       </div>
       <div class="leader-list"></div>
     </details>`).join('');
@@ -371,6 +416,9 @@ function drawLeaderRows(panel){
       <b class="${item.leader_partial_episodes?'leader-amber':''}">${payAmount(item.units*row.group_rate)}</b>
     </div>`;
   }).join('')||'<p class="wb-empty">没有符合条件的项目</p>';
+  list.querySelectorAll('.leader-item').forEach(el=>{
+    bindLeaderScope(el.querySelector('.leader-options'),row.group_projects[Number(el.dataset.index)]);
+  });
   list.scrollTop=pos;
 }
 
@@ -409,14 +457,7 @@ function renderPay(panel,data){
   panel.querySelectorAll('.leader-pay').forEach(box=>{
     box.dataset.name=data.rows[Number(box.dataset.leader)].name;
     box.ontoggle=()=>{if(box.open && box.isConnected)drawLeaderRows(box);};
-    box.oninput=()=>drawLeaderRows(box);
-    box.onclick=e=>{
-      const btn=e.target.closest('[data-limit]');
-      if(!btn)return;
-      const row=commissionData.rows[Number(box.dataset.leader)];
-      const item=row.group_projects[Number(btn.closest('[data-index]').dataset.index)];
-      saveLeaderScope(item,Number(btn.dataset.limit),box);
-    };
+    box.querySelector('.leader-filter').oninput=()=>drawLeaderRows(box);
   });
   paintPayRows();
 }

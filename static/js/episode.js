@@ -114,8 +114,8 @@ async function openProjectDetail(name){
         <button onclick="closeDeliverablesModal()">✕</button>
       </div>
       ${p.id?`<div class="detail-section wb-tools leader-detail">
-        <strong>组长计奖范围</strong>${leaderScopeButtons(p)}
-        <small class="wb-muted">只剪前 30 或 40 集按半部计，个人集数不变。点击即保存。</small>
+        <strong>剪辑范围</strong>${leaderScopeButtons(p)}
+        <small class="wb-muted">只剪前段按半部计，输出、质检与回传按此范围核对。个人分集需单独同步。</small>
       </div>`:''}
       <div class="detail-section">
         <h3>📌 基本信息</h3>
@@ -152,10 +152,7 @@ async function openProjectDetail(name){
       </div>
     `;
     const scope=content.querySelector('.leader-options');
-    if(scope)scope.onclick=e=>{
-      const btn=e.target.closest('[data-limit]');
-      if(btn)saveLeaderScope(p,Number(btn.dataset.limit),scope);
-    };
+    if(scope)bindLeaderScope(scope,p);
     // 加载待办 + 时间轴
     loadTodos(name);
     loadTimeline(name);
@@ -598,9 +595,10 @@ function episodeActions(name,status,tip=''){
 function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     if (!data || !data.ok) {
       if (dbFallback) {
-        var total = dbFallback.total_episodes || 0;
+        var limit = projectEpisodeLimit(dbFallback);
+        var total = limit || dbFallback.total_episodes || 0;
         if (total > 0) {
-          var cur = dbFallback.current_episodes || 0;
+          var cur = limit ? '—' : dbFallback.current_episodes || 0;
           var plan = {};
           if (dbFallback.episode_plan) {
             try { plan = typeof dbFallback.episode_plan === 'string' ? JSON.parse(dbFallback.episode_plan) : dbFallback.episode_plan; } catch(e) {}
@@ -609,7 +607,7 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
           if (plan && Object.keys(plan).length > 0) {
             var grouped = {};
             for (var k in plan) {
-              if (!plan.hasOwnProperty(k)) continue;
+              if (!plan.hasOwnProperty(k) || (limit && +k>limit)) continue;
               var creator = plan[k];
               if (!creator) continue;
               if (!grouped[creator]) grouped[creator] = [];
@@ -638,7 +636,10 @@ function buildEpSummaryHtml(data, projectName, dbFallback, customStatus) {
     if (total === 0) {
       return { className: 'ep-missing-summary', html: '请先设置「总集数」，再点「统计」识别文件' };
     }
-    if (missing.length === 0) {
+    if (!missing.length && data.pending_count) {
+      return { className:'ep-missing-summary', html:'还有 '+Number(data.pending_count)+' 个文件正在输出'+episodeActions(projectName,customStatus) };
+    }
+    if (missing.length === 0 && curCount >= total) {
       var detailHint=episodeActions(projectName,customStatus);
       var okDetailId = 'ep-missing-detail-' + WB.projectKey(projectName);
       var okFoldLabel = '▼ 展开明细';
@@ -707,6 +708,20 @@ function toggleEpMissingDetail(detailId, btn, defaultLabel){
   if(btn) btn.textContent = show ? opened : label;
 }
 
+function onProjectScopeChanged(name,limit){
+    delete _episodeStatusPending[name];
+    delete _episodeStatusCache[name];
+    _episodeScanned.delete(name);
+    const p=projects.find(item=>item.name===name);
+    if(p && document.querySelector('.ep-missing-summary[data-ep-summary="'+CSS.escape(name)+'"]')){
+      updateCardEpisodeSummary(name,{ok:false,total:projectEpisodeLimit(p)||p.total_episodes});
+      refreshProjectStatus(name,null,true);
+    }
+    if(typeof qa2ScanDir==='function' && $('qa2ProjectName')?.value===name && $('qa2Dir')?.value){
+      qa2ScanDir($('qa2Dir').value,name);
+    }
+}
+
 function fetchEpisodeStatus(projectName, force) {
     var _url = '/api/project/' + encodeURIComponent(projectName) + '/episodes_status' + (force ? '?force=1' : '');
     if (!force && _episodeStatusPending[projectName]) return _episodeStatusPending[projectName];
@@ -756,7 +771,7 @@ function updateCardEpisodeSummary(projectName, data) {
     var progId = 'prog-' + WB.projectKey(projectName);
     var progEl = card.querySelector('#'+progId);
     if (progEl && total > 0) {
-        var pct = Math.round(current / total * 100);
+        var pct = episodeProgressPercent(current,total);
         var fill = progEl.querySelector('.card-progress-fill');
         var textSpans = progEl.querySelectorAll('.card-progress-text span');
         if (fill) {
@@ -764,8 +779,9 @@ function updateCardEpisodeSummary(projectName, data) {
             fill.className = 'card-progress-fill' + (pct < 100 ? ' missing' : '');
         }
         if (textSpans.length >= 2) {
-            textSpans[0].textContent = '输出进度';
-            textSpans[1].innerHTML = '<span class="done">' + current + '</span> / ' + total + ' 集 · ' + pct + '%'
+            textSpans[0].textContent = data.ok ? '输出进度' : '待核对';
+            if (!data.ok) textSpans[1].textContent='— / '+total+' 集';
+            else textSpans[1].innerHTML = '<span class="done">' + current + '</span> / ' + total + ' 集 · ' + pct + '%'
               + (pending ? ' <span style="color:#ff9500;font-weight:600">⏳ ' + pending + ' 个输出中</span>' : '');
         }
     }
@@ -1029,7 +1045,7 @@ function observeEpisodeCards(){
 }
 async function loadInitialEpisodeSummary(){
   window._episodeTargets=new Set((allSections||[]).filter(_isGroupActiveSection)
-    .flatMap(s=>s.projects||[]).filter(p=>Number(p.total_episodes)>0).map(p=>p.name));
+    .flatMap(s=>s.projects||[]).filter(p=>projectEpisodeLimit(p) || Number(p.total_episodes)>0).map(p=>p.name));
   _episodeScanned.clear();
   observeEpisodeCards();
 }
@@ -1046,7 +1062,7 @@ async function runRefreshAllProgress(btn, isAuto, opts){
     // 已完成 / 其他部门项目不扫，点开时按需加载
     if (isAuto && !_isGroupActiveSection(sec)) continue;
     for (const p of (sec.projects || [])) {
-      const hasEp = Number(p.total_episodes) > 0;
+      const hasEp = projectEpisodeLimit(p) || Number(p.total_episodes) > 0;
       // 自动扫描：只处理有分集数的项目（无分集数的项目扫描无意义且耗时）
       if (isAuto && !hasEp) continue;
       targets.push(p.name);
@@ -1068,6 +1084,8 @@ async function runRefreshAllProgress(btn, isAuto, opts){
       let bo = 0, bf = 0;
       targets.forEach(function(t){
         const d = results[t];
+        const currentProject=projects.find(p=>p.name===t);
+        if(currentProject && d?.ok && Number(d.scope_limit||0)!==projectEpisodeLimit(currentProject))return;
         if(d && d.ok){
           bo++;
           _episodeStatusCache[t] = d;

@@ -420,7 +420,7 @@ async function qaStartFor(name){
     var d = await api('GET', '/api/qa/project_dir?name=' + encodeURIComponent(name));
     if (d && d.ok && d.project_path) {
       // 自动填入目录并触发扫描
-      qa2SetDir(d.project_path);
+      qa2SetDir(d.project_path,d.project_name||name);
       // 项目名称自动填
       if (d.project_name) $('qa2ProjectName').value = d.project_name;
       if (d.source === 'delivery') {

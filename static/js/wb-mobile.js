@@ -354,6 +354,8 @@
         html = '<div class="m-empty">📭 暂无项目</div>';
       }
       el.innerHTML = html;
+      this._scopeObserver?.disconnect();
+      this._watchScopeProgress(el);
 
       // 状态变更后重排：高亮刚修改状态的项目（若在首页列表）
       if(this._lastStatusChanged && this._curTab === 'home'){
@@ -410,6 +412,7 @@
             });
             var html = projects.map(function(p){ return self._projectCard(p); }).join('');
             box.innerHTML = html;
+            this._watchScopeProgress(box);
             box.setAttribute('data-loaded', '1');
           }
         }
@@ -423,13 +426,36 @@
       }
     },
 
+    // 只为可见的前段项目核对磁盘进度，复用桌面端的同项目并发请求。
+    _watchScopeProgress(root){
+      this._scopeObserver ??= new IntersectionObserver(entries=>{
+        for(const entry of entries){
+          if(!entry.isIntersecting)continue;
+          const chip=entry.target, card=chip.closest('.m-swipe-card');
+          this._scopeObserver.unobserve(chip);
+          if(!card)continue;
+          fetchEpisodeStatus(card.dataset.swipeName).then(d=>{
+            if(!chip.isConnected || !d?.ok || d.scope_limit!==Number(chip.dataset.scopeTotal))return;
+            const pct=episodeProgressPercent(d.current_count,d.total);
+            chip.textContent=d.current_count+'/'+d.total+' 集';
+            const bar=card.querySelector('.m-prog-fill');
+            bar.style.width=pct+'%';
+            bar.classList.toggle('warn',pct<50);
+            card.querySelector('.m-prog-text span:last-child').textContent=pct+'%';
+          });
+        }
+      });
+      root.querySelectorAll('[data-scope-total]').forEach(el=>this._scopeObserver.observe(el));
+    },
+
     // 单个项目卡片（支持左滑露出快捷操作）
     _projectCard: function(p){
       var self = this;
       var st = p.custom_status || '';
-      var total = p.total_episodes || 0;
-      var cur = p.current_episodes || 0;
-      var pct = total>0 ? Math.round(cur/total*100) : 0;
+      var scope = projectEpisodeLimit(p);
+      var total = scope || p.total_episodes || 0;
+      var cur = scope ? '—' : p.current_episodes || 0;
+      var pct = episodeProgressPercent(Number(cur)||0,total);
       var badge = this._statusBadge(st);
       var safeId = String(p.name||'').replace(/[^a-zA-Z0-9_]/g,'_');
       var progId = 'mprog-' + safeId;
@@ -464,10 +490,10 @@
         + '<div class="m-card-meta">'
           + (p.department?'<span class="m-chip">'+escHtml(p.department)+'</span>':'')
           + (p.project_month?'<span class="m-chip">📅 '+escHtml(p.project_month)+'</span>':'')
-          + '<span class="m-chip">'+cur+'/'+total+' 集</span>'
+          + '<span class="m-chip"'+(scope?' data-scope-total="'+scope+'"':'')+'>'+cur+'/'+total+' 集</span>'
           + (p.due_date?'<span class="m-chip">⏰ '+escHtml(p.due_date)+'</span>':'')
         + '</div>'
-        + (total>0 ? '<div class="m-prog"><div class="m-prog-bar"><div class="m-prog-fill '+(pct<50?'warn':'')+'" id="'+progId+'" style="width:'+pct+'%"></div></div><div class="m-prog-text"><span>输出进度</span><span>'+pct+'%</span></div></div>' : '')
+        + (total>0 ? '<div class="m-prog"><div class="m-prog-bar"><div class="m-prog-fill '+(pct<50?'warn':'')+'" id="'+progId+'" style="width:'+pct+'%"></div></div><div class="m-prog-text"><span>输出进度</span><span>'+(scope?'待核对':pct+'%')+'</span></div></div>' : '')
         // 卡片操作按钮：分集 / 详情（与桌面端一致）
         + '<div class="m-card-actions" style="margin-top:8px">'
         + '<button class="m-act ghost" style="flex:1" onclick="event.stopPropagation();WB.mobile.goFenji(\''+nameAttr+'\')">📑 分集</button>'
@@ -490,9 +516,10 @@
       var title = document.getElementById('m-page-title');
       if(title) title.textContent = '📑 分集管理';
       // 设置选中项目并渲染分集页
+      if(this._fj.project!==name)this._fj.ranges={};
       this._fj.project = name || '';
       var p = this._findProject(name);
-      if(p && p.total_episodes) this._fj.total = p.total_episodes;
+      this._fj.total = projectEpisodeLimit(p) || p?.total_episodes || 70;
       var content = document.getElementById('m-content');
       if(content) this.renderFenji(content);
     },
@@ -541,8 +568,9 @@
       }
       var st = p.custom_status || '';
       var badge = this._statusBadge(st);
-      var total = p.total_episodes || 0;
-      var cur = p.current_episodes || 0;
+      var scope = projectEpisodeLimit(p);
+      var total = scope || p.total_episodes || 0;
+      var cur = scope ? '—' : p.current_episodes || 0;
       var pname = String(name||'').replace(/'/g,"\\'");
 
       var html = '<div class="m-detail" id="m-detail">'
@@ -558,7 +586,7 @@
           // 基本信息
           + '<div class="m-section"><h4>基本信息</h4>'
           + '<div class="m-row"><span class="m-k">部门</span><span class="m-v">'+escHtml(p.department||'—')+'</span></div>'
-          + '<div class="m-row"><span class="m-k">集数</span><span class="m-v">'+cur+'/'+total+'</span></div>'
+          + '<div class="m-row"><span class="m-k">集数</span><span class="m-v">'+(scope?'只剪前 '+scope+' 集':cur+'/'+total)+'</span></div>'
           + '<div class="m-row"><span class="m-k">月份</span><span class="m-v">'+escHtml(p.project_month||'—')+'</span></div>'
           + (p.due_date?'<div class="m-row"><span class="m-k">截止</span><span class="m-v">'+escHtml(p.due_date)+'</span></div>':'')
           + '</div>'
@@ -636,7 +664,7 @@
         var missing = d.missing || [];
         var editorPlan = d.editor_plan || {};
         var cur = d.current_count || 0;
-        var pct = total>0 ? Math.round(cur/total*100) : 0;
+        var pct = episodeProgressPercent(Number(cur)||0,total);
 
         var html = '<div class="m-prog"><div class="m-prog-bar"><div class="m-prog-fill '+(pct<50?'warn':'')+'" style="width:'+pct+'%"></div></div>'
           + '<div class="m-prog-text"><span>已输出 '+cur+'/'+total+' 集</span><span>'+pct+'%</span></div></div>';
@@ -896,9 +924,10 @@
       });
       var title = document.getElementById('m-page-title');
       if(title) title.textContent = '📑 分集管理';
+      if(this._fj.project!==name)this._fj.ranges={};
       this._fj.project = name || '';
       var p = this._findProject(name);
-      if(p && p.total_episodes) this._fj.total = p.total_episodes;
+      this._fj.total = projectEpisodeLimit(p) || p?.total_episodes || 70;
       var content = document.getElementById('m-content');
       if(content) this.renderFenji(content);
       toast('📑 已进入分集页，确认分集后点「同步到工作台」','info');
@@ -913,7 +942,7 @@
       if(!confirm('一键同步「'+name+'」分集到工作台？（保存分集+同步统计，状态改为剪辑中）')) return;
       try{
         // 1) 保存分集（复用 fjSave 逻辑）
-        await this.fjSave();
+        if(!await this.fjSave())return;
         // 2) 同步工作台统计
         try{ await this.fjSync(); }catch(_){}
         // 3) 改状态为剪辑中
@@ -1132,8 +1161,9 @@
       this._deliverPoll=WB.watchBatch(name,id,task=>{
         bar.style.width=pct.textContent=task.pct+'%';
         status.textContent=task.message;
-      },()=>{
-        status.textContent='回传完成';
+      },task=>{
+        status.textContent=task.message||'回传完成';
+        if(task.partial)return toast(status.textContent,'warning');
         if(onDone)onDone();
       },message=>{
         status.textContent=message;
@@ -1944,6 +1974,7 @@
       });
 
       // ===== 顶部 Hero 卡片：项目选择 + 总集数 =====
+      const scope=projectEpisodeLimit(this._findProject(fj.project));
       var html = '<div class="m-fj-hero">'
         + '<div class="m-fj-hero-title">📑 分集分配</div>'
         // 项目选择器
@@ -1955,8 +1986,8 @@
         + '</div>'
         // 总集数
         + '<div class="m-fj-hero-row">'
-        + '<span class="m-fj-label">总集数</span>'
-        + '<input id="m-fj-total" class="m-fj-total-input" type="number" value="'+(fj.total||'')+'" oninput="WB.mobile.fjSetTotal(this.value)">'
+        + '<span class="m-fj-label">'+(scope?'只剪前':'总集数')+'</span>'
+        + '<input id="m-fj-total" '+(scope?'readonly':'')+' class="m-fj-total-input" type="number" value="'+(fj.total||'')+'" oninput="WB.mobile.fjSetTotal(this.value)">'
         + '<span class="m-fj-total-suffix">集</span>'
         + '</div>'
         + '</div>';
@@ -2041,7 +2072,7 @@
       this._fj.total = 70;
       this._fj.ranges = {};
       var p = this._findProject(name);
-      if(p && p.total_episodes) this._fj.total = p.total_episodes;
+      this._fj.total = projectEpisodeLimit(p) || p?.total_episodes || 70;
       this.closeDetail();
       this.render();
     },
@@ -2080,7 +2111,7 @@
       this._fj.total = 70;
       this._fj.ranges = {};
       var p = this._findProject(name);
-      if(p && p.total_episodes) this._fj.total = p.total_episodes;
+      this._fj.total = projectEpisodeLimit(p) || p?.total_episodes || 70;
       this.render();
     },
 
@@ -2221,8 +2252,17 @@
       var assign = checked.assign;
       if(!Object.keys(assign).length){ toast('分集范围格式有误，请检查','warning'); return; }
       try{
-        var d = await api('POST','/api/bulk/import_episodes', { project_name:name, total_episodes:total, assign:assign });
-        if(d && d.ok){ toast('✅ 分集已保存 ('+(d.count||Object.keys(assign).length)+' 集)','success'); }
+        const project=this._findProject(name), scope=Number(project?.leader_partial_episodes)||0;
+        const body={project_name:name,total_episodes:scope?0:total,assign,expected_scope:scope};
+        if(scope){
+          const live=await api('GET','/api/project/'+encodeURIComponent(name)+'/episodes_plan');
+          if(!live?.ok || live.leader_partial_episodes!==scope || !live.plan)throw Error('项目范围已变化，请刷新后重试');
+          const tail=Object.keys(live.plan).map(Number).filter(n=>n>scope);
+          if(tail.length && !confirm('保存将移除第 '+FenjiCore.numbersToRanges(tail)+' 集的原分配，是否继续？'))return;
+          body.previous_plan=live.plan;
+        }
+        var d = await api('POST','/api/bulk/import_episodes',body);
+        if(d && d.ok){ toast('✅ 分集已保存 ('+(d.count||Object.keys(assign).length)+' 集)','success'); return true; }
         else toast((d&&d.message)||'保存失败','error');
       }catch(e){ toast('保存失败: '+e.message,'error'); }
     },
@@ -2230,9 +2270,11 @@
     fjCopy: function(){
       var name = this._fj.project;
       var ranges = this._fj.ranges;
-      var names = Object.keys(ranges);
-      if(!names.length){ toast('没有可复制的结果','warning'); return; }
-      var text = (name ? ('项目：'+name+'\n') : '') + names.map(function(n){ return n + ':' + ranges[n]; }).join('\n');
+      const checked=FenjiCore.inspect(ranges,this._fj.total);
+      if(checked.error)return toast(checked.error,'error');
+      const rows=fjResultRows(ranges);
+      if(!rows.length){ toast('没有可复制的结果','warning'); return; }
+      var text = (name ? ('项目：'+name+'\n') : '') + rows.map(r=>r.person+'：'+r.segments.join(', ')).join('\n');
       if(navigator.clipboard && navigator.clipboard.writeText){
         navigator.clipboard.writeText(text).then(function(){ toast('✅ 已复制分集结果','success'); });
       } else {

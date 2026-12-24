@@ -91,7 +91,7 @@ def test_light_list_includes_scope():
 
 
 @pytest.mark.parametrize("scope,original,sent,expected", [
-    (30, 88, 30, 88), (40, 88, 88, 88), (30, 0, 75, 75), (40, 0, 0, 0), (0, 88, 90, 90),
+    (27, 88, 27, 88), (30, 88, 30, 88), (40, 88, 88, 88), (30, 0, 75, 75), (40, 0, 0, 0), (0, 88, 90, 90),
 ])
 def test_scoped_assignment_and_total(ctx, scope, original, sent, expected):
     db, client = ctx["db"], ctx["client"]
@@ -118,7 +118,7 @@ def test_scoped_assignment_and_total(ctx, scope, original, sent, expected):
 @pytest.mark.parametrize("scope,old,episode,status", [
     (0, {}, 1, 409), (40, {}, 1, 409), (30, None, 1, 409), (30, {}, 1, 409),
     (30, {"1": "旧"}, 31, 400), ("30", {}, 1, 400), (False, {}, 1, 400),
-    (None, {}, 1, 400), (50, {}, 1, 400),
+    (None, {}, 1, 400), (50, {}, 1, 409), (1000, {}, 1, 400),
 ])
 def test_conflict_or_invalid_scope_rejected_before_excel_and_db(ctx, scope, old, episode, status,
                                                                monkeypatch, tmp_path):
@@ -186,3 +186,17 @@ def test_scope_change_while_rendering_does_not_replace_target(ctx, tmp_path, mon
     assert r.status_code == 409 and target.read_bytes() == b"original"
     assert db.get_project("P1")["leader_partial_episodes"] == 30
     assert db.get_episode_plan("P1") == {}
+
+def test_legacy_paste_cannot_shorten_project_or_drop_tail(ctx):
+    db, client = ctx["db"], ctx["client"]
+    db.upsert_project("P1", "", "")
+    db.set_episodes("P1", 80, 6)
+    db.set_leader_scope("P1", 0, 27)
+    body = dict(project_name="P1", total_episodes=27, assign={"27": "甲"})
+    endpoint = "/api/bulk/import_episodes"
+    assert client.post(endpoint, json=body).status_code == 200
+    assert db.get_project("P1")["total_episodes"] == 80
+    assert client.post(endpoint, json={**body, "assign": {"28": "乙"}}).status_code == 400
+    db.set_episode_plan("P1", {"28": "保留"})
+    assert client.post(endpoint, json=body).status_code == 409
+    assert db.get_episode_plan("P1") == {"28": "保留"}

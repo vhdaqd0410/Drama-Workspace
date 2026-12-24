@@ -275,6 +275,7 @@ def leader_project_ledger(projects, month, groups, roles=None):
         for leader, members in teams.items():
             if not members.isdisjoint(assigned):
                 ledger[leader].append({"name": name, "leader_partial_episodes": limit,
+                                       "total_episodes": int(p.get("total_episodes") or 0),
                                        "units": 0.5 if limit else 1, "assigned": len(assigned)})
     return ledger
 

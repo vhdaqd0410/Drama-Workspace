@@ -153,7 +153,7 @@ def _preferred_python():
     return exe.replace("python.exe", "pythonw.exe") if exe.endswith("python.exe") else exe
 
 
-def register_routes(app, db):
+def register_routes(app, db, sync_engine=None, qa_engine=None):
     @app.route("/api/commission/info", methods=["GET"])
     def commission_info():
         return jsonify({
@@ -200,12 +200,20 @@ def register_routes(app, db):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify(ok=False, message="缺少计奖范围"), 400
+        if qa_engine is not None and qa_engine.is_running(project_name):
+            return jsonify(ok=False, message="正在质检，请结束后再调整剪辑范围"), 409
+        if sync_engine is not None and sync_engine._deliver_task_active(project_name)[0]:
+            return jsonify(ok=False, message="正在回传，请完成后再调整剪辑范围"), 409
         try:
             db.set_leader_scope(project_name, data.get("previous"), data.get("leader_partial_episodes"))
         except ValueError as exc:
             return jsonify(ok=False, message=str(exc)), 400
         except LookupError as exc:
             return jsonify(ok=False, message=str(exc)), 409
+        if sync_engine is not None:
+            getattr(sync_engine, "_episode_status_cache", {}).pop(project_name, None)
+            sync_engine._delivery_stats_cache.pop(project_name, None)
+            sync_engine._delivery_stats_dirty = True
         return jsonify(ok=True, leader_partial_episodes=data["leader_partial_episodes"])
 
     @app.route("/api/commission/monthly", methods=["GET"])

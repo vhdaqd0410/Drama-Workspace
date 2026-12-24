@@ -115,8 +115,8 @@ async function deliverFolders(){
     bar.querySelector('.deliv-folder-text').textContent=task.message;
   },task=>{
     _clearDelivPoll('folder');
-    toast(task.message,task.message.includes('归档待处理')?'warning':'success');
-    _showDeliverDoneModal(name,{mode});
+    toast(task.message,task.partial || task.message.includes('归档待处理')?'warning':'success');
+    if(!task.partial)_showDeliverDoneModal(name,{mode});
     refreshDeliverablesList();
     loadProjects();
   },message=>{
@@ -251,12 +251,17 @@ async function deliverBatch(){
       if(!bar)return;
       bar.querySelector('.deliv-batch-fill').style.width=task.pct+'%';
       bar.querySelector('.deliv-batch-text').textContent=task.message;
-    },()=>{
+    },task=>{
       finish();
       if(sameView()){
         _deliverablesState.selected={};
         _deliverablesState.selectedFolders={};
         refreshDeliverablesList();
+      }
+      if(task?.partial){
+        toast(task.message||'仅回传部分集数，未自动送审','warning',8000);
+        loadProjects();
+        return;
       }
       _showDeliverDoneModal(name,{mode,subpath});
       if(mode==='revising')submitRevisionSetStatus(name);

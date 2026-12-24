@@ -27,6 +27,7 @@ assert.ok(c.parsePasteEpisodes('甲：1-4\n乙：4-7').error);
 assert.equal(c.parsePasteEpisodes('第1集 - 张三\n李四：2-6、12-15').assign[13],'李四');
 console.log('PASS 多段、全角标点、重复、倒序、越界和粘贴校验');
 el.fjProject.value='A';el.fjTotal.value='10';el.fjPersonTplSelect.value='T';
+const copyResult=c.fjCopyResult;
 let resets=0;
 Object.assign(c,{fjRenderTable(){c.fjUpdateValidation()},fjRenderChips(){},fjSaveSession(){},fjMaybeSaveHist(){},fjLoadTemplates:async()=>{},fjCopyResult(){},loadProjects:async()=>{},jumpToProject(){},fjResetAfterSync(){resets++}});
 run("fjSelected=['甲','乙'];fjRanges={甲:'1-2',乙:'4-5'};fjPicker='甲'");
@@ -148,4 +149,69 @@ console.log('PASS 模板换人、保留多段、补缺、移除、撤销、头�
   assert.equal(post.body.previous_plan['40'],'乙');
   c.fjScopeSaved('A',40);el.fjTotal.value='35';assert.equal(c.fjEffectiveTotal(),35);
   console.log('PASS 分集范围联动、还原后段、取消保留旧任务，Excel 与工作台提交区分分配集数和整剧总数');
+
+  // 同一控件用于分集、看板、月报和详情。输入过程不提交，明确确认才写入。
+  const custom={name:'A',leader_partial_episodes:0,total_episodes:64};
+  const field={...node(),removeAttribute(){},focus(){},select(){},closest:()=>({classList:{toggle(){}}})};
+  const apply={hasAttribute:()=>false};
+  const ctrl={...scope,querySelector:selector=>selector==='[data-scope-input]'?field:apply};
+  const changes=[],refreshes=[],accepted=[];
+  c.api=async(method,url,payload)=>{changes.push(payload);return {ok:true};};
+  c.onProjectScopeChanged=(name,n)=>refreshes.push([name,n]);
+  c.bindLeaderScope(ctrl,custom,()=>accepted.push(custom.leader_partial_episodes));
+  c.fjSetProjectTotal(64);c.fjScopeDraft('A',0,{甲:'1-20',乙:'21-64'});
+  const enter={key:'Enter',preventDefault(){},stopPropagation(){}};
+  const click={target:{closest:()=>apply}};
+  for(const text of ['', '0', '-1', '1.5', '1e1', '65', '999', '1000']){
+    field.value=text;field.oninput();await ctrl.onclick(click);
+  }
+  field.value='２７';field.oninput();
+  await field.onkeydown({...enter,isComposing:true});
+  assert.equal(changes.length,0);
+  await field.onkeydown(enter);
+  assert.equal(c.fjEffectiveTotal(),27);
+  assert.equal(Object.keys(c.fjUpdateValidation().assign).length,27);
+  assert.equal(Number(el.fjTotal.value),64);
+  assert.equal(changes[0].previous,0);
+  assert.equal(changes[0].leader_partial_episodes,27);
+  assert.match(c.leaderScopeButtons(custom),/value="27"/);
+  field.value='43';await ctrl.onclick(click);
+  assert.equal(c.fjEffectiveTotal(),43);
+  assert.equal(c.fjUpdateValidation().assign[43],'乙');
+  assert.equal(changes[1].previous,27);
+  assert.deepEqual(accepted,[27,43]);
+  assert.deepEqual(refreshes,[['A',27],['A',43]]);
+  assert.match(c.leaderScopeButtons({total_episodes:35}),/data-limit="40" aria-pressed="false" disabled/);
+  c.fjScopeSaved('A',0);
+  assert.equal(Object.keys(c.fjUpdateValidation().assign).length,64);
+  c.fjSetProjectTotal(0);c.fjScopeDraft('A',92,{甲:'1-92'});
+  assert.equal(c.fjEffectiveTotal(),92);
+  c.api=async()=>({ok:true,leader_partial_episodes:92,plan:{}});
+  assert.equal((await c.fjSyncPayload('A',c.fjUpdateValidation().assign,c.fjStamp())).total_episodes,0);
+  console.log('PASS 自填范围校验、回车与应用、进度刷新，未知整剧总数不被默认值 70 截短');
+
+  // 勾选顺序、对象插入顺序、多段书写顺序都与最早集号顺序不同。
+  c.fjSetProjectTotal(47);
+  run("fjSelected=['甲','乙','丙','丁'];fjScopeDraft('A',27,{乙:'13-21,2-9',甲:'22-24,10-12',丁:'28-47',丙:'25-27,1'})");
+  const beforeExport=c.fjStamp();
+  const expected=[{person:'丙',range:'1,25-27'},{person:'乙',range:'2-9,13-21'},{person:'甲',range:'10-12,22-24'}];
+  assert.deepEqual(JSON.parse(JSON.stringify(c.fjGetAssignList())),expected);
+  el.fjPreview=node();el.fjStats=node();
+  c.fjRenderPreview();
+  assert.match(el.fjPreview.innerHTML,/丙.*1, 25-27.*乙.*2-9, 13-21.*甲.*10-12, 22-24/);
+  let copied='';
+  c.navigator={clipboard:{writeText:text=>{copied=text}}};
+  c.fenjiLight=[{name:'A',group_path:'示例项目'}];
+  copyResult();await settle();
+  assert.equal(copied,'示例项目\n\n丙：1, 25-27\n乙：2-9, 13-21\n甲：10-12, 22-24');
+  assert.equal(c.fjStamp(),beforeExport);
+  assert.equal(run('fjSelected.join()'),'甲,乙,丙,丁');
+  c.WB={api:async()=>({ok:true}),toast:()=>{}};
+  c.document.readyState='loading';
+  run(src('wb-mobile'));
+  c.WB.mobile._fj={project:'A',total:27,ranges:{甲:'22-24,10-12',乙:'13-21,2-9',丙:'25-27,1'}};
+  c.navigator.clipboard.writeText=async text=>{copied=text};
+  c.WB.mobile.fjCopy();await settle();
+  assert.equal(copied,'项目：A\n丙：1, 25-27\n乙：2-9, 13-21\n甲：10-12, 22-24');
+  console.log('PASS 预览、复制和 Excel 按最早集数升序，保留多段、编辑顺序和原草稿');
 })().catch(e=>{console.error(e);process.exitCode=1});

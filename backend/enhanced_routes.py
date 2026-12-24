@@ -1,6 +1,5 @@
 """Additional routes for workbench enhancements."""
 import os as _os
-import threading as _threading
 import re as _re
 import io as _io
 import base64 as _b64
@@ -9,7 +8,8 @@ import yaml as _y
 import logging as _logging
 from flask import request, jsonify, send_file, send_from_directory, abort
 from utils import scan_dir
-from fenji_exporter import export_from_template, export_upsert, backup_template, list_templates as _list_templates
+import episode_number
+from fenji_exporter import _replace_workbook, export_from_template, export_upsert, backup_template, list_templates as _list_templates
 
 _logger = _logging.getLogger(__name__)
 
@@ -113,33 +113,6 @@ def _episode_summary_scan_tasks():
         tasks.append((root, o["skip"], o["depth"]))
     return tasks
 
-_workbook_lock = _threading.Lock()
-
-
-def _replace_workbook(path, contents, original):
-    # 同目录写完再替换。打开或等待确认期间若别人已保存，要求重新载入。
-    import tempfile
-    with tempfile.NamedTemporaryFile(dir=_os.path.dirname(_os.path.abspath(path)),
-                                     suffix='.tmp', delete=False) as temp:
-        stage = temp.name
-    try:
-        with open(stage, 'wb') as f:
-            f.write(contents)
-            f.flush()
-            _os.fsync(f.fileno())
-        with _workbook_lock:
-            if original is None:
-                if _os.path.exists(path):
-                    raise ValueError('目标文件刚刚被创建，请重新载入')
-            else:
-                with open(path, 'rb') as src:
-                    if src.read() != original:
-                        raise ValueError('目标文件已更新，请重新载入后再追加')
-            _os.replace(stage, path)
-    finally:
-        if _os.path.exists(stage):
-            _os.unlink(stage)
-
 
 def _parse_assign_line(plan, line):
     """解析一行 '剪辑师：1-3，44-45' 加入 plan（统一委托 fenji_parser，避免多份漂移）。"""
@@ -160,11 +133,16 @@ def _assignment_limits(project, body):
     from fenji_parser import check_total
     requested = check_total(body.get("total_episodes"))
     if "expected_scope" not in body:
-        # 旧版粘贴、手机等入口仍按其传入的总集数处理。
+        # 旧请求缺少确认信息，不能把前段集数写成整剧长度或清掉后段的原分配。
+        limit = episode_number.scope_limit(project)
+        if limit:
+            if any(int(ep) > limit for ep in _assignment_plan(project) if str(ep).isdecimal()):
+                raise LookupError("原分集含范围外任务，请重新读取并确认替换")
+            return 0, limit
         return requested, requested or check_total((project or {}).get("total_episodes")) or 100000
     scope = body["expected_scope"]
-    if type(scope) is not int or scope not in (0, 30, 40):
-        raise ValueError("请选择整剧、前 30 集或前 40 集")
+    if not episode_number.valid_scope(scope):
+        raise ValueError("请选择整剧或输入 1 到 999 的整数")
     if not project or project["leader_partial_episodes"] != scope:
         raise LookupError("项目已移除或计奖范围已变化，请重新读取后再同步")
     if scope or "previous_plan" in body:
@@ -472,8 +450,9 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         p = data.get("project_path") or ""
         if not p or not _os.path.isdir(p):
             return jsonify({"ok": False, "message": "路径不存在"}), 400
-        layout = qa_toolkits.auto_detect_folders(p)
-        suggested_name = qa_toolkits.auto_fill_project_name(p)
+        suggested_name = data.get("project_name") or qa_toolkits.auto_fill_project_name(p)
+        limit = episode_number.scope_limit(db.get_project(suggested_name))
+        layout = qa_toolkits.auto_detect_folders(p, scope_limit=limit) if limit else qa_toolkits.auto_detect_folders(p)
         return jsonify({"ok": True, "layout": layout, "project_name_suggest": suggested_name})
 
     @app.route("/api/qa/preview_frame", methods=["POST"])
@@ -548,20 +527,12 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         if isinstance(only_files, str):
             only_files = [only_files]
 
+        if folder_layout and (folder_layout.get('episode_limit') or 0) != episode_number.scope_limit(db.get_project(project_name)):
+            return jsonify(ok=False, message="剪辑范围已变，请重新扫描质检目录"), 409
         ok = qa_engine.run(project_path, project_name,
                            workers=opts['workers'],
                            opts=opts, folder_layout=folder_layout,
-                           only_files=only_files)
-        # 质检启动成功 → 工作流状态自动流转为"质检中"
-        if ok:
-            try:
-                cur = (db.get_project(project_name) or {}).get("custom_status") or ""
-                if str(cur).strip() != "质检中":
-                    db.update_project_status(
-                        project_name, custom_status="质检中",
-                        sync_progress="质检进行中...")
-            except Exception as _e:
-                _logger.warning("质检启动后设置质检中失败: %s", _e)
+                           only_files=only_files, mark_running=True)
         return jsonify({"ok": ok})
 
     @app.route("/api/project/<path:project_name>/qa_cancel", methods=["POST"])
@@ -596,11 +567,35 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         status = qa_engine.get_status(project_name)
         return jsonify({"ok": True, **status})
 
+    def _current_qa_runs():
+        """汇总只取当前范围的记录，单项目历史报告仍可单独查看。"""
+        runs = db.list_all_qa_runs(limit=200) or []
+        scopes = {}
+        if hasattr(db, "get_conn"):
+            with db.get_conn() as conn:
+                scopes = {row[0]: {"total_episodes": row[1], "leader_partial_episodes": row[2]}
+                          for row in conn.execute("SELECT name,total_episodes,leader_partial_episodes "
+                                                  "FROM projects WHERE leader_partial_episodes>0")}
+        elif hasattr(db, "get_project"):
+            scopes = {name: db.get_project(name) for name in {r.get("project_name") for r in runs} if name}
+
+        # 记录按 id 倒序。若曾改成其他范围再改回，不把更早的同范围报告当成本次通过。
+        current, previous = [], set()
+        for run in runs:
+            name = run.get("project_name")
+            if name in previous:
+                continue
+            if not episode_number.qa_matches_scope(scopes.get(name), run):
+                previous.add(name)
+                continue
+            current.append(run)
+        return current
+
     @app.route("/api/qa/summary", methods=["GET"])
     def api_qa_summary():
         """质检结果统计：各部门/项目质检通过率、最近质检记录、运行中任务。"""
         try:
-            runs = db.list_all_qa_runs(limit=200) or []
+            runs = _current_qa_runs()
             # 只统计已完成的质检
             done_runs = [r for r in runs if r.get("status") in ("done", "completed")]
             total_run = len(done_runs)
@@ -610,7 +605,6 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             total_fail = sum(int(r.get("failed") or 0) for r in done_runs)
             pass_rate = round(total_pass * 100.0 / total_videos, 1) if total_videos else 0
 
-            # 按项目聚合最近结果
             by_project = {}
             for r in runs:
                 name = r.get("project_name") or ""
@@ -680,7 +674,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         import qa_toolkits
         force_dl = request.args.get("dl") == "1"
         try:
-            runs = db.list_all_qa_runs(limit=200) or []
+            runs = _current_qa_runs()
             html_path = qa_toolkits.generate_batch_report_html(runs)
             if not _os.path.isfile(html_path):
                 return jsonify({"ok": False, "message": "批量报告生成失败"}), 500
@@ -732,15 +726,9 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 skipped.append({"name": name, "reason": "找不到项目目录"})
                 continue
             try:
-                ok = qa_engine.run(path, name, workers=workers)
+                ok = qa_engine.run(path, name, workers=workers, mark_running=True)
                 if ok:
                     started.append(name)
-                    try:
-                        cur = (db.get_project(name) or {}).get("custom_status") or ""
-                        if str(cur).strip() != "质检中":
-                            db.update_project_status(name, custom_status="质检中")
-                    except Exception:
-                        pass
                 else:
                     skipped.append({"name": name, "reason": "质检已在运行或启动失败"})
             except Exception as e:
@@ -801,6 +789,9 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         cached = qa_engine.get_last_result(project_name)
         if not cached:
             return jsonify({"ok": False, "message": "暂无缓存结果"}), 404
+        previous = cached.get("episode_limit") or (cached.get("extra_data") or {}).get("episode_limit") or 0
+        if previous != episode_number.scope_limit(db.get_project(project_name)):
+            return jsonify(ok=False, message="剪辑范围已变，请按当前范围重新质检"), 409
         # results 可能很大：只保留摘要 + 报告路径 + 统计
         summary = {
             'total': len(cached['results']),
@@ -838,8 +829,11 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 p = db.get_project(name)
                 if not p:
                     continue
-                total = p.get("total_episodes") or 0
+                total = episode_number.required_total(p)
                 current = p.get("current_episodes") or 0
+                if episode_number.scope_limit(p) and sync_engine:
+                    status = sync_engine.get_episode_status(name)
+                    current = status.get("current_count", 0)
                 if total > 0 and current < total:
                     result["projects"].append({
                         "name": name, "total": total, "current": current,
@@ -1305,7 +1299,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                 clean[ep] = person.strip()
             assign = clean
             updated = db.replace_episode_assignment(
-                project_name, assign, total, previous=project if "expected_scope" in body else None)
+                project_name, assign, total, previous=project if "expected_scope" in body or episode_number.scope_limit(project) else None)
         except ValueError as e:
             return jsonify(ok=False, message=str(e)), 400
         except LookupError as e:
