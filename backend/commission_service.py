@@ -313,7 +313,7 @@ def _custom_card_rows(month):
             yield name, project.strip(), count, detail if isinstance(detail, str) else ""
 
 
-def compute_person_cards(db, year=None, cfg_path=None, month=None):
+def compute_person_cards(db, year=None, cfg_path=None, month=None, *, projects=None):
     """个人工作量卡片（功能2）：每人年度逐月集数 + 角色 + 汇总。
 
     db: 项目数据库
@@ -336,7 +336,7 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
     # 逐月集数
     monthly = defaultdict(lambda: defaultdict(int))  # name -> month -> eps
     try:
-        projs = db.get_all_projects() or []
+        projs = (db.get_all_projects() or []) if projects is None else projects
     except Exception:
         projs = []
     for p in projs:

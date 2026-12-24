@@ -243,6 +243,9 @@ def register_routes(app, db, sync_engine=None, qa_engine=None):
             import traceback; traceback.print_exc()
             return jsonify({"ok": False, "message": str(e)}), 500
 
+    from person_export import register_person_export
+    register_person_export(app, db)
+
     @app.route("/api/commission/person_cards", methods=["GET"])
     def commission_person_cards():
         """个人工作量卡片（功能2）：年度逐月集数 + 角色 + 汇总。?year=YYYY&month=YYYY-MM"""

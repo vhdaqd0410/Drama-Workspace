@@ -232,7 +232,8 @@ async function showMonthView(page){
 
 function renderPersonCards(panel,data,month){
   const cards=data.cards||[], max=Math.max(0,...cards.map(c=>Number(c.annual_total)||0));
-  panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 本月分集及自定义项目</span></div>
+  panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 本月分集及自定义项目</span>
+    <button class="btn btn-sm btn-primary" style="margin-left:auto" data-person-export>导出个人集数</button></div>
     <div class="person-grid">`+cards.map((c,i)=>{
       const eps=Number(c.annual_total)||0, custom=Number(c.custom_episodes)||0;
       const tag=custom ? `<span class="wb-custom-tag">含自定义 ${custom} 集</span>` : '';
@@ -243,6 +244,8 @@ function renderPersonCards(panel,data,month){
         <small class="wb-muted">${(c.details||[]).length} 条记录　查看分集明细 →</small>
       </article>`;
     }).join('')+'</div>'+(cards.length?'':'<p class="wb-empty">本月暂无分集或自定义项目</p>');
+  const exportButton=panel.querySelector('[data-person-export]');
+  if(exportButton)exportButton.onclick=()=>openPersonExport(month);
   panel.querySelectorAll('.wb-person-card').forEach((el,i)=>{
     el.onclick=()=>openPersonBreakdown(cards[i],month);
     el.onkeydown=e=>{

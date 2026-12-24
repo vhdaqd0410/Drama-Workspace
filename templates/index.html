@@ -1470,6 +1470,51 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 .month-nav button[aria-busy=true]::after{content:"";position:absolute;bottom:1px;left:11px;right:11px;height:2px;border-radius:4px;background:linear-gradient(90deg,transparent,#fff,transparent);animation:wb-pulse 1s ease-in-out infinite alternate}
 .month-actions{margin-left:auto}
 .wb-sk-row{padding:20px;border-bottom:1px solid var(--wb-line);justify-content:space-between;gap:16px}
+/* 个人集数导出。排除条件仅保留在本次弹窗中。 */
+#personExport{color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:18px;margin:auto;width:min(930px,95vw);height:min(730px,92vh);max-width:96vw;max-height:95vh;padding:0;overflow:hidden;box-shadow:var(--shadow-lg)}
+#personExport[open]{display:flex;flex-direction:column}
+#personExport::backdrop{background:rgba(13,25,45,.36);backdrop-filter:blur(3px)}
+#personExport :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 22px}
+#personExport header{border-bottom:1px solid var(--wb-line)}
+#personExport h3{font-size:17px;margin-bottom:2px}
+#personExport h3 span{font-weight:500;font-size:14px;color:var(--text-sec);margin-left:6px}
+#personExport .pe-body{display:grid;grid-template-columns:minmax(0,1.36fr) minmax(0,1fr);flex:1;min-height:0}
+#personExport section{display:flex;flex-direction:column;min-height:0;padding:16px 18px 0}
+#personExport .pe-right{border-left:1px solid var(--wb-line);background:var(--wb-panel)}
+#personExport .pe-line{display:flex;align-items:center;gap:12px;margin-bottom:12px;min-height:24px}
+#personExport .pe-line b{margin-right:auto;font-size:14px}
+#personExport .pe-count{font-size:12px;margin-left:5px;color:var(--text-sec);font-weight:500}
+#personExport .pe-line button{color:var(--blue);font-size:12px;padding:2px 0}
+#personExport .pe-line button:disabled{opacity:.5}
+#personExport [type=search]{min-width:0;flex:1;border:1px solid var(--border);border-radius:8px;background:var(--wb-panel);color:inherit;padding:8px 12px}
+#personExport label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--text-sec)}
+#personExport input[type=checkbox]{width:15px;height:15px;accent-color:var(--blue);flex:none}
+#personExport :is(.pe-preview,.pe-list){flex:1;overflow-y:auto;overscroll-behavior:contain;padding-bottom:10px;min-height:0}
+#personExport .pe-project{display:grid;grid-template-columns:auto minmax(0,1fr) auto 48px;gap:9px;border-bottom:1px solid var(--wb-line);padding:11px 7px;font-size:13px;color:var(--text);overflow-wrap:anywhere}
+#personExport .pe-project:has(input:checked){background:var(--blue-light)}
+#personExport .pe-project:hover{box-shadow:inset 3px 0 var(--blue)}
+#personExport .pe-project small{font-size:11px;color:var(--text-sec);border-radius:5px;padding:2px 6px;background:var(--wb-panel)}
+#personExport .pe-project .custom{background:var(--wb-violet-bg,#f0ebff);color:var(--wb-violet,#6740a9)}
+#personExport .pe-project .editing{background:var(--wb-gold-bg,#fff0d8);color:var(--wb-gold,#87520f)}
+#personExport .pe-number{font-size:12px;font-variant-numeric:tabular-nums;color:var(--text-sec);text-align:right}
+#personExport .pe-total{font-size:13px;color:var(--text-sec);margin:2px 0 12px}
+#personExport .pe-preview[aria-busy]{opacity:.5}
+#personExport .pe-group{border:1px solid var(--wb-line);border-radius:12px;background:var(--card);padding:10px 16px;margin-bottom:10px}
+#personExport .pe-group b{display:block;margin-bottom:5px;color:var(--blue)}
+#personExport .pe-group[data-role="卡后"] b{color:var(--wb-good)}
+#personExport .pe-group[data-role="组长"] b{color:var(--wb-warn)}
+#personExport .pe-group div{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:14px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#personExport .pe-group i{height:1px;flex:1;background:var(--wb-line)}
+#personExport footer{border-top:1px solid var(--wb-line);flex-wrap:wrap}
+#personExport .pe-actions{margin-left:auto;display:flex;gap:8px}
+#personExport .pe-notice{font-size:12px;color:var(--text-sec);overflow-wrap:anywhere}
+#personExport .pe-error{color:var(--danger)}
+@media(max-width:740px){
+  #personExport .pe-body{grid-template-columns:100%;grid-template-rows:1fr 1fr}
+  #personExport :is(header,footer,section){padding:10px 12px}
+  #personExport .pe-right{border-left:0;border-top:1px solid var(--wb-line)}
+  #personExport .pe-actions .btn{font-size:12px;padding:7px 10px}
+}
 .person-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(244px,1fr));gap:16px}
 .person-grid .wb-sk-row{display:grid;gap:20px}
 .wb-person-card{padding:18px 20px}
@@ -2502,7 +2547,8 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/core.js?v=20261224range"></script>
 <script src="/static/js/project.js?v=20261224range"></script>
-<script src="/static/js/tabs.js?v=20261224rounds"></script>
+<script src="/static/js/tabs.js?v=20261224list"></script>
+<script src="/static/js/person-export.js?v=20261224list"></script>
 <script src="/static/js/episode.js?v=20261224range"></script>
 <script src="/static/js/fenji-init.js?v=20261224range"></script>
 <script src="/static/js/fenji-assign.js?v=20261224range"></script>

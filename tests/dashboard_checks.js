@@ -78,7 +78,7 @@ const sandbox=()=>{
    c.escHtml=s=>String(s).replace(/</g,'&lt;');
    c.FenjiCore={numbersToRanges:nums=>nums.join('、')};
    c.document.body={append(){}};c.document.createElement=()=>dialog;
-   const panel={querySelectorAll:()=>[button]};
+   const panel={querySelector:()=>null,querySelectorAll:()=>[button]};
    const card={name:'甲',role:'二卡剪辑',annual_total:7,custom_episodes:5,details:[
      {project:'同名',episodes:['3','7']},
      {project:'同名',is_custom:true,count:3,detail:'<说明>'},
