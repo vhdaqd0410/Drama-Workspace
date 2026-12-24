@@ -191,8 +191,8 @@ def test_scoped_auto_delivery_and_changes_during_tasks(tmp_db, engine, monkeypat
     monkeypatch.setattr(engine, "_deliver_task_active", lambda _: (False, ""))
     assert save(client, "P", 0, 1).status_code == 200
     calls = []
-    monkeypatch.setattr(engine, "deliver_file", lambda name, path: (True, calls.append((name, path))))
+    monkeypatch.setattr(engine, "deliver_file", lambda name, path, *, silent: (True, calls.append((name, path, silent))))
     watcher = Watcher({"nas": {"group_root": str(tmp_path)}}, tmp_db, engine)
     for file in ("EP2.mp4", "EP1.mp4", "预告.mp4"):
         watcher._deliver(str(tmp_path / "P" / file))
-    assert calls == [("P", str(tmp_path / "P" / "EP1.mp4"))]
+    assert calls == [("P", str(tmp_path / "P" / "EP1.mp4"), True)]

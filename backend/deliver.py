@@ -24,6 +24,25 @@ _VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".flv", ".ts", ".
 _SUBTITLE_EXT = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub", ".ttml", ".sbv", ".lrc"}
 
 
+# 只认完整的修改目录名，避免把同日的备份和其他交付资料带进回传列表。
+_REVISION_FOLDER = re.compile(
+    r"(?P<date>\d{4})(?:[ _-]*(?:第?(?P<round>[1-9][0-9]?|[一二三四五六七八九两]"
+    r"|[一二三四五六七八九]?十[一二三四五六七八九]?)次)?修改)?"
+)
+
+
+def _revision_round(value):
+    if not value:
+        return 1
+    if value.isdecimal():
+        return int(value)
+    digits = "零一二三四五六七八九"
+    left, ten, right = value.replace("两", "二").partition("十")
+    if not ten:
+        return digits.index(left)
+    return 10 * digits.index(left or "一") + digits.index(right or "零")
+
+
 def _episode_media(filename):
     """仅成片和字幕按集筛选，工程截图、说明等附件的数字不是集号。"""
     ext = os.path.splitext(filename)[1].lower()
@@ -127,26 +146,94 @@ class DeliverMixin:
         self.db.update_project_status(project_name, delivery_status=status, **fields)
         return status == "partial", detail
 
-    def _copy_selected(self, source, destination, transfer_progress=None):
-        src, dst = self._real_path(source), self._real_path(destination)
-        dst.mkdir(parents=True, exist_ok=True)
-        target = dst / src.name
-        st = src.stat()
-        if st.st_size == 0 and _episode_media(src.name):
-            raise ValueError("媒体文件为空，未回传: " + src.name)
-        info = (st.st_size, st.st_mtime_ns)
-        if target.exists() or target.is_symlink():
-            self._real_path(target)
-            if not self._dst_already_complete(src.parent, dst, {src.name: info}):
-                raise ValueError("同名文件冲突，已保留原文件: " + src.name)
-        else:
-            if os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1":
-                from windows_transfer import copy_files
-                copy_files([(src,target)], transfer_progress)
-                if not self._dst_already_complete(src.parent, dst, {src.name:info}):
-                    raise ValueError("资源管理器复制后的内容未通过核验")
-            else:
-                self._publish_file(src, target, info)
+    def _copy_selected_files(self, items, limit, report, *, silent=False):
+        """按原顺序返回逐项结果。所有待复制文件只提交一次，不在系统取消后另起弹窗。"""
+        from sync import CopyProgress
+
+        results = [dict(name=name, index=i, total=len(items), ok=False, message="待核验")
+                   for i, (name, _, _) in enumerate(items, 1)]
+        progress = CopyProgress(len(items), None, report)
+        pending, checked = [], []
+        targets = set()
+        native = os.name == "nt" and os.environ.get("DRAMA_DESKTOP") == "1"
+
+        def verified(row, src, target, info, stamp):
+            checked.append((row, src, target, info, stamp))
+            row.update(ok=True, message="已校验")
+            progress.checked()
+            progress.tick(f"已核验 {progress.done}/{len(items)} 文件")
+
+        for row, (_, source, destination) in zip(results, items):
+            progress.tick(f"核对文件 {row['index']}/{len(items)}")
+            try:
+                if not source:
+                    raise FileNotFoundError("源文件不存在")
+                if not _included(source, limit):
+                    raise ValueError("未识别集号或超出前 %d 集剪辑范围，未回传" % limit)
+                src, dst = self._real_path(source), self._real_path(destination)
+                if not src.is_file():
+                    raise FileNotFoundError("源文件不存在: " + src.name)
+                st = src.stat()
+                if st.st_size == 0 and _episode_media(src.name):
+                    raise ValueError("媒体文件为空，未回传: " + src.name)
+                info = (st.st_size, st.st_mtime_ns)
+                target = dst / src.name
+                if target in targets:
+                    raise ValueError("目标文件名重复: " + src.name)
+                targets.add(target)
+                dst.mkdir(parents=True, exist_ok=True)
+                if target.exists() or target.is_symlink():
+                    self._real_path(target)
+                    stamp = self._verify_pair(src.parent, dst, src.name, info, False, progress.tick)
+                    verified(row, src, target, info, stamp)
+                elif native:
+                    pending.append((row, src, target, info))
+                else:
+                    self._publish_file(src, target, info)
+                    verified(row, src, target, info, target.stat().st_mtime_ns)
+            except (OSError, ValueError) as exc:
+                row["message"] = str(exc)
+
+        error = ""
+        if pending:
+            from windows_transfer import copy_files
+            progress.tick("准备批量复制")
+            try:
+                pairs = [(src, target) for _, src, target, _ in pending]
+                copy_files(pairs, progress.copying, silent=silent)
+            except Exception as exc:
+                # 已经落盘的部分仍要逐项核验。即使文件恰好齐全，系统取消也不能触发送审。
+                error = str(exc) or "系统未完成复制"
+            progress.copied = not error and progress.done + len(pending) == len(items)
+            for row, src, target, info in pending:
+                try:
+                    if not target.exists():
+                        raise OSError(error or "复制后未找到文件: " + target.name)
+                    self._real_path(target)
+                    stamp = self._verify_pair(src.parent, target.parent, src.name, info, True, progress.tick)
+                    verified(row, src, target, info, stamp)
+                except (OSError, ValueError) as exc:
+                    row["message"] = str(exc)
+
+        # 先前跳过的同名文件也可能在整批复制期间被替换，仅重读元数据变化的目标。
+        progress.tick("复核回传结果")
+        for row, src, target, info, stamp in checked:
+            try:
+                st = src.stat()
+                if (st.st_size, st.st_mtime_ns) != info:
+                    raise ValueError("复制期间源文件发生变化: " + src.name)
+                self._dst_already_complete(src.parent, target.parent, {src.name: info},
+                                           content=False, strict=True, stamps={src.name: stamp},
+                                           tick=progress.tick)
+            except (OSError, ValueError) as exc:
+                row.update(ok=False, message=str(exc))
+        return results, error
+
+    def _copy_selected(self, source, destination, *, silent=False):
+        rows, error = self._copy_selected_files([(Path(source).name, source, destination)],
+                                               0, None, silent=silent)
+        if error or not rows[0]["ok"]:
+            raise OSError(error or rows[0]["message"])
 
     def reserve_batch(self, project_name, total, mode, subpath):
         """先登记本次请求，避免客户端把上次的成功当作本次完成。"""
@@ -193,7 +280,8 @@ class DeliverMixin:
                         status="running", current=0, total=len(items), pct=0,
                         started_at=time.time(), message="准备回传")
             self._deliver_tasks[project_name] = task
-        tid = tr.start("deliver", project_name, len(items), "正在回传")
+        task["dst"] = items[-1][2] if items else ""
+        tid = tr.start("deliver", project_name, len(items), "正在回传", path=task["dst"])
         task["task_id"] = tid
         task["unit"] = "文件夹" if folders else "文件"
         results = []
@@ -202,42 +290,55 @@ class DeliverMixin:
             limit = self._checked_delivery_limit(project_name, task)
             task["scope_limit"] = limit
             self.db.update_project_status(project_name, delivery_status="delivering",
-                                          sync_progress="回传 0/%d 文件" % len(items))
-            for index, (name, source, dest) in enumerate(items, 1):
-                if self._deliver_tasks.get(project_name) is not task:
-                    raise RuntimeError("任务已重置")
-                try:
-                    if not source:
-                        raise FileNotFoundError("源文件或目录不存在")
-                    def transfer(current, total, pct, message):
-                        whole = min(99,int(100*(index-1+pct/100)/len(items)))
-                        with self._lock:
-                            task.update(pct=whole,message=message,last_beat=time.time())
-                        tr.update(tid,pct=whole,message=message)
-                    if folders:
-                        ok, msg = self._copy_dir(source, dest, None, transfer_progress=transfer,
-                                                 include_file=lambda rel, size: _included(rel.name, limit, size))
-                        if not ok:
-                            raise ValueError(msg)
-                    else:
-                        if not _included(source, limit):
-                            raise ValueError("未识别集号或超出前 %d 集剪辑范围，未回传" % limit)
-                        self._copy_selected(source, dest, transfer_progress=transfer)
-                    ok, msg = True, "已校验"
-                except (OSError, ValueError) as exc:
-                    ok, msg = False, str(exc)
-                results.append(dict(name=name, ok=ok, message=msg, index=index, total=len(items)))
-                count = sum(r["ok"] for r in results)
-                progress = f"回传 {count}/{len(items)} 文件"
+                                          sync_progress="回传 0/%d %s" % (len(items), task["unit"]))
+            saved_at = time.monotonic()
+
+            def report(current, total, pct, message):
+                nonlocal saved_at
                 with self._lock:
-                    task.update(current=count, pct=min(99, 100*count//len(items)), dst=dest,
-                                message=progress, results=results.copy())
-                tr.update(tid, current=count, message=progress, path=dest)
-                self.db.update_project_status(project_name, sync_progress=progress)
+                    if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
+                        raise RuntimeError("回传任务已重置")
+                    task.update(current=current, pct=pct, message=message, last_beat=time.time())
+                tr.update(tid, current=current, pct=pct, message=message)
+                if not folders and time.monotonic() - saved_at >= 2:
+                    self.db.update_project_status(project_name, sync_progress=message)
+                    saved_at = time.monotonic()
+
+            copy_error = ""
+            if folders:
+                for index, (name, source, dest) in enumerate(items, 1):
+                    def transfer(current, total, pct, message):
+                        whole = min(99, int(100*(index-1+pct/100)/len(items)))
+                        report(task["current"], len(items), whole, message)
+
+                    report(task["current"], len(items), task["pct"], "正在回传 " + name)
+                    if source:
+                        ok, msg = self._copy_dir(source, dest, None, transfer_progress=transfer,
+                                                include_file=lambda rel, size: _included(rel.name, limit, size))
+                    else:
+                        ok, msg = False, "源目录不存在"
+                    results.append(dict(name=name, ok=ok, message=msg, index=index, total=len(items)))
+                    count = sum(r["ok"] for r in results)
+                    progress = f"回传 {count}/{len(items)} 文件夹"
+                    report(count, len(items), min(99, 100*index//len(items)), progress)
+                    self.db.update_project_status(project_name, sync_progress=progress)
+            else:
+                results, copy_error = self._copy_selected_files(items, limit, report)
+
+            with self._lock:
+                if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
+                    raise RuntimeError("回传任务已重置")
+                task.update(results=results.copy(), current=sum(r["ok"] for r in results))
             failures = [r for r in results if not r["ok"]]
-            if failures:
-                task["partial"] = len(failures) < len(results)
-                detail = "回传失败: " + "、".join(r["name"] for r in failures) + " — " + failures[0]["message"]
+            if failures or copy_error:
+                task["partial"] = 0 < task["current"] < len(items)
+                task["pct"] = min(task["pct"], 100 * task["current"] // len(items))
+                tr.update(tid, current=task["current"], pct=task["pct"])
+                reason = copy_error or failures[0]["message"]
+                detail = "回传失败: " + reason
+                if failures:
+                    names = "、".join(r["name"] for r in failures[:5])
+                    detail += f"（{names}" + (f" 等 {len(failures)} 项" if len(failures) > 5 else "") + "）"
                 self.db.update_project_status(project_name, delivery_status="error", sync_progress=detail)
             else:
                 self._checked_delivery_limit(project_name, task)
@@ -245,8 +346,16 @@ class DeliverMixin:
                 task["partial"], detail = self._record_selected(project_name, limit, detail, batch=True)
                 status = "done"
             self.db.add_sync_log(project_name, "批量回传", "group->production",
-                file_path=task.get("dst", ""), status="success" if not failures else "error", message=detail)
+                file_path=task.get("dst", ""), status="success" if status == "done" else "error", message=detail)
             return results
+        except Exception as exc:
+            detail = "回传中断: " + str(exc)
+            status = "error"
+            with self._lock:
+                current = self._deliver_tasks.get(project_name)
+                if current is None or current is task:
+                    self.db.update_project_status(project_name, delivery_status="error", sync_progress=detail)
+            raise
         finally:
             with self._lock:
                 task.update(status=status, message=detail, finished_at=time.time())
@@ -258,7 +367,7 @@ class DeliverMixin:
                                    mode=task.get("mode", "revising" if folders else "editing"),
                                    subpath=task.get("subpath", "")))
 
-    def deliver_file(self, project_name, file_path):
+    def deliver_file(self, project_name, file_path, *, silent=False):
         """手动回传成片：从组内NAS 01上映单集版 → 制作部NAS对应项目的01上映单集版"""
         proj = self.db.get_project(project_name)
         if not proj:
@@ -302,11 +411,11 @@ class DeliverMixin:
 
         try:
             file_size = os.path.getsize(src)
-            self._copy_selected(src, dst_dir)
+            self._copy_selected(src, dst_dir, silent=silent)
 
             self.db.add_delivery_log(
                 project_name, filename, src, dst, file_size,
-                "success", "手动回传成功")
+                "success", "自动监听回传成功" if silent else "手动回传成功")
             _, detail = self._record_selected(project_name, limit, "回传成功: " + dst)
             return True, detail
         except Exception as e:
@@ -321,12 +430,14 @@ class DeliverMixin:
         if not proj:
             return [{"name": n, "ok": False, "message": "项目不存在", "index": i + 1, "total": len(file_names)} for i, n in enumerate(file_names)]
 
-        # 收集所有源路径 → 按目录分组
+        # 批次内只查一次成片目录，逐项匹配源文件。
         file_map = []  # [(abs_src_path, fname)]
+        group_output_dirs = None
         for fname in file_names:
             src = fname if os.path.isabs(fname) else None
             if not src:
-                group_output_dirs = self._find_output_dirs(proj.get("group_path", ""), project_name)
+                if group_output_dirs is None:
+                    group_output_dirs = self._find_output_dirs(proj.get("group_path", ""), project_name)
                 for od in group_output_dirs:
                     candidate = os.path.join(od, fname)
                     if os.path.isfile(candidate):
@@ -1730,71 +1841,35 @@ class DeliverMixin:
             pass
         return result
 
-    def list_all_revision_folders(self, project_name):
-        """列出项目01上映单集版目录中所有修改文件夹（MMDD修改格式）。
-        返回 [{"name": "MMDD修改", "path": full_path}, ...] 按日期倒序排列。
-        """
-        proj = self.db.get_project(project_name)
-        if not proj:
+    def _revision_folders(self, project_name, path_key):
+        """两端共享命名和排序规则。保留原名，按成片目录优先级去重。"""
+        base = (self.db.get_project(project_name) or {}).get(path_key)
+        if not base:
             return []
-        group_path = proj.get("group_path", "")
-        if not group_path:
-            return []
-        output_dirs = self._find_output_dirs(group_path, project_name)
-        if not output_dirs:
-            return []
-
-        rev_pattern = re.compile(r'^(\d{4})(修改)?$')
-        candidates = []
-        for od in output_dirs:
+        by_name = {}
+        for directory in self._find_output_dirs(base, project_name):
             try:
-                for name in os.listdir(od):
-                    full = os.path.join(od, name)
-                    if os.path.isdir(full):
-                        m = rev_pattern.match(name)
-                        if m:
-                            candidates.append({"name": name, "path": full, "date": m.group(1)})
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        name = entry.name
+                        match = _REVISION_FOLDER.fullmatch(name)
+                        if not match or name in by_name or not entry.is_dir(follow_symlinks=False):
+                            continue
+                        date = match["date"]
+                        rank = (date, _revision_round(match["round"]), name.endswith("修改"), name)
+                        by_name[name] = (rank, {"name": name, "path": entry.path, "date": date})
             except OSError:
                 continue
+        return [folder for _, folder in sorted(by_name.values(), reverse=True)]
 
-        candidates.sort(key=lambda x: x["date"], reverse=True)
-        return candidates
+    def list_all_revision_folders(self, project_name):
+        return self._revision_folders(project_name, "group_path")
 
     def list_all_revision_folders_on_destination(self, project_name):
-        """列出制作部侧（production_path）01上映单集版目录中已有的修改文件夹（MMDD修改格式）。
-        返回 [{"name": "MMDD修改", "path": full_path}, ...] 按日期倒序排列。
-        供批量回传时复用已存在的目标修改文件夹，避免覆盖同名目录。
-        """
-        proj = self.db.get_project(project_name)
-        if not proj:
-            return []
-        prod_path = proj.get("production_path", "") or ""
-        if not prod_path:
-            return []
-        output_dirs = self._find_output_dirs(prod_path, project_name)
-        if not output_dirs:
-            return []
-
-        rev_pattern = re.compile(r'^(\d{4})(修改)?$')
-        candidates = []
-        for od in output_dirs:
-            try:
-                for name in os.listdir(od):
-                    full = os.path.join(od, name)
-                    if os.path.isdir(full):
-                        m = rev_pattern.match(name)
-                        if m:
-                            candidates.append({"name": name, "path": full, "date": m.group(1)})
-            except OSError:
-                continue
-
-        candidates.sort(key=lambda x: x["date"], reverse=True)
-        return candidates
+        return self._revision_folders(project_name, "production_path")
 
     def find_revision_folder(self, project_name):
-        """查找项目01上映单集版目录中最近的修改文件夹（MMDD修改格式）。
-        返回 (folder_path, folder_name) 或 (None, None)。
-        """
+        """同日优先选轮次较高的修改目录。"""
         folders = self.list_all_revision_folders(project_name)
         if not folders:
             return None, None
@@ -2131,16 +2206,8 @@ class DeliverMixin:
         if not dst_base:
             return [{"name": n, "ok": False, "message": "制作部目标目录不可用: %s" % (dst_err or ""), "index": i + 1, "total": len(folder_names)} for i, n in enumerate(folder_names)]
 
-        prod_output = dst_base
-        folders_on_dest = self.list_all_revision_folders_on_destination(project_name)
-        dest_set = {f["name"]: f["path"] for f in folders_on_dest}
-
-        def _get_dst_dir(rev_name):
-            if rev_name in dest_set:
-                return dest_set[rev_name]
-            return os.path.join(prod_output, rev_name)
-
+        # 与单文件回传使用同一成片根目录，不能因其他版本有同名修改目录而改道。
         folders = {f["name"]: f["path"] for f in self.list_all_revision_folders(project_name)}
         return self._run_selected(project_name, [
-            (n, folders.get(n) if self._delivery_leaf(n) else None, _get_dst_dir(n))
+            (n, folders.get(n), os.path.join(dst_base, n)) if self._delivery_leaf(n) else (n, None, dst_base)
             for n in folder_names], folders=True, job=job)

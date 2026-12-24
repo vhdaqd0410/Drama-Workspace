@@ -233,7 +233,7 @@ class Watcher:
             if self.sync_engine is None:
                 logger.warning("自动回传引擎未初始化: %s", project_name)
                 return
-            ok, msg = self.sync_engine.deliver_file(project_name, file_path)
+            ok, msg = self.sync_engine.deliver_file(project_name, file_path, silent=True)
             if not ok:
                 logger.warning("自动回传失败: %s %s", project_name, msg)
             return

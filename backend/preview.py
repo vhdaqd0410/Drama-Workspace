@@ -396,6 +396,9 @@ class PreviewMixin:
             for f in files:
                 if f["name"] == filename:
                     return f["path"]
+            # 已选定轮次时不能回退到同名原片或其他轮次。
+            if subpath:
+                return None
         elif mode == "delivery":
             if not proj:
                 return None

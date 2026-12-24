@@ -73,7 +73,7 @@ def _exec_popen(cmd, label=""):
 
 
 
-class _DirectoryProgress:
+class CopyProgress:
     """计数只含已核验的文件。系统复制占待复制部分的一半，另一半留给校验。"""
     def __init__(self, total, progress, transfer):
         self.total = total
@@ -672,7 +672,7 @@ class SyncMixin:
             entries = self._source_tree(src, patterns, include_file=include_file)
             dst.mkdir(parents=True, exist_ok=True)
             total = sum(info is not None for info in entries.values())
-            status = _DirectoryProgress(total, progress, transfer_progress)
+            status = CopyProgress(total, progress, transfer_progress)
             existing, pending, stamps = {}, {}, {}
             status.tick("检查目标目录")
             last = time.monotonic()

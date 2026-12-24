@@ -1261,7 +1261,7 @@
       // 构建视频 URL（用后端流式接口）
       var base = '/api/preview/' + encodeURIComponent(name) + '/' + encodedName;
       if(mode === 'revising' && subpath){
-        base += '?subpath=' + encodeURIComponent(subpath);
+        base += '?mode=revising&subpath=' + encodeURIComponent(subpath);
       }
       var html = '<div class="m-detail" id="m-detail">'
         + '<div class="m-detail-bar"><button class="m-back" onclick="WB.mobile.closeDetail()">✕</button><div class="m-dt">▶ '+escHtml(displayName)+'</div></div>'
