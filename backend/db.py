@@ -370,6 +370,11 @@ class Database:
             except Exception:
                 pass
 
+            # 老项目一律默认整剧。作废项目的旧快照恢复时，新字段也使用此默认值。
+            if "leader_partial_episodes" not in {r[1] for r in c.execute("PRAGMA table_info(projects)")}:
+                c.execute("""ALTER TABLE projects ADD COLUMN leader_partial_episodes
+                             INTEGER NOT NULL DEFAULT 0 CHECK (leader_partial_episodes IN (0,30,40))""")
+
     # ---------- migration from legacy DB ----------
 
     def migrate_from_old(self, old_db_path):
@@ -598,6 +603,22 @@ class Database:
             conn.execute(
                 f"UPDATE projects SET {fields} WHERE name=?", values
             )
+        _notify_projects_changed()
+
+    def set_leader_scope(self, name, expected, limit):
+        """只改变组奖范围。并发修改时保留先提交的结果。"""
+        if any(type(n) is not int or n not in (0, 30, 40) for n in (expected, limit)):
+            raise ValueError("请选择整剧、前 30 集或前 40 集")
+        with self.get_conn() as conn:
+            result = conn.execute("""UPDATE projects SET leader_partial_episodes=?
+                                     WHERE name=? AND leader_partial_episodes=?""",
+                                  (limit, name, expected))
+            if result.rowcount != 1:
+                raise LookupError("项目已移除或计奖范围已变化，请刷新后重试")
+            if expected != limit:
+                labels = {0: "整剧", 30: "前 30 集", 40: "前 40 集"}
+                conn.execute("INSERT INTO audit_logs(project_name,action,detail) VALUES (?,?,?)",
+                             (name, "组长计奖范围", f"{labels[expected]} → {labels[limit]}"))
         _notify_projects_changed()
 
     def finish_material_sync(self, name, now):

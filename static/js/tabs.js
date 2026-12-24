@@ -275,14 +275,125 @@ function payAmount(n,positive=false){
   const v=Number(n)||0;
   return (v<0?'−':v>0&&positive?'+':'')+'¥'+wbMoney.format(Math.abs(v));
 }
-function renderPay(panel,data){
-  const s=data.summary||{};
-  panel.innerHTML=`<div class="wb-metrics pay-metrics">
-      <div><span>本月总提成</span><b class="pay-net${s.total_commission<0?' pay-minus':''}">${payAmount(s.total_commission)}</b></div>
+// 计奖范围独立于总集数和分集表。项目详情与月报使用相同的选项和保存入口。
+function leaderScopeButtons(item){
+  const current=Number(item.leader_partial_episodes)||0;
+  return `<div class="leader-options" role="group" aria-label="组长计奖范围">${[0,30,40].map(n=>
+    `<button type="button" data-limit="${n}" aria-pressed="${n===current}">${n?'前 '+n+' 集':'整剧'}</button>`
+  ).join('')}</div>`;
+}
+
+let scopeSaving=false, exportingCommission=false;
+async function saveLeaderScope(item,limit,container){
+  const previous=Number(item.leader_partial_episodes)||0;
+  if(previous===limit)return;
+  if(exportingCommission)return toast('正在生成提成表，请生成后再调整范围','info');
+  if(scopeSaving)return toast('正在保存，请稍后再试','info');
+  scopeSaving=true;
+  const seq=reportEpoch;
+  container.setAttribute('aria-busy','true');
+  const controls=[...container.querySelectorAll('[data-limit]')];
+  controls.forEach(b=>b.disabled=true);
+  let saved=false;
+  try{
+    const res=await api('POST','/api/project/'+encodeURIComponent(item.name)+'/leader_scope',
+      {previous,leader_partial_episodes:limit});
+    if(!res?.ok)throw new Error(res?.message||'保存失败');
+    saved=true;
+    item.leader_partial_episodes=limit;
+    for(const list of [projects,...allSections.map(s=>s.projects),...Object.values(allProjects)]){
+      if(Array.isArray(list))for(const p of list)if(p.name===item.name)p.leader_partial_episodes=limit;
+    }
+    document.querySelectorAll('.leader-flag').forEach(flag=>{
+      if(flag.dataset.project!==item.name)return;
+      flag.hidden=!limit;
+      flag.textContent=limit?'前'+limit+'集 · 半提成':'';
+    });
+    controls.forEach(b=>{
+      if(b.closest('.leader-options')===container)b.setAttribute('aria-pressed',String(Number(b.dataset.limit)===limit));
+    });
+    if(reportPage==='pay' && commissionData && $('commissionBoard')?.isConnected){
+      const month=$('reportMonth').value;
+      const latest=await api('GET','/api/commission/monthly?month='+encodeURIComponent(month));
+      if(seq===reportEpoch && month===$('reportMonth')?.value){
+        if(!latest?.ok)throw new Error('月报刷新失败');
+        commissionData=latest;
+        updateLeaderTotals(latest);
+        paintPayRows();
+      }
+    }
+    toast(limit?'已保存前 '+limit+' 集，组长组奖按半部计':'已恢复整剧组奖','success');
+  }catch(err){
+    if(saved && seq===reportEpoch && reportPage==='pay' && $('commissionBoard')){
+      commissionData=null;
+      $('commissionBoard').innerHTML='<p class="wb-empty">计奖范围已保存，金额需要重新核对。 <button class="btn" onclick="showCommissionReport()">刷新提成</button></p>';
+    }
+    toast(saved?'范围已保存，请刷新月报核对金额':err.message,'error');
+  }finally{
+    controls.forEach(b=>b.disabled=false);
+    container.removeAttribute('aria-busy');
+    scopeSaving=false;
+  }
+}
+
+function leaderSummary(row){
+  return `<strong>${escHtml(row.name)} · 组奖</strong>
+    <span>整剧 <b>${row.full_count}</b> 部</span><span class="leader-amber">半提成 <b>${row.half_count}</b> 部</span>
+    <span>折合 <b>${row.group_units}</b> 部</span><strong class="leader-value">${payAmount(row.group_bonus)}</strong>
+    <span class="leader-toggle"></span>`;
+}
+
+function leaderPanels(data){
+  return data.rows.map((r,i)=>!r.group_projects?.length?'':`
+    <details class="wb-sheet leader-pay" data-leader="${i}">
+      <summary class="wb-tools">${leaderSummary(r)}</summary>
+      <div class="wb-tools leader-filter">
+        <input type="search" placeholder="搜索项目名或编号" aria-label="搜索组奖项目">
+        <label><input type="checkbox"> 只看半提成</label>
+        <small class="wb-muted">整剧 ${payAmount(r.group_rate)} · 只剪前 30 或 40 集 ${payAmount(r.group_rate/2)}，点击即保存</small>
+      </div>
+      <div class="leader-list"></div>
+    </details>`).join('');
+}
+
+function drawLeaderRows(panel){
+  const row=commissionData.rows[Number(panel.dataset.leader)];
+  const query=panel.querySelector('[type=search]').value.trim().toLowerCase();
+  const partial=panel.querySelector('[type=checkbox]').checked;
+  const list=panel.querySelector('.leader-list'), pos=list.scrollTop;
+  list.innerHTML=row.group_projects.map((item,i)=>{
+    if(!item.name.toLowerCase().includes(query)||(partial&&!item.leader_partial_episodes))return '';
+    return `<div class="leader-item" data-index="${i}">
+      <div>${escHtml(item.name)} <small class="wb-muted">已分配 ${item.assigned} 集</small></div>
+      ${leaderScopeButtons(item)}
+      <b class="${item.leader_partial_episodes?'leader-amber':''}">${payAmount(item.units*row.group_rate)}</b>
+    </div>`;
+  }).join('')||'<p class="wb-empty">没有符合条件的项目</p>';
+  list.scrollTop=pos;
+}
+
+function updateLeaderTotals(data){
+  const board=$('commissionBoard');
+  board.querySelector('.pay-metrics').innerHTML=payMetrics(data.summary);
+  board.querySelectorAll('.leader-pay').forEach(panel=>{
+    const row=data.rows.find(r=>r.name===panel.dataset.name);
+    if(!row){panel.remove();return;}
+    panel.dataset.leader=data.rows.indexOf(row);
+    panel.querySelector('summary').innerHTML=leaderSummary(row);
+    if(panel.open)drawLeaderRows(panel);
+  });
+}
+
+function payMetrics(s={}){
+  return `<div><span>本月总提成</span><b class="pay-net${s.total_commission<0?' pay-minus':''}">${payAmount(s.total_commission)}</b></div>
       <div><span>已达标</span><b class="wb-ok">${Number(s.met_quota)||0} <small>/ ${Number(s.total_people)||0} 人</small></b></div>
       <div><span>未达标</span><b class="wb-attn">${Number(s.unmet_quota)||0} 人</b></div>
-      <div><span>合计集数</span><b>${Number(s.total_episodes)||0} 集</b></div>
-    </div>
+      <div><span>合计集数</span><b>${Number(s.total_episodes)||0} 集</b></div>`;
+}
+
+function renderPay(panel,data){
+  panel.innerHTML=`<div class="wb-metrics pay-metrics">${payMetrics(data.summary)}</div>
+    ${leaderPanels(data)}
     <div class="wb-sheet">
       <div class="wb-tools wb-pay-tools"><h3>提成明细</h3>
         <span class="wb-muted">按计提集数核对基准，单击列名排序</span>
@@ -293,6 +404,18 @@ function renderPay(panel,data){
       </div>
       <div id="payTable"></div>
     </div>`;
+  panel.querySelectorAll('.leader-pay').forEach(box=>{
+    box.dataset.name=data.rows[Number(box.dataset.leader)].name;
+    box.ontoggle=()=>{if(box.open && box.isConnected)drawLeaderRows(box);};
+    box.oninput=()=>drawLeaderRows(box);
+    box.onclick=e=>{
+      const btn=e.target.closest('[data-limit]');
+      if(!btn)return;
+      const row=commissionData.rows[Number(box.dataset.leader)];
+      const item=row.group_projects[Number(btn.closest('[data-index]').dataset.index)];
+      saveLeaderScope(item,Number(btn.dataset.limit),box);
+    };
+  });
   paintPayRows();
 }
 
@@ -498,13 +621,16 @@ function _downloadExcel(){
 
 // 生成月度最终提成表（复用提成工具的生成规律，直接在工作台产出 Excel）
 async function exportCommissionReport(){
+  if(scopeSaving)return toast('计奖范围正在保存，请稍后再生成','info');
+  if(exportingCommission)return toast('提成表正在生成，请稍候','info');
   const month = document.getElementById('reportMonth')?.value || '';
   if(!month){ toast && toast('请先选择月份','warning'); return; }
-  const highlight = document.getElementById('chkCardRuleChanged')?.checked ? true : false;
+  const options={month,open:1,highlight_card_rule:!!$('chkCardRuleChanged')?.checked};
   const msg = '正在按分集数据生成 ' + month + ' 月度提成表...';
   if(typeof toast === 'function') toast(msg, 'info');
+  exportingCommission=true;
   try{
-    const d = await api('POST', '/api/commission/report', {month: month, open: 1, highlight_card_rule: highlight});
+    const d = await api('POST', '/api/commission/report', options);
     if(!d || !d.ok){
       alert('生成失败：' + ((d && (d.error || d.message)) || '未知错误'));
       return;
@@ -521,5 +647,7 @@ async function exportCommissionReport(){
     }
   }catch(e){
     alert('生成失败：' + e.message);
+  }finally{
+    exportingCommission=false;
   }
 }

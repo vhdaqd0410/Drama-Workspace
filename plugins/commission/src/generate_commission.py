@@ -517,11 +517,13 @@ def self_check(records):
 
 # ===================== 提成计算 =====================
 
-def compute_commission(records, group_pids, resigned=None, month=None):
+def compute_commission(records, group_pids, resigned=None, month=None, leader_projects=None):
     """
     提成计算（基准/单价均取当前 rules 配置，可设置）：
     - 一卡/二卡/剪辑助理：(总集数-基准)×超额单价，不足则-(基准-集数)×缺集扣
-    - 组长：总集数×每集单价 + 全组去重项目数×组内每部提成
+    - 组长：总集数×每集单价 + 组内折算部数×组内每部提成
+
+    leader_projects: 工作台传入按组长去重的计奖清单，独立工具仍按项目ID计数。
 
     resigned: {姓名: 离职日期}（如 {'王田田': '2026-09-22'}）
     month:    报表月份 'YYYY-MM'
@@ -552,13 +554,11 @@ def compute_commission(records, group_pids, resigned=None, month=None):
             if rd and rd[:7] == str(month)[:7]:
                 mid_month_resigned.add(nm)
 
-    # 全组去重项目数（所有小组的项目ID取并集）
-    # 注意：自定义项目（is_custom）没有真实项目ID，不计入——否则组长部数提成会被虚增
-    global_pids = {r['项目ID'] for r in records
-                   if r.get('项目ID') and not r.get('is_custom')}
-    for pids in group_pids.values():
-        global_pids |= pids
-    total_unique_projects = len(global_pids)
+    if leader_projects is None:
+        global_pids = {r['项目ID'] for r in records
+                       if r.get('项目ID') and not r.get('is_custom')}
+        for pids in group_pids.values():
+            global_pids |= pids
 
     result = {}
     # 只统计本月有记录的人
@@ -575,7 +575,15 @@ def compute_commission(records, group_pids, resigned=None, month=None):
         rule = RULES.get(role, RULES['一卡剪辑'])
 
         if role == '剪辑组长':
-            group_bonus = total_unique_projects * rule.get('组内每部提成', 100)
+            if leader_projects is None:
+                project_count = units = len(global_pids)
+                half_count = 0
+            else:
+                entries = leader_projects.get(name, [])
+                project_count = len(entries)
+                units = sum(item['units'] for item in entries)
+                half_count = sum(item['units'] == 0.5 for item in entries)
+            group_bonus = units * rule.get('组内每部提成', 100)
             total_commission = total * rule['每集单价'] + group_bonus + fixed_amt
             result[name] = {
                 'total_episodes': total_all, 'billable_episodes': total,
@@ -584,7 +592,7 @@ def compute_commission(records, group_pids, resigned=None, month=None):
                 'quota': 0, 'is_complete': '是',
                 'overtime_bonus': 0, 'shortage_penalty': 0,
                 'group_project_bonus': group_bonus,
-                'project_count': total_unique_projects,
+                'project_count': project_count, 'group_units': units, 'half_count': half_count,
                 'total_commission': total_commission,
                 'desc': rule['提成构成描述'],
             }
@@ -645,6 +653,14 @@ def compute_commission(records, group_pids, resigned=None, month=None):
 
 
 # ===================== Excel生成 =====================
+
+def _amount(value):
+    """保留半元和固定提成的小数，不显示多余的末尾零。"""
+    return f'{value:.2f}'.rstrip('0').rstrip('.')
+
+
+_PARTIAL_FILL = PatternFill('solid', fgColor='FFEDD5')
+
 
 def generate_excel(records, commission_data, template_path, output_path, auto_open=True, opts=None):
     """生成提成表。
@@ -723,7 +739,7 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
     sorted_records = []
     for nm in NAME_ORDER:
         prs = [r for r in records if r['身份证姓名'] == nm]
-        prs.sort(key=lambda x: (bool(x.get('is_custom')), x['结束日期']))
+        prs.sort(key=lambda x: (bool(x.get('is_custom')), x['结束日期'] or datetime.date.max))
         sorted_records.extend(prs)
 
     # 写入数据——每人独立序号
@@ -777,10 +793,15 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
         ws.cell(ri, 6).font = data_font
         ws.cell(ri, 6).alignment = center_align
 
-        # G: AI项目名称
-        ws.cell(ri, 7, r['AI项目名称'])
-        ws.cell(ri, 7).font = data_font
-        ws.cell(ri, 7).alignment = center_align
+        # G: 仅改变显示格式，保留可复制、可精确匹配的原项目名。
+        c = ws.cell(ri, 7, r['AI项目名称'])
+        c.font = data_font
+        c.alignment = center_align
+        limit = r.get('leader_partial_episodes')
+        if limit:
+            c.number_format = f'General;General;General;"【前{limit}集·组长半提成】"@'
+            c.fill = _PARTIAL_FILL
+            c.alignment = center_wrap
 
         # H: 开始日期
         c = ws.cell(ri, 8, r['开始日期'])
@@ -802,9 +823,11 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
             c.fill = PatternFill(start_color='FFFF00', end_color='FFFF00', fill_type='solid')
             c.font = Font(name='宋体', size=11, bold=True)
 
-        # L: 提成——组长填集数提成（集数×20），其他人留空
+        # L: 组长本人剪辑的集数单价保持不变，半提成只影响组奖。
         if r['角色'] == '剪辑组长' and r.get('参与剪辑', True):
-            ws.cell(ri, 12, r['单项目数/集数'] * 20)
+            rate = commission_data[name]['rule'].get('每集单价', 20)
+            fixed = r.get('固定提成')
+            ws.cell(ri, 12, fixed if fixed not in (None, '') else r['单项目数/集数'] * rate)
         else:
             ws.cell(ri, 12).value = None
         ws.cell(ri, 12).font = data_font; ws.cell(ri, 12).alignment = center_align
@@ -861,6 +884,12 @@ def generate_excel(records, commission_data, template_path, output_path, auto_op
 
     ws.freeze_panes = 'A4'
     _auto_fit_sheet(ws, data_start, last_row)
+    for ri, record in enumerate(sorted_records, start=data_start):
+        if record.get('leader_partial_episodes'):
+            ws.column_dimensions['G'].width = 55
+            # 保留前缀和长项目名的换行空间。
+            width = sum(1 if ch.isascii() else 2 for ch in record['AI项目名称']) + 24
+            ws.row_dimensions[ri].height = 20 * max(2, (width + 49) // 50)
 
     # ---- 生成统计简报 (Sheet2) ----
     generate_summary_sheet(wb, sorted_records, commission_data)
@@ -987,6 +1016,7 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
     role = cd.get('role', '')
     rule = cd.get('rule', {})
     project_count = cd.get('project_count', 0)
+    half_count = cd.get('half_count', 0)
 
     # F: 按角色给 B/C 列（姓名/角色区）着色
     role_fill = {
@@ -1019,38 +1049,40 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
     # P: 任务超额提成金额 —— 达标时填计算过程
     #   例：'(155-40)×20=2300' / 组长 '32×20+30×100=3640'
     # 当月中途离职：未达标也不扣款，O/P 均留空（不算「缺集」）
-    total_comm_num = total_comm
+    total_text = _amount(total_comm)
     mid_resigned = bool(cd.get('mid_month_resigned'))
     fixed_amt = cd.get('fixed_bonus', 0) or 0
     billable_ep = cd.get('billable_episodes', total_ep)
     # 固定提成附加说明（自定义项目指定了金额时）
-    _fixed_note = ('+固定提成%s' % fixed_amt) if fixed_amt else ''
+    _fixed_note = f'+固定提成{_amount(fixed_amt)}' if fixed_amt else ''
     if mid_resigned:
         calc_text = ''
     elif role == '剪辑组长':
         eps_price = rule.get('每集单价', 20)
         proj_price = rule.get('组内每部提成', 100)
-        calc_expr = f'{billable_ep}×{eps_price}+{project_count}×{proj_price}'
+        calc_expr = f'{billable_ep}×{eps_price}+{project_count - half_count}×{proj_price}'
+        if half_count:
+            calc_expr += f'+{half_count}×{_amount(proj_price / 2)}'
         if _fixed_note:
             calc_expr += _fixed_note
-        calc_text = f'{calc_expr}={total_comm_num}'
+        calc_text = f'{calc_expr}={total_text}'
     else:
         quota = rule.get('基准集数', 40 if role == '一卡剪辑' else 120)
         if billable_ep == 0 and fixed_amt:
             # 只有固定提成项目：不按缺集/超额算，直接写固定金额
-            calc_text = f'固定提成{fixed_amt}={total_comm_num}'
+            calc_text = f'固定提成{_amount(fixed_amt)}={total_text}'
         elif billable_ep >= quota:
             over_price = rule.get('超额每集', 20)
             calc_expr = f'({billable_ep}-{quota})×{over_price}'
             if _fixed_note:
                 calc_expr += _fixed_note
-            calc_text = f'{calc_expr}={total_comm_num}'
+            calc_text = f'{calc_expr}={total_text}'
         else:
             short_price = rule.get('缺集每集扣', 50)
             calc_expr = f'-({quota}-{billable_ep})×{short_price}'
             if _fixed_note:
                 calc_expr += _fixed_note
-            calc_text = f'{calc_expr}={total_comm_num}'
+            calc_text = f'{calc_expr}={total_text}'
 
     if mid_resigned:
         # 当月中途离职且未达标：不扣款，O/P 都留空（空白即无扣无奖）
@@ -1071,6 +1103,8 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
     q_value = commission_desc(role)
     if opts.get('use_rule_desc'):
         q_value = (rule.get('提成构成描述') or q_value)
+    if half_count:
+        q_value = f'{eps_price}元/集，整剧{proj_price}元/部，半提成{_amount(proj_price / 2)}元/部'
     c = ws.cell(start, 17, q_value)
     # opts['highlight_roles'] 中的角色（如本月规则变动的“一卡剪辑/卡前”）整格标黄
     if role in (opts.get('highlight_roles') or []):
@@ -1088,12 +1122,12 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
         c = ws.cell(start, 18, None)
         c.alignment = center_align; c.border = full_border
     else:
-        c = ws.cell(start, 18, total_comm_num)
+        c = ws.cell(start, 18, total_comm)
         c.font = data_font; c.alignment = center_align; c.border = full_border
     try:
-        if not mid_resigned and total_comm_num > 0:
+        if not mid_resigned and total_comm > 0:
             c.fill = PatternFill('solid', fgColor='E6F7F0')
-        elif not mid_resigned and total_comm_num < 0:
+        elif not mid_resigned and total_comm < 0:
             c.fill = PatternFill('solid', fgColor='FEF0F0')
             c.font = Font(name='宋体', size=14, bold=False, color='CC0000')
     except Exception:
@@ -1117,9 +1151,12 @@ def _apply_person_merge(ws, start, end, name, sorted_records, comm_data,
     if _rd:
         remark_parts.append(_fmt_resign_remark(_rd))
     # 当月中途离职且未达标：注明不扣款原因
-    if mid_resigned and total_comm_num == 0 and shortage <= 0:
+    if mid_resigned and total_comm == 0 and shortage <= 0:
         remark_parts.append('当月离职，未达标不扣除')
-    if group_bonus > 0:
+    if half_count:
+        remark_parts.append(f"整剧{project_count - half_count}部，半提成{half_count}部")
+        remark_parts.append(f"折合{_amount(cd['group_units'])}部，组内项目提成 +{_amount(group_bonus)}元")
+    elif group_bonus > 0:
         remark_parts.append(f"组内项目提成 +{group_bonus}")
     if overtime_notes:
         remark_parts.append('；'.join(overtime_notes))
@@ -1164,15 +1201,25 @@ def generate_summary_sheet(wb, records, commission_data):
 
     # 统计
     total_people = len(set(r['身份证姓名'] for r in records))
-    seen_pids = {}
+    projects = {}
     for r in records:
-        pid = r['项目ID']
-        if pid:
-            if pid not in seen_pids:
-                seen_pids[pid] = {'name': r['AI项目名称'], 'date': r['结束日期'], 'people': set(), 'episodes': 0}
-            seen_pids[pid]['people'].add(r['身份证姓名'])
-            seen_pids[pid]['episodes'] += r['单项目数/集数']
-    total_projects = len(seen_pids)
+        key = r.get('project_key') or r['项目ID']
+        if not key or r.get('is_custom'):
+            continue
+        if key not in projects:
+            projects[key] = {
+                'id': r['项目ID'], 'name': r['AI项目名称'], 'type': r['项目类型'],
+                'date': r['结束日期'], 'people': set(), 'episodes': 0,
+                'limit': r.get('leader_partial_episodes'), 'leader_rate': None,
+            }
+        info = projects[key]
+        if r.get('参与剪辑', True):
+            info['people'].add(r['身份证姓名'])
+        info['episodes'] += r['单项目数/集数']
+        if r['角色'] == '剪辑组长':
+            info['leader_rate'] = commission_data[r['身份证姓名']]['rule'].get('组内每部提成', 100)
+    total_projects = len(projects)
+    has_partial = any(info['limit'] for info in projects.values())
     total_episodes_all = sum(r['单项目数/集数'] for r in records)
     total_comm_all = sum(cd['total_commission'] for cd in commission_data.values())
     done = sum(1 for cd in commission_data.values() if cd['is_complete'] == '是')
@@ -1221,21 +1268,24 @@ def generate_summary_sheet(wb, records, commission_data):
 
     proj_hdrs = ['#', '项目ID', '项目名称', '类型', '集数', '参与人数', '交付日期']
     proj_widths = [5, 10, 45, 14, 8, 10, 14]
+    if has_partial:
+        proj_hdrs.append('组长项目提成（每人）')
+        proj_widths.append(32)
     for ci, (h, w) in enumerate(zip(proj_hdrs, proj_widths)):
         c = ws2.cell(row, ci + 1, h)
         c.font = hdr_font; c.fill = blue_fill; c.border = bdr; c.alignment = ca
         ws2.column_dimensions[_gcl(ci + 1)].width = w
     row += 1
 
-    sorted_projs = sorted(seen_pids.items(), key=lambda x: (x[1]['date'] or datetime.date(2000,1,1)))
-    for pi, (pid, info) in enumerate(sorted_projs):
+    sorted_projs = sorted(projects.values(), key=lambda info: info['date'] or datetime.date.max)
+    for pi, info in enumerate(sorted_projs):
         ws2.cell(row, 1, pi + 1).font = data_font
         ws2.cell(row, 1).border = bdr; ws2.cell(row, 1).alignment = ca
-        ws2.cell(row, 2, pid).font = data_font
+        ws2.cell(row, 2, info['id']).font = data_font
         ws2.cell(row, 2).border = bdr; ws2.cell(row, 2).alignment = ca
         ws2.cell(row, 3, info['name'][:60]).font = data_font
         ws2.cell(row, 3).border = bdr; ws2.cell(row, 3).alignment = la
-        ws2.cell(row, 4, 'AI海外真人').font = data_font
+        ws2.cell(row, 4, info['type']).font = data_font
         ws2.cell(row, 4).border = bdr; ws2.cell(row, 4).alignment = ca
         ws2.cell(row, 5, info['episodes']).font = data_font
         ws2.cell(row, 5).border = bdr; ws2.cell(row, 5).alignment = ca
@@ -1244,6 +1294,16 @@ def generate_summary_sheet(wb, records, commission_data):
         d = info['date'].strftime('%Y-%m-%d') if info['date'] else ''
         ws2.cell(row, 7, d).font = data_font
         ws2.cell(row, 7).border = bdr; ws2.cell(row, 7).alignment = ca
+        if has_partial:
+            limit = info['limit']
+            rate = info['leader_rate']
+            scope = f'前{limit}集 · 半提成' if limit else '整剧'
+            amount = '无组奖' if rate is None else _amount(rate / 2 if limit else rate) + '元'
+            c = ws2.cell(row, 8, f'{scope} · {amount}')
+            c.font = data_font; c.border = bdr; c.alignment = ca
+            if limit:
+                c.fill = _PARTIAL_FILL
+                ws2.cell(row, 3).fill = _PARTIAL_FILL
         row += 1
     row += 1
 

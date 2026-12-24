@@ -96,7 +96,7 @@ async function openProjectDetail(name){
       if(typeof val==='object')val=JSON.stringify(val);
       return `<div class="kv ${f.full?'full':''}"><span>${f.label}</span><b>${val}</b></div>`;
     }).join('');
-    let extraKeys=Object.keys(p).filter(k=>!fieldsToShow.find(f=>f.key===k)&&k!=='name'&&p[k]!==null&&p[k]!==undefined&&p[k]!=='').filter(k=>typeof p[k]!=='object').slice(0,20);
+    let extraKeys=Object.keys(p).filter(k=>!fieldsToShow.find(f=>f.key===k)&&k!=='name'&&k!=='leader_partial_episodes'&&p[k]!==null&&p[k]!==undefined&&p[k]!=='').filter(k=>typeof p[k]!=='object').slice(0,20);
     let extraHtml=extraKeys.map(k=>`<div class="kv"><span>${k}</span><b>${p[k]}</b></div>`).join('');
     if(kvHtml)kvHtml+='<div class="kv full" style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">其他字段</div>'+extraHtml;
     let epHtml='';
@@ -113,6 +113,10 @@ async function openProjectDetail(name){
         <h2>📁 ${p.name}</h2>
         <button onclick="closeDeliverablesModal()">✕</button>
       </div>
+      ${p.id?`<div class="detail-section wb-tools leader-detail">
+        <strong>组长计奖范围</strong>${leaderScopeButtons(p)}
+        <small class="wb-muted">只剪前 30 或 40 集按半部计，个人集数不变。点击即保存。</small>
+      </div>`:''}
       <div class="detail-section">
         <h3>📌 基本信息</h3>
         <div class="kv-grid">${kvHtml||'<div style="color:var(--text-sec)">暂无额外字段</div>'}</div>
@@ -147,6 +151,11 @@ async function openProjectDetail(name){
         <button onclick="deleteProject('${jsq(p.name)}')" class="secondary" style="color:var(--red);border-color:var(--red)" title="删除项目（不再统计集数）">🗑️ 删除项目</button>
       </div>
     `;
+    const scope=content.querySelector('.leader-options');
+    if(scope)scope.onclick=e=>{
+      const btn=e.target.closest('[data-limit]');
+      if(btn)saveLeaderScope(p,Number(btn.dataset.limit),scope);
+    };
     // 加载待办 + 时间轴
     loadTodos(name);
     loadTimeline(name);

@@ -589,6 +589,7 @@ class ScanMixin:
                     entry["current_episodes"] = db_proj.get("current_episodes", 0) or 0
                     entry["project_month"] = db_proj.get("project_month") or ""
                     entry["is_domestic"] = int(db_proj.get("is_domestic") or 0)
+                    entry["leader_partial_episodes"] = db_proj.get("leader_partial_episodes") or 0
 
                 group_all.append(entry)
 
@@ -688,6 +689,7 @@ class ScanMixin:
                 entry["current_episodes"] = db_proj.get("current_episodes", 0) or 0
                 entry["project_month"] = db_proj.get("project_month") or ""
                 entry["is_domestic"] = int(db_proj.get("is_domestic") or 0)
+                entry["leader_partial_episodes"] = db_proj.get("leader_partial_episodes") or 0
                 source_dept = db_proj.get("department", "") or ""
                 if source_dept:
                     entry["source_department"] = source_dept

@@ -155,20 +155,26 @@ def editor_quota_map(cfg_path=None, db=None):
 
 
 def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
-                                 group_completed_count=None, db=None):
+                                 group_completed_count=None, db=None, leader_ledger=None, config=None):
     """从剪辑师集数计算每人绩效+提成。
 
     editor_workload: [{'name','assigned','projects'}]（来自 aggregate_editor_workload）
-    group_completed_count: {组长姓名: 组内当月完成部数}（功能3：组长组奖按组内全部完成部数计）。
+    group_completed_count: 兼容旧调用。月报传入 leader_ledger，按明确的项目范围折算组奖。
                           若不传，组长按"有分集的项目数"计。
     返回:
       rows: [{'name','role','episodes','quota','is_complete','overtime_bonus',
               'shortage_penalty','group_bonus','commission','desc'}]
       summary: {'total_commission','total_people','met_quota','unmet_quota','total_episodes'}
     """
-    roles, rules, groups = load_config(cfg_path, db=db)
+    roles, rules, groups = config or load_config(cfg_path, db=db)
     rows = []
-    for ed in editor_workload:
+    workload = list(editor_workload)
+    if leader_ledger is not None:
+        # 组长可能本人本月没有剪辑任务，但组内仍有项目。
+        present = {ed.get("name") for ed in workload}
+        workload.extend({"name": name, "assigned": 0}
+                        for name, items in leader_ledger.items() if items and name not in present)
+    for ed in workload:
         name = ed.get("name") or ""
         # assigned = 展示用总集数；billable = 提成计算用（有固定提成项目时小于 assigned）
         total_all = int(ed.get("assigned") or 0)
@@ -178,12 +184,16 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
         role = _normalize_role(roles.get(name, "二卡剪辑"))
         rule = rules.get(role, rules.get("二卡剪辑", DEFAULT_RULES["二卡剪辑"]))
         if role == "剪辑组长":
-            # 功能3：组长组奖 = 组内当月完成部数 × 每部提成
-            # 优先用传入的组内完成部数（数据来源=项目看板本月项目），否则回退到有分集的项目数
-            project_count = int(group_completed_count.get(name) if group_completed_count else ed.get("projects") or 0)
-            if not project_count:
-                project_count = int(ed.get("projects") or 0)
-            group_bonus = project_count * int(rule.get("组内每部提成", 100) or 0)
+            entries = (leader_ledger or {}).get(name, [])
+            if leader_ledger is not None:
+                project_count = len(entries)
+                half_count = sum(item["units"] == 0.5 for item in entries)
+                units = sum(item["units"] for item in entries)
+            else:
+                project_count = (group_completed_count or {}).get(name, ed.get("projects") or 0)
+                half_count, units = 0, project_count
+            rate = int(rule.get("组内每部提成", 100) or 0)
+            group_bonus = units * rate
             commission = total * int(rule.get("每集单价", 20) or 0) + group_bonus + custom_bonus
             rows.append({
                 "name": name, "role": role, "episodes": total_all,
@@ -191,6 +201,8 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
                 "quota": 0, "is_complete": True,
                 "overtime_bonus": 0, "shortage_penalty": 0,
                 "group_bonus": group_bonus, "project_count": project_count,
+                "group_units": units, "group_rate": rate, "half_count": half_count,
+                "full_count": project_count - half_count, "group_projects": entries,
                 "commission": commission, "desc": rule.get("提成构成描述", ""),
             })
         else:
@@ -229,46 +241,51 @@ def compute_commission_breakdown(editor_workload, month=None, cfg_path=None,
     return rows, summary
 
 
-def compute_group_completed(db, month=None, cfg_path=None):
-    """功能3：统计每个组长所在组的当月部数（组长组奖基准）。
-
-    口径与项目看板「本月项目」一致：统计 project_month==当月 的所有项目
-    （不限定状态），凡该组任一成员出现在该项目 episode_plan 中即计入该组。
-    数据来源 = 本月项目（项目看板本月项目里是多少就是多少）。
-    返回 {组长姓名: 部数}。
-    """
-    import json as _json
-    from datetime import datetime
-    if not month:
-        month = datetime.now().strftime("%Y-%m")
-    roles, rules, groups = load_config(cfg_path, db=db)
-    # 组长 -> 成员集合
-    leader_members = {}
-    for gname, g in (groups or {}).items():
-        leader = (g.get("组长") or "").strip()
-        members = set(g.get("成员") or [])
-        if leader and members:
-            leader_members[leader] = members
-    try:
-        projs = db.get_all_projects() or []
-    except Exception:
-        projs = []
-    result = {leader: 0 for leader in leader_members}
-    for p in projs:
-        if (p.get("project_month") or "") != month:
+def leader_project_ledger(projects, month, groups, roles=None):
+    """按完整项目名、组长去重，限定项目月份及实际分集。仅组奖折算，个人集数不变。"""
+    teams = {}
+    for group in (groups or {}).values():
+        leader = (group.get("组长") or "").strip()
+        if not leader or (roles is not None and _normalize_role(roles.get(leader)) != "剪辑组长"):
             continue
-        plan = p.get("episode_plan") or "{}"
-        try:
-            plan = _json.loads(plan) if isinstance(plan, str) else plan
-        except Exception:
-            plan = {}
+        members = teams.setdefault(leader, {leader})
+        members.update(str(m).strip() for m in group.get("成员") or [] if m)
+    for name, role in (roles or {}).items():
+        if _normalize_role(role) == "剪辑组长":
+            teams.setdefault(name, {name})
+    ledger = {leader: [] for leader in teams}
+    seen = set()
+    for p in projects:
+        name = p.get("name")
+        if not name or name in seen or p.get("project_month") != month:
+            continue
+        seen.add(name)
+        plan = p.get("episode_plan") or {}
+        if isinstance(plan, str):
+            try:
+                plan = json.loads(plan)
+            except ValueError:
+                continue
         if not isinstance(plan, dict):
             continue
-        editors = set(e for e in plan.values() if e)
-        for leader, members in leader_members.items():
-            if editors & members:
-                result[leader] = result.get(leader, 0) + 1
-    return result
+        assigned = [str(v).strip() for v in plan.values() if v and str(v).strip()]
+        if not assigned:
+            continue
+        limit = int(p.get("leader_partial_episodes") or 0)
+        for leader, members in teams.items():
+            if not members.isdisjoint(assigned):
+                ledger[leader].append({"name": name, "leader_partial_episodes": limit,
+                                       "units": 0.5 if limit else 1, "assigned": len(assigned)})
+    return ledger
+
+
+def compute_group_completed(db, month=None, cfg_path=None):
+    """兼容旧接口，仍返回每位组长的实际项目数，不折算半部。"""
+    from datetime import datetime
+    roles, _, groups = load_config(cfg_path, db=db)
+    ledger = leader_project_ledger(db.get_all_projects(), month or datetime.now().strftime("%Y-%m"),
+                                   groups, roles)
+    return {name: len(entries) for name, entries in ledger.items()}
 
 
 def compute_person_cards(db, year=None, cfg_path=None, month=None):

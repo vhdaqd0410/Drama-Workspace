@@ -3,11 +3,7 @@
 
 目标：不再需要打开独立提成工具，工作台里选月份即可导出这张最终报表。
 
-数据来源优先级：
-  1) 提成工具输入的项目文件（plugins/commission/config.json → app_settings.project_file，
-     即工作台 data/fenji_targets/一组AI项目-<月>.xlsx）。它是提成工具原本的输入，
-     表头/交片时间/分集格式与该工具完全一致，用它生成可保证口径一致。
-  2) 找不到对应月份的项目文件时，回退用工作台 DB 的 episode_plan 现构一张等价的项目表。
+工作台 DB 提供分集和项目范围，组长计奖明细与月度报告共用同一口径。
 
 生成逻辑复用 plugins/commission/src/generate_commission.py（不复制实现，避免两处漂移），
 并按最新模板「AI后期剪辑提成表模板.xlsx」的月度最终报表口径输出：
@@ -134,7 +130,7 @@ def validate_report_data(records, df, project_file, db=None, month=None):
     for r in records:
         if not r.get("参与剪辑", True):
             continue
-        nm = r.get("AI项目名称") or ""
+        nm = r.get("project_key") or r.get("AI项目名称") or ""
         person = r.get("身份证姓名") or ""
         eps = set()
         for e in str(r.get("完成明细") or "").split(","):
@@ -269,19 +265,11 @@ def _parse_db_date(s, year):
 
 
 def _records_from_db(db, month, gc, year, dom_ids, dom_names):
-    """直接从工作台 DB 构造提成表 records（以工作台分集为准，不再读项目文件）。
+    """返回工作台当月分集明细及组长计奖清单。项目以完整名称关联，编号只供展示。"""
+    from commission_service import leader_project_ledger
 
-    项目文件的弊端：分集写回可能失败（文件被 Excel 占用 / 项目块不在文件里），
-    导致“工作台已改成刘梦真、提成表却算给已离职的翟慧莲”。
-    这里彻底绕过项目文件，直接用 DB 的 episode_plan（权威）构造 records。
-
-    返回 (records, group_pids)。结构与 gc.parse_projects 的输出一致：
-      每条 record 含 身份证姓名/角色/项目ID/项目类型/AI项目名称/开始结束日期/
-      完成明细/单项目数集数/原始集数/超时集数/超时明细/参与剪辑。
-    """
     records = []
     project_catalog = {}
-    group_pids = {g: set() for g in (gc.GROUPS or {})}
     _dom_ids = {str(x) for x in (dom_ids or [])}
     _dom_names = {str(x).strip() for x in (dom_names or [])}
 
@@ -295,9 +283,10 @@ def _records_from_db(db, month, gc, year, dom_ids, dom_names):
         except Exception as e:
             logger.warning("读取 DB 项目失败: %s", e)
 
+    ledger = leader_project_ledger(projects, month, gc.GROUPS, gc.ROLE_MAP)
     for p in projects:
-        name = (p.get("name") or "").strip()
-        if not name:
+        name = p.get("name") or ""
+        if not name.strip() or name in project_catalog:
             continue
         proj_id = gc.extract_project_id(name)
         # 项目名称清洗（与 parse_projects 口径一致）
@@ -329,19 +318,22 @@ def _records_from_db(db, month, gc, year, dom_ids, dom_names):
         except Exception:
             plan = {}
 
-        if proj_id and clean_name:
-            project_catalog[proj_id] = {
-                "项目ID": proj_id,
-                "AI项目名称": clean_name,
-                "开始日期": (end_date - datetime.timedelta(days=1)) if end_date else None,
-                "结束日期": end_date,
-                "项目类型": ptype,
-            }
+        if not isinstance(plan, dict) or not plan:
+            continue
+        project_catalog[name] = {
+            "project_key": name,
+            "leader_partial_episodes": int(p.get("leader_partial_episodes") or 0),
+            "项目ID": proj_id,
+            "AI项目名称": clean_name or name,
+            "开始日期": (end_date - datetime.timedelta(days=1)) if end_date else None,
+            "结束日期": end_date,
+            "项目类型": ptype,
+        }
 
         # 按剪辑师聚合集号
         by_editor = {}  # 剪辑师 -> 集号列表
         for ep, who in (plan or {}).items():
-            w = (who or "").strip()
+            w = str(who or "").strip()
             if not w:
                 continue
             try:
@@ -361,11 +353,7 @@ def _records_from_db(db, month, gc, year, dom_ids, dom_names):
             records.append({
                 "身份证姓名": editor,
                 "角色": role,
-                "项目ID": proj_id,
-                "项目类型": ptype,
-                "AI项目名称": clean_name,
-                "开始日期": (end_date - datetime.timedelta(days=1)) if end_date else None,
-                "结束日期": end_date,
+                **project_catalog[name],
                 "完成明细": detail,
                 "单项目数/集数": cnt,
                 "原始集数": cnt,
@@ -373,29 +361,18 @@ def _records_from_db(db, month, gc, year, dom_ids, dom_names):
                 "超时明细": [],
                 "参与剪辑": True,
             })
-            # 统计组长所在组项目
-            for gname, ginfo in (gc.GROUPS or {}).items():
-                if editor in ginfo.get("成员", []) and proj_id:
-                    group_pids[gname].add(proj_id)
 
-    # 组长覆盖全组项目（未参与项目只展示信息，参与剪辑=False）
-    leader_names = [
-        n for n in (gc.NAME_ORDER or [])
-        if gc.normalize_role(gc.ROLE_MAP.get(n)) == "剪辑组长"
-    ]
-    assigned_pairs = {(r["身份证姓名"], r["项目ID"]) for r in records}
-    for leader in leader_names:
-        for pid, proj in project_catalog.items():
-            if (leader, pid) in assigned_pairs:
+    # 组内有分集但组长本人未剪辑时仍展示项目，集数留空。
+    assigned_pairs = {(r["身份证姓名"], r["project_key"]) for r in records}
+    for leader, entries in ledger.items():
+        for entry in entries:
+            key = entry["name"]
+            if (leader, key) in assigned_pairs:
                 continue
             records.append({
                 "身份证姓名": leader,
                 "角色": "剪辑组长",
-                "项目ID": pid,
-                "项目类型": proj.get("项目类型") or gc.project_type_for(proj.get("AI项目名称")),
-                "AI项目名称": proj["AI项目名称"],
-                "开始日期": proj.get("开始日期"),
-                "结束日期": proj.get("结束日期"),
+                **project_catalog[key],
                 "完成明细": "",
                 "单项目数/集数": 0,
                 "原始集数": 0,
@@ -404,7 +381,7 @@ def _records_from_db(db, month, gc, year, dom_ids, dom_names):
                 "参与剪辑": False,
             })
 
-    return records, group_pids
+    return records, ledger
 
 
 def _compact_episodes(eps):
@@ -440,8 +417,12 @@ def build_report(month, output_dir=None, db=None, highlight_card_rule=False):
     except Exception:
         return {"ok": False, "error": "月份格式应为 YYYY-MM"}
 
+    # 插件模块会被复用，每次导出都重新读取团队称号、组别和单价。
+    from commission_service import DEFAULT_RULES, load_config
     gc = _plugin_module()
-    import pandas as pd
+    roles, rules, groups = load_config(db=db)
+    rules = {role: {**DEFAULT_RULES.get(role, {}), **rule} for role, rule in rules.items()}
+    gc.set_config({**gc.cfg, "人员角色": roles, "rules": rules, "小组": groups})
 
     # 统一口径：提成表直接以工作台 DB 分集为准，不再读项目文件。
     # （项目文件写回可能失败 → 残留旧分集，导致“工作台已改、提成表还按旧人算”）
@@ -452,12 +433,12 @@ def build_report(month, output_dir=None, db=None, highlight_card_rule=False):
     dom_ids, dom_names = _load_domestic_projects(db, month=month)
     resigned = _load_resigned_members(db)
 
-    records, group_pids = _records_from_db(db, month, gc, year, dom_ids, dom_names)
+    records, ledger = _records_from_db(db, month, gc, year, dom_ids, dom_names)
     if not records:
         return {"ok": False, "error": "DB 中未找到 %s 月的分集数据，请先在分集页确认" % month}
 
     # 追加用户手工补录的「自定义项目」（不在工作台的项目）。
-    # 这些只算个人集数/提成，不计入组长部数提成（项目ID 为空，天然不计入去重项目数）。
+    # 这些只算个人集数/提成，即使补录了项目ID也不计入组长部数提成。
     try:
         from commission_custom import load_custom_projects, append_custom_records
         _custom = load_custom_projects(month)
@@ -517,7 +498,7 @@ def build_report(month, output_dir=None, db=None, highlight_card_rule=False):
     if issues:
         logger.warning("提成表数据校验发现 %d 处问题", len(issues))
 
-    commission_data = gc.compute_commission(records, group_pids,
+    commission_data = gc.compute_commission(records, {}, leader_projects=ledger,
                                             resigned=resigned, month=month)
 
     opts = {
@@ -555,7 +536,7 @@ def build_report(month, output_dir=None, db=None, highlight_card_rule=False):
         logger.warning("调整组别列宽失败: %s", _we)
 
     people = [r for r in gc.NAME_ORDER if r in commission_data]
-    projects = len({r["项目ID"] for r in records if r.get("项目ID")})
+    projects = len({r["project_key"] for r in records if r.get("project_key")})
     subtotal = sum(cd.get("total_commission", 0) for cd in commission_data.values())
     return {
         "ok": True,

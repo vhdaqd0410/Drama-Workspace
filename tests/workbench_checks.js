@@ -79,4 +79,28 @@ console.log('PASS 模板换人、保留多段、补缺、移除、撤销、头�
   c.notifDismiss('overdue:A');await settle();today='2026-12-20';await c.loadNotifications();
   assert.equal(el.notifBadge.textContent,4);
   console.log('PASS 通知按待办条数计数，改期和跨天恢复提醒');
+
+  run(src('tabs'));
+  const project={name:'前段 & 合作',leader_partial_episodes:0};
+  const scope={...node(),removeAttribute(){}}, cached={...project};
+  c.projects=[cached]; c.allProjects={}; c.allSections=[];
+  const calls=[];
+  let done;
+  c.api=(method,url,data)=>new Promise(resolve=>{calls.push({method,url,data}); done=resolve;});
+  const change=c.saveLeaderScope(project,30,scope);
+  await c.exportCommissionReport();
+  await c.saveLeaderScope(project,40,scope);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,'/api/project/'+encodeURIComponent(project.name)+'/leader_scope');
+  assert.equal(calls[0].data.previous,0);
+  assert.equal(project.leader_partial_episodes,0);
+  done({ok:true});await change;
+  assert.equal(cached.leader_partial_episodes,30);
+  assert.match(c.leaderScopeButtons(project),/data-limit="30" aria-pressed="true"/);
+  const conflict=c.saveLeaderScope(project,0,scope);
+  assert.equal(calls[1].data.previous,30);
+  done({ok:false,message:'范围已变化'});await conflict;
+  assert.equal(project.leader_partial_episodes,30);
+  assert.equal(cached.leader_partial_episodes,30);
+  console.log('PASS 组奖范围保存中不重复提交或导出，保存成功同步卡片，冲突时保留原值');
 })().catch(e=>{console.error(e);process.exitCode=1});

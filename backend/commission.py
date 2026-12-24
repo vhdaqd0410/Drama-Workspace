@@ -195,6 +195,19 @@ def register_routes(app, db):
             logger.exception("保存提成规则失败: %s", e)
             return jsonify({"ok": False, "message": f"保存失败: {e}"}), 500
 
+    @app.route("/api/project/<path:project_name>/leader_scope", methods=["POST"])
+    def set_leader_scope(project_name):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(ok=False, message="缺少计奖范围"), 400
+        try:
+            db.set_leader_scope(project_name, data.get("previous"), data.get("leader_partial_episodes"))
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        except LookupError as exc:
+            return jsonify(ok=False, message=str(exc)), 409
+        return jsonify(ok=True, leader_partial_episodes=data["leader_partial_episodes"])
+
     @app.route("/api/commission/monthly", methods=["GET"])
     def commission_monthly():
         """提成/绩效全链路报表（功能1）：从分集数据(episode_plan)计算每人绩效+提成。
@@ -204,12 +217,14 @@ def register_routes(app, db):
         month = request.args.get("month", "") or datetime.now().strftime("%Y-%m")
         try:
             from features import aggregate_editor_workload
-            from commission_service import compute_commission_breakdown, compute_group_completed
-            workload = aggregate_editor_workload(db, month=month)
-            # 功能3：组长组奖按组内当月全部完成部数计（数据来自项目本月完成数）
-            group_completed = compute_group_completed(db, month=month)
+            from commission_service import compute_commission_breakdown, leader_project_ledger, load_config
+            projects = db.get_all_projects()
+            config = load_config(db=db)
+            workload = aggregate_editor_workload(db, month=month, projects=projects)
+            ledger = leader_project_ledger(projects, month, config[2], config[0])
+            group_completed = {name: len(items) for name, items in ledger.items()}
             rows, summary = compute_commission_breakdown(
-                workload, month, group_completed_count=group_completed, db=db)
+                workload, month, leader_ledger=ledger, db=db, config=config)
             return jsonify({
                 "ok": True, "month": month,
                 "rows": rows, "summary": summary,

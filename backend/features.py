@@ -239,7 +239,7 @@ def _log_audit(db, project_name, action, detail="", username=""):
         logger.warning("写入审计日志失败: %s", e)
 
 
-def aggregate_editor_workload(db, month=None):
+def aggregate_editor_workload(db, month=None, *, projects=None):
     """统一剪辑师工作量口径：从项目 episode_plan（分集详情）聚合每人集数。
     以当前 DB 分集详情为最终数据（用户在分集管理手动校准过的 {集号:剪辑师}）。
     month: 若指定 'YYYY-MM'，仅统计 project_month==month 的项目；否则统计全部。
@@ -250,7 +250,7 @@ def aggregate_editor_workload(db, month=None):
     import json as _json
     from collections import Counter as _Counter
     try:
-        projs = db.get_all_projects() or []
+        projs = projects if projects is not None else db.get_all_projects() or []
     except Exception:
         projs = []
     editor_workload = {}
