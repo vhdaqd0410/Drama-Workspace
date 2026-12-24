@@ -88,6 +88,11 @@ def test_download_matches_the_preview_after_manual_exclusion(roster):
     args = dict(excluded=excluded, version=data["version"])
     response = post(client, format="xlsx", **args)
     assert response.status_code == 200 and "attachment" in response.headers["Content-Disposition"]
+    # Waitress 的 WSGI 响应头只接受 Latin-1，中文名必须使用 RFC 5987 编码。
+    from urllib.parse import unquote
+    header = response.headers["Content-Disposition"]
+    assert header.isascii() and "filename*=UTF-8''" in header
+    assert "个人集数明细-2026-12.xlsx" in unquote(header)
     sheet = load_workbook(BytesIO(response.data)).active
     assert {name: eps for name, eps in sheet.values if type(eps) is int} == {"甲": 2, "丁": 2, "乙": 1}
     assert sum(v for _, v in sheet.values if type(v) is int) == data["total"]

@@ -1,11 +1,12 @@
 """按个人卡片口径生成临时名单。筛选不写入项目、补录或绩效数据。"""
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import re
 
-from flask import Response, jsonify, request
+from flask import jsonify, request, send_file
 
 from commission_service import compute_person_cards
 
@@ -121,9 +122,8 @@ def register_person_export(app, db):
             if desktop:
                 path = _save_desktop(filename, data)
                 return jsonify(ok=True, path=str(path), filename=path.name)
-            response = Response(data, mimetype=_TYPES[fmt])
-            response.headers.set("Content-Disposition", "attachment",
-                                 filename=("utf-8", "", filename))
+            response = send_file(BytesIO(data), mimetype=_TYPES[fmt], as_attachment=True,
+                                 download_name=filename, conditional=False)
             response.headers["Cache-Control"] = "no-store"
             return response
         except Exception as exc:
