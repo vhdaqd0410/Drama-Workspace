@@ -115,3 +115,111 @@ def test_reversible_flyout_motion_and_live_updates(monkeypatch):
     step(.13)
     tip.withdraw.assert_called_once()
     assert motion.job is None
+
+
+class _WindowEvent:
+    def __iadd__(self, fn):
+        self.call = fn
+        return self
+
+
+def _desktop_runtime(tmp_path):
+    """Run only the window owner, without starting Flask, the tray, or any NAS jobs."""
+    import threading
+    import traceback
+    gui = SimpleNamespace(windows=[], guilib=SimpleNamespace(BrowserView=SimpleNamespace(instances={})))
+    state = desktop("_run_desktop_windows", "_bind_main_close", "_forget_webviews",
+                    "_hide_window", "_show_window", "_on_fm_closed",
+                    threading=threading, traceback=traceback, APP_TITLE="offline", BASE_DIR=str(tmp_path),
+                    _window_ref=[None], _fm_window_ref=[None], _window_visible=[True],
+                    _exit_owner=[None], _desktop_wake=Mock(), _fmup=Mock(), _SERVER_PORT=0,
+                    _update_tray_label=Mock(), _set_app_icon=Mock())
+
+    # 若真实逻辑重复拉起窗口，测试也要迅速报错。
+    state["_desktop_wake"].wait.side_effect = [False, False, False]
+
+    def create_window(**params):
+        assert not gui.windows and not gui.guilib.BrowserView.instances
+        events = SimpleNamespace(closing=_WindowEvent(), before_show=_WindowEvent())
+        native = SimpleNamespace(FormClosing=_WindowEvent(), FormClosed=_WindowEvent())
+        window = SimpleNamespace(uid='master', native=native, events=events, hide=Mock(), params=params)
+        gui.windows.append(window)
+        gui.guilib.BrowserView.instances[window.uid] = native
+        return window
+
+    gui.create_window = create_window
+    return gui, state
+
+
+@pytest.mark.parametrize("phase", ["after_hide", "raised", "visible"])
+def test_unexpected_webview_return_reopens_only_the_window(tmp_path, phase):
+    gui, state = _desktop_runtime(tmp_path)
+    attempts = []
+
+    def simulate(**options):
+        win = state["_window_ref"][0]
+        win.events.before_show.call()
+        attempts.append((win, options))
+        if len(attempts) == 1:
+            assert not win.params["hidden"]
+            if phase == "after_hide":
+                assert win.events.closing.call() is False
+                win.hide.assert_called_once()
+                event = SimpleNamespace(CloseReason="UserClosing", Cancel=False)
+                win.native.FormClosing.call(win.native, event)
+                assert event.Cancel
+            if phase == "raised":
+                raise RuntimeError("GUI thread failed")
+            return
+        assert len(attempts) == 2
+        state["_exit_owner"][0] = object()  # controlled /api/quit or restart
+        assert win.events.closing.call() is True
+
+    gui.start = simulate
+    state["_run_desktop_windows"](gui, False)
+    assert len(attempts) == 2
+    assert attempts[1][0].params["hidden"] == (phase == "after_hide")
+    assert attempts[0][1] == attempts[1][1]
+    assert attempts[1][1]["storage_path"] == str(tmp_path / "data" / "webview_profile")
+    assert not attempts[1][1]["private_mode"]
+    assert gui.windows == [attempts[1][0]]
+
+
+def test_tray_error_does_not_approve_window_close(tmp_path):
+    gui, state = _desktop_runtime(tmp_path)
+    state["_update_tray_label"].side_effect = RuntimeError("menu unavailable")
+    calls = []
+
+    def simulate(**options):
+        win = state["_window_ref"][0]
+        calls.append(win)
+        calls.append(win.events.closing.call())
+        state["_exit_owner"][0] = object()
+
+    gui.start = simulate
+    state["_run_desktop_windows"](gui, False)
+    assert len(calls) == 2 and calls[1] is False and gui.windows == calls[:1]
+    calls[0].hide.assert_called_once()
+    assert not state["_window_visible"][0]
+
+
+def test_windows_end_session_does_not_reopen(tmp_path):
+    gui, state = _desktop_runtime(tmp_path)
+    calls = []
+
+    def simulate(**options):
+        win = state["_window_ref"][0]
+        calls.append(win)
+        if len(calls) > 1:
+            state["_exit_owner"][0] = object()
+            return
+        win.events.before_show.call()
+        assert win.events.closing.call() is False
+        event = SimpleNamespace(CloseReason="WindowsShutDown", Cancel=True)
+        win.native.FormClosing.call(win.native, event)
+        assert not event.Cancel
+        win.native.FormClosed.call(win.native, event)
+
+    gui.start = simulate
+    state["_run_desktop_windows"](gui, True)
+    assert len(calls) == 1

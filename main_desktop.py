@@ -148,6 +148,8 @@ except Exception as e:
 
 # ============ 全局引用 ============
 _window_ref = [None]
+_exit_owner = [None]  # 只有主动退出/重启线程可以结束整个工作台
+_desktop_wake = threading.Event()
 _flask_app = [None]
 _tray_ref = [None]
 
@@ -601,6 +603,8 @@ def _open_fm_window(url, title="分秒帧", project=""):
         print(f"[fm] 拒绝非分秒帧地址: {url}")
         return False, "只允许打开分秒帧网址"
 
+    if _exit_owner[0] is not None or getattr(_window_ref[0], "native", None) is None:
+        return False, "工作台窗口尚未就绪，请稍后再打开分秒帧"
     if project:
         _fm_project_ref[0] = project.strip()
 
@@ -796,6 +800,9 @@ def _show_window():
     """
     w = _window_ref[0]
     if w is None:
+        if _exit_owner[0] is None:
+            _window_visible[0] = True
+            _desktop_wake.set()
         return
     changed = not _window_visible[0]
     try:
@@ -814,7 +821,10 @@ def _show_window():
         print(f"[tray] show_window 异常: {e}")
     # 可见性真正变化时才刷新菜单文案（节流合并，避免频繁重建菜单句柄）
     if changed:
-        _update_tray_label()
+        try:
+            _update_tray_label()
+        except Exception as e:
+            print(f"[tray] 唤回后刷新菜单失败: {e}")
 
 
 def _hide_window():
@@ -896,6 +906,8 @@ def _do_quit_tray(icon=None, item=None):
 
 
 def _do_quit():
+    _exit_owner[0] = threading.current_thread()
+    _desktop_wake.set()
     time.sleep(0.2)
     try:
         w = _window_ref[0]
@@ -929,6 +941,8 @@ def _do_restart_tray(icon=None, item=None):
 
 def _do_restart():
     """后台执行：优雅关闭窗口后，用 pythonw 重新拉起 main_desktop.py。"""
+    _exit_owner[0] = threading.current_thread()
+    _desktop_wake.set()
     try:
         w = _window_ref[0]
         if w is not None:
@@ -4853,6 +4867,123 @@ def _run_server():
 # ============================================================
 # 主流程
 # ============================================================
+def _bind_main_close(window, session_end):
+    """仅主动退出或 Windows 结束会话才允许关闭主窗。菜单刷新失败也必须取消关闭。"""
+    def _on_closing():
+        if _exit_owner[0] is not None or window is not _window_ref[0]:
+            return True
+        try:
+            _hide_window()
+        except Exception:
+            print("[webview] 隐藏窗口时发生异常，仍保留主窗")
+            traceback.print_exc()
+        return False
+
+    def native_closing(sender, event):
+        reason = str(event.CloseReason)
+        if reason == "WindowsShutDown":
+            # WM_QUERYENDSESSION 仅是询问。真正结束会话以 FormClosed 为准。
+            event.Cancel = False
+        elif _exit_owner[0] is None and window is _window_ref[0]:
+            event.Cancel = True
+        print(f"[webview] FormClosing reason={reason} cancel={event.Cancel}")
+
+    def native_closed(sender, event):
+        reason = str(event.CloseReason)
+        if reason == "WindowsShutDown":
+            session_end.set()
+        print(f"[webview] FormClosed reason={reason}")
+
+    def before_show():
+        # WinForms 此时已完成自己的 FormClosing 绑定，主窗初始隐藏也会触发。
+        try:
+            form = window.native
+            form.FormClosing += native_closing
+            form.FormClosed += native_closed
+        except Exception:
+            print("[webview] 未挂接原生关闭事件，使用窗口关闭回调")
+            traceback.print_exc()
+
+    window.events.closing += _on_closing
+    window.events.before_show += before_show
+
+
+def _forget_webviews(webview):
+    """GUI 线程结束后，清掉失效的主从窗口引用，下一次才能创建 master。"""
+    _window_ref[0] = None
+    if _fm_window_ref[0] is not None:
+        _on_fm_closed()
+    # WM_QUIT 会绕过 FormClosed，pywebview 6.2 仍会保留已失效的 Form。
+    view = getattr(getattr(webview, "guilib", None), "BrowserView", None)
+    instances = getattr(view, "instances", {})
+    for stale in list(webview.windows):
+        if instances.get(stale.uid) is getattr(stale, "native", None):
+            instances.pop(stale.uid, None)
+        if stale in webview.windows:
+            webview.windows.remove(stale)
+
+
+def _run_desktop_windows(webview, start_hidden):
+    """仅重建意外丢失的 WebView，后台服务、质检/回传任务、托盘和互斥锁保持不变。"""
+    _window_visible[0] = not start_hidden
+    session_end = threading.Event()
+
+    def apply_icon(target):
+        time.sleep(2)
+        if _window_ref[0] is target and _exit_owner[0] is None:
+            _set_app_icon()
+
+    # WebView profile：必须持久化，否则分秒帧每次重启都要重新登录
+    # （pywebview 默认 private_mode=True，cookie/localStorage 全在内存里，退出即丢）
+    _profile_dir = os.path.join(BASE_DIR, "data", "webview_profile")
+    _private = True
+    try:
+        os.makedirs(_profile_dir, exist_ok=True)
+        _probe = os.path.join(_profile_dir, ".writetest")
+        with open(_probe, "w", encoding="utf-8") as _pf:
+            _pf.write("ok")
+        os.remove(_probe)
+        _private = False
+        print(f"[webview] 使用持久化 profile: {_profile_dir}")
+    except Exception as _pe:
+        print(f"[webview] profile 目录不可用，回退到私密模式: {_pe}")
+
+    retries = 0
+    while _exit_owner[0] is None:
+        _desktop_wake.clear()
+        opened = time.monotonic()
+        try:
+            window = webview.create_window(
+                title=APP_TITLE,
+                url=f"http://127.0.0.1:{_SERVER_PORT}/",
+                width=1400, height=900,
+                hidden=not _window_visible[0],
+                min_size=(1100, 700),
+                text_select=True,
+                resizable=True,
+            )
+            _window_ref[0] = window
+            _bind_main_close(window, session_end)
+            threading.Thread(target=apply_icon, args=(window,), daemon=True).start()
+            webview.start(gui="edgechromium", debug=False,
+                          private_mode=_private,
+                          storage_path=(None if _private else _profile_dir))
+        except Exception:
+            print("[webview] 窗口创建或消息循环异常")
+            traceback.print_exc()
+
+        if _exit_owner[0] is not None or session_end.is_set():
+            return
+        lived = time.monotonic() - opened
+        retries = 1 if lived >= 60 else retries + 1
+        delay = (0.4, 2, 10, 60)[min(retries - 1, 3)]
+        print(f"[webview] 主窗循环意外结束 uptime={lived:.1f}s visible={_window_visible[0]} "
+              f"pid={os.getpid()}，保留后台任务，{delay}s 后重建窗口（第 {retries} 次）")
+        _forget_webviews(webview)
+        # 多次启动失败时退避，允许托盘/热键立即重试；等待期间也可正常退出。
+        _desktop_wake.wait(delay)
+
+
 def _main():
     # 独立文件描述符保留到进程结束，避免 desktop.log 轮转后写入失效。
     try:
@@ -4945,25 +5076,6 @@ def _main():
     except Exception as e:
         print(f"[startup] 应用启动设置异常: {e}")
         start_hidden = False
-    _window_visible[0] = not start_hidden
-    window = webview.create_window(
-        title=APP_TITLE,
-        url=f"http://127.0.0.1:{_SERVER_PORT}/",
-        width=1400, height=900,
-        hidden=start_hidden,
-        min_size=(1100, 700),
-        text_select=True,
-        resizable=True,
-    )
-    _window_ref[0] = window
-
-    # 窗口标题栏/任务栏图标（Win32）：等窗口真正创建后再设
-    def _apply_window_icon():
-        import time as _t2
-        _t2.sleep(2.0)
-        _set_app_icon()
-    threading.Thread(target=_apply_window_icon, daemon=True).start()
-
     # 注册分秒帧上传完成后的提醒回调（托盘气泡）
     try:
         _fmup.set_done_callback(_fm_notify_upload_done)
@@ -4971,44 +5083,18 @@ def _main():
     except Exception as e:
         print(f"[fm] 上传完成提醒注册失败: {e}")
 
-    # 关闭按钮 → 隐藏到托盘而非退出
-    def _on_closing():
-        print("[webview] 用户关闭窗口 → 隐藏到托盘")
-        _hide_window()  # 内部按可见性变化触发节流菜单刷新
-        return False  # 取消默认关闭行为
-
-    try:
-        window.events.closing += _on_closing
-    except Exception:
-        pass
-
-    # WebView profile：必须持久化，否则分秒帧每次重启都要重新登录
-    # （pywebview 默认 private_mode=True，cookie/localStorage 全在内存里，退出即丢）
-    _profile_dir = os.path.join(BASE_DIR, "data", "webview_profile")
-    _private = True
-    try:
-        os.makedirs(_profile_dir, exist_ok=True)
-        _probe = os.path.join(_profile_dir, ".writetest")
-        with open(_probe, "w", encoding="utf-8") as _pf:
-            _pf.write("ok")
-        os.remove(_probe)
-        _private = False
-        print(f"[webview] 使用持久化 profile: {_profile_dir}")
-    except Exception as _pe:
-        print(f"[webview] profile 目录不可用，回退到私密模式: {_pe}")
-
-    try:
-        webview.start(gui="edgechromium", debug=False,
-                      private_mode=_private,
-                      storage_path=(None if _private else _profile_dir))
-    finally:
-        print("👋 WebView 主线程退出，清理中...")
-        if _mutex:
-            try:
-                ctypes.windll.kernel32.CloseHandle(_mutex)
-            except Exception:
-                pass
-        os._exit(0)
+    _run_desktop_windows(webview, start_hidden)
+    # w.destroy() 可以先于重启线程返回，必须给它留时间拉起新实例。
+    owner = _exit_owner[0]
+    if owner is not None:
+        owner.join(timeout=10)
+    print("[webview] 已请求退出或系统结束会话，清理中...")
+    if _mutex:
+        try:
+            ctypes.windll.kernel32.CloseHandle(_mutex)
+        except Exception:
+            pass
+    os._exit(0)
 
 
 if __name__ == "__main__":
