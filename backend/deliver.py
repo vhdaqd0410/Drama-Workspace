@@ -26,7 +26,7 @@ _SUBTITLE_EXT = {".srt", ".ass", ".ssa", ".vtt", ".smi", ".sub", ".ttml", ".sbv"
 
 # 只认完整的修改目录名，避免把同日的备份和其他交付资料带进回传列表。
 _REVISION_FOLDER = re.compile(
-    r"(?P<date>\d{4})(?:[ _-]*(?:第?(?P<round>[1-9][0-9]?|[一二三四五六七八九两]"
+    r"(?P<date>\d{4})(?:修改-(?P<legacy>[1-9][0-9]*)|[ _-]*(?:第?(?P<round>[1-9][0-9]*|[一二三四五六七八九两]"
     r"|[一二三四五六七八九]?十[一二三四五六七八九]?)次)?修改)?"
 )
 
@@ -41,6 +41,29 @@ def _revision_round(value):
     if not ten:
         return digits.index(left)
     return 10 * digits.index(left or "一") + digits.index(right or "零")
+
+
+def next_revision_folder_name(folders):
+    """按当天已有的最高轮次续建，兼容旧按钮生成的 MMDD修改-2。"""
+    today = datetime.now().strftime("%m%d")
+    latest = 0
+    for folder in folders:
+        if folder["date"] == today:
+            match = _REVISION_FOLDER.fullmatch(folder["name"])
+            if match:
+                latest = max(latest, _revision_round(match["round"] or match["legacy"]))
+    if not latest:
+        return today + "修改"
+    n = latest + 1
+    digits = "零一二三四五六七八九"
+    if n < 10:
+        label = digits[n]
+    elif n < 100:
+        tens, ones = divmod(n, 10)
+        label = (digits[tens] if tens > 1 else "") + "十" + (digits[ones] if ones else "")
+    else:
+        label = str(n)
+    return today + label + "次修改"
 
 
 def _episode_media(filename):
@@ -1841,13 +1864,15 @@ class DeliverMixin:
             pass
         return result
 
-    def _revision_folders(self, project_name, path_key):
-        """两端共享命名和排序规则。保留原名，按成片目录优先级去重。"""
+    def _revision_directories(self, project_name, path_key):
         base = (self.db.get_project(project_name) or {}).get(path_key)
-        if not base:
-            return []
+        return self._find_output_dirs(base, project_name) if base else []
+
+    @staticmethod
+    def _scan_revision_folders(directories, *, strict=False):
+        """两端共享命名和排序规则。保留原名，按成片目录优先级去重。"""
         by_name = {}
-        for directory in self._find_output_dirs(base, project_name):
+        for directory in directories:
             try:
                 with os.scandir(directory) as entries:
                     for entry in entries:
@@ -1856,17 +1881,47 @@ class DeliverMixin:
                         if not match or name in by_name or not entry.is_dir(follow_symlinks=False):
                             continue
                         date = match["date"]
-                        rank = (date, _revision_round(match["round"]), name.endswith("修改"), name)
+                        rank = (date, _revision_round(match["round"] or match["legacy"]), name.endswith("修改"), name)
                         by_name[name] = (rank, {"name": name, "path": entry.path, "date": date})
             except OSError:
+                if strict:
+                    raise
                 continue
         return [folder for _, folder in sorted(by_name.values(), reverse=True)]
 
     def list_all_revision_folders(self, project_name):
-        return self._revision_folders(project_name, "group_path")
+        return self._scan_revision_folders(self._revision_directories(project_name, "group_path"))
 
     def list_all_revision_folders_on_destination(self, project_name):
-        return self._revision_folders(project_name, "production_path")
+        return self._scan_revision_folders(self._revision_directories(project_name, "production_path"))
+
+    def create_today_revision_folder(self, project_name):
+        """仅供用户主动新建。切换状态仍使用幂等的 _create_revision_folder。"""
+        roots = self._revision_directories(project_name, "group_path")
+        if not roots:
+            raise ValueError("找不到组内成片目录，请先检查项目路径")
+        # 轮次以点击时实际可见的目录为准。并发占用同名时重新读取，禁止覆盖、嵌套或补建父目录。
+        for _ in range(8):
+            folders = self._scan_revision_folders(roots, strict=True)
+            name = next_revision_folder_name(folders)
+            path = os.path.join(roots[0], name)
+            target = path
+            try:
+                try:
+                    os.mkdir(target)
+                except PermissionError:
+                    target = self._to_unc(path)
+                    if target == path:
+                        raise
+                    os.mkdir(target)
+            except FileExistsError:
+                if not os.path.isdir(target):
+                    raise ValueError("同名文件已存在，未创建目录：" + name)
+                continue
+            if not os.path.isdir(target):
+                raise OSError("未能确认新目录，请刷新后检查：" + name)
+            return path
+        raise OSError("目录正在被其他人更新，请刷新后重试")
 
     def find_revision_folder(self, project_name):
         """同日优先选轮次较高的修改目录。"""

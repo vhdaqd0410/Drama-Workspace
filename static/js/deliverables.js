@@ -85,6 +85,7 @@ async function refreshDeliverablesList(autoReview=false){
         var resp = await api('GET', url);
         if(_deliverablesState.request!==request)return;
 
+        _deliverablesState.nextRevision = resp?.next_revision_folder || '';
         if(Array.isArray(resp)){
             _deliverablesState.files = resp;
             _deliverablesState.folders = [];
@@ -174,7 +175,7 @@ function renderDeliverablesModal(){
     var isRevising = curMode === 'revising';
     var title = isRevising ? '📝 修改文件夹' : '🎬 成片输出详情';
     var emptyText = isRevising
-      ? '📭 该项目还没有修改文件夹<br><span style="font-size:12px;color:#a1a1a6">请先设状态为「修改中」，或点下方按钮切成片模式</span>'
+      ? (_deliverablesState.subpath ? '当前修改文件夹里还没有文件' : '还没有修改文件夹，可以直接新建当天的第一轮修改')
       : '📭 组内NAS 01上映单集版 目录中暂时没有找到视频文件';
     var switchBtn = isRevising
       ? '<button class="btn btn-sm" style="background:#0071e3;color:#fff" onclick="switchDelivMode(\'' + jsq(name) + '\', \'editing\')">🎬 看成片</button>'
@@ -187,7 +188,9 @@ function renderDeliverablesModal(){
         + '<div style="font-size:15px;font-weight:600;margin-bottom:16px">' + title + '</div>'
         + '<div style="padding:40px;text-align:center;color:#86868b;border:2px dashed #e5e5ea;border-radius:12px">'
           + emptyText
-          + '<div style="margin-top:12px;display:flex;gap:8px;justify-content:center">'
+          + '<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center">'
+            + todayRevisionButton()
+            + (isRevising && _deliverablesState.subpath ? '<button class="btn btn-sm" onclick="navDelivTo(&quot;&quot;)">返回修改列表</button>' : '')
             + switchBtn
             + openSrcBtn
             + '<button class="btn btn-sm" onclick="editDelivOutputDir()">📁 修改成片目录</button>'
@@ -382,13 +385,13 @@ function renderDeliverablesModal(){
           }).join('');
           var selFolderCount = Object.values(selFolders).filter(Boolean).length;
           var headerHtml = folderSelectable
-            ? '<div style="display:flex;align-items:center;gap:8px;padding:8px 16px;background:#fafafa;border-bottom:1px solid #e5e5ea;font-size:12px">'
+            ? '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 16px;background:#fafafa;border-bottom:1px solid #e5e5ea;font-size:12px">'
                 + '<input type="checkbox" ' + (allFoldersSel?'checked':'') + ' onchange="toggleAllDelivFolders(this.checked)" style="width:14px;height:14px">'
                 + '<b>' + (_m === 'delivery' ? '全选交付文件夹' : '全选修改文件夹') + '</b>'
                 + '<span style="color:#86868b">已选文件夹 ' + selFolderCount + ' / ' + _deliverablesState.folders.length + '</span>'
                 + '<span style="flex:1"></span>'
                 + '<button class="btn btn-sm" onclick="delivNewFolder()" style="padding:2px 10px;font-size:11px" title="在当前位置新建文件夹（默认当天日期+修改）">📁 新建文件夹</button>'
-                + (_m === 'revising' ? '<button class="btn btn-sm" onclick="delivNewTodayRevFolder()" style="padding:2px 10px;font-size:11px;background:#fff3cd;color:#856404" title="一键新建当天日期的修改文件夹（如 0825修改）">📅 当日修改文件夹</button>' : '')
+                + todayRevisionButton()
                 + '<button class="btn btn-sm" onclick="delivUploadToFenmiaozhen()" style="padding:2px 10px;font-size:11px;background:#0071e3;color:#fff"' + (selFolderCount===0?' disabled':'') + ' title="打开分秒帧窗口并把选中文件夹路径复制到剪贴板，可直接拖拽或 Ctrl+V 上传">📤 上传到分秒帧</button>'
                 + '<button class="btn btn-sm btn-primary" onclick="deliverFolders()" style="padding:2px 10px;font-size:11px"' + (selFolderCount===0?' disabled':'') + '>⚡ ' + (_m === 'delivery' ? '回传到制作部' : '回传选中文件夹') + '</button>'
               + '</div>'
@@ -683,25 +686,48 @@ async function delivNewFolder(){
   }
 }
 
-// ===== 一键新建"当日修改文件夹"（直接确定，无需改输入框） =====
+const creatingRevision = new Set();
+
+function todayRevisionButton(){
+  const state = _deliverablesState;
+  if(state.mode !== 'revising' || state.subpath) return '';
+  const busy = creatingRevision.has(state.projectName);
+  const label = '＋ 新建' + (state.nextRevision ? ' ' + state.nextRevision : '当日修改文件夹');
+  return '<button type="button" class="btn btn-sm wb-new-revision" onclick="delivNewTodayRevFolder()"'
+    + ' title="按当天最高轮次继续新建，保留之前的修改文件夹"'
+    + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '正在创建…' : htm(label)) + '</button>';
+}
+
 async function delivNewTodayRevFolder(){
-  var name = _deliverablesState.projectName;
-  var mode = _deliverablesState.mode;
-  var subpath = _deliverablesState.subpath || '';
-  if(!name){ toast('缺少项目', 'warning'); return; }
-  var newName = _todayRevFolderName();
+  const state = _deliverablesState, name = state.projectName;
+  if(!name || state.mode !== 'revising' || state.subpath || creatingRevision.has(name)) return;
+  const atRoot = () => state.projectName === name && state.mode === 'revising' && !state.subpath && state.session;
+  creatingRevision.add(name);
+  const button = document.querySelector('#detailContent .wb-new-revision');
+  if(button){
+    button.disabled = true;
+    button.setAttribute('aria-busy','true');
+    button.textContent = '正在创建…';
+  }
+  let created = false;
   try{
-    var r = await api('POST', '/api/project/' + encodeURIComponent(name) + '/preview_folder', {
-      mode: mode, subpath: subpath, folder: '', action: 'mkdir', name: newName
+    const r = await api('POST', '/api/project/' + encodeURIComponent(name) + '/preview_folder', {
+      mode: 'revising', action: 'mkdir_revision'
     });
-    if(!r || !r.ok){
-      toast(r && r.message || '创建失败', 'error');
-      return;
-    }
-    toast('✅ 已创建当日修改文件夹: ' + r.path, 'success');
-    refreshDeliverablesList();
+    if(!r?.ok || !r.name) throw new Error(r?.message || '未能确认新目录，请刷新查看');
+    created = true;
+    toast('已创建 ' + r.name, 'success');
   }catch(e){
-    toast('❌ 创建失败: ' + e.message, 'error');
+    toast(e.message || '修改文件夹创建失败', 'error');
+  }finally{
+    creatingRevision.delete(name);
+    if(atRoot()){
+      if(created) await refreshDeliverablesList();
+      else {
+        const current = document.querySelector('#detailContent .wb-new-revision');
+        if(current) current.outerHTML = todayRevisionButton();
+      }
+    }
   }
 }
 

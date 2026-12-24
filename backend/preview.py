@@ -5,7 +5,7 @@ import re
 import logging
 from datetime import datetime
 from scan import _natural_key
-from deliver import _included, _episode_media, _version_media
+from deliver import _included, _episode_media, _version_media, next_revision_folder_name
 import episode_number
 
 logger = logging.getLogger(__name__)
@@ -129,6 +129,7 @@ class PreviewMixin:
 
             if not subpath:
                 folders = self.list_all_revision_folders(project_name)
+                result["next_revision_folder"] = next_revision_folder_name(folders)
                 for f in folders:
                     # path 保留相对名（用于点击进入导航），abs_path 为绝对路径
                     # （供前端的“打开/复制路径/新建文件夹”按钮解析）

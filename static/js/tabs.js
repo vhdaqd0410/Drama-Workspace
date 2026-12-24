@@ -232,16 +232,17 @@ async function showMonthView(page){
 
 function renderPersonCards(panel,data,month){
   const cards=data.cards||[], max=Math.max(0,...cards.map(c=>Number(c.annual_total)||0));
-  panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 按本月分集统计</span></div>
+  panel.innerHTML=`<div class="wb-tools wb-month-head"><h3>${escHtml(month)} · 个人工作量</h3><span class="wb-muted">${cards.length} 人 · 本月分集及自定义项目</span></div>
     <div class="person-grid">`+cards.map((c,i)=>{
-      const eps=Number(c.annual_total)||0;
+      const eps=Number(c.annual_total)||0, custom=Number(c.custom_episodes)||0;
+      const tag=custom ? `<span class="wb-custom-tag">含自定义 ${custom} 集</span>` : '';
       return `<article role="button" tabindex="0" aria-haspopup="dialog" class="wb-sheet wb-person-card" style="--i:${Math.min(i,7)}">
         <div class="wb-tools"><b>${escHtml(c.name)}</b>${_roleBadge(c.role)}</div>
-        <div class="wb-person-value"><strong>${eps}</strong> 集</div>
+        <div class="wb-person-value"><span><strong>${eps}</strong> 集</span>${tag}</div>
         <div class="wb-meter"><i style="width:${Math.max(0,eps/(max||1)*100)}%"></i></div>
-        <small class="wb-muted">${(c.details||[]).length} 个项目　查看分集明细 →</small>
+        <small class="wb-muted">${(c.details||[]).length} 条记录　查看分集明细 →</small>
       </article>`;
-    }).join('')+'</div>'+(cards.length?'':'<p class="wb-empty">本月暂无分集记录</p>');
+    }).join('')+'</div>'+(cards.length?'':'<p class="wb-empty">本月暂无分集或自定义项目</p>');
   panel.querySelectorAll('.wb-person-card').forEach((el,i)=>{
     el.onclick=()=>openPersonBreakdown(cards[i],month);
     el.onkeydown=e=>{
@@ -254,10 +255,17 @@ function openPersonBreakdown(card,month){
   const dlg=document.createElement('dialog');
   dlg.id='personBreakdown';
   dlg.setAttribute('aria-labelledby','personTitle');
-  const rows=[...(card.details||[])].sort((a,b)=>b.episodes.length-a.episodes.length);
+  const rows=card.details||[], total=Number(card.annual_total)||0, custom=Number(card.custom_episodes)||0;
+  const assigned=rows.filter(row=>!row.is_custom).sort((a,b)=>b.episodes.length-a.episodes.length);
+  const added=rows.filter(row=>row.is_custom);
   dlg.innerHTML='<button class="btn btn-sm" style="float:right">关闭</button>'+
-    '<h3 id="personTitle">'+escHtml(card.name)+' · 分集明细</h3><p>'+escHtml(month)+'　'+rows.length+' 个项目 · '+Number(card.annual_total)+' 集</p>'+
-    rows.map(row=>{
+    '<h3 id="personTitle">'+escHtml(card.name)+' · 分集明细</h3>'+
+    '<p>'+escHtml(month)+'　合计 '+total+' 集'+(custom?'　分集 '+(total-custom)+' 集 · 自定义 '+custom+' 集':'')+'</p>'+
+    added.map(row=>
+      '<section class="wb-custom-project"><span class="wb-custom-tag">自定义项目</span><b>'+escHtml(row.project)+'</b>'+
+      '<p>'+Number(row.count)+' 集'+(row.detail?'　·　'+escHtml(row.detail):'')+'</p></section>'
+    ).join('')+
+    assigned.map(row=>{
       const nums=row.episodes.filter(v=>/^\d+$/.test(v)).map(Number);
       const other=row.episodes.filter(v=>!/^\d+$/.test(v));
       const ranges=[FenjiCore.numbersToRanges(nums),...other].filter(Boolean).join('、');

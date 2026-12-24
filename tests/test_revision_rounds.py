@@ -83,3 +83,78 @@ def test_folder_batch_uses_same_destination_as_single_file(engine, versions):
     assert (dst / folder / "EP2.mp4").read_bytes() == b"second"
     assert (other / "EP1.mp4").read_bytes() == b"leave alone"
     assert not (other / "EP2.mp4").exists()
+
+
+@pytest.fixture
+def preview_client(engine, monkeypatch):
+    import app
+    import deliver
+    from datetime import datetime
+
+    class FixedDate(datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 12, 24)
+
+    monkeypatch.setattr(deliver, "datetime", FixedDate)
+    monkeypatch.setattr(app, "sync_engine", engine)
+    monkeypatch.setattr(app, "_API_SECRET", "unit")
+    client = app.app.test_client()
+    client.environ_base["HTTP_X_API_KEY"] = "unit"
+    return client
+
+
+def _new_today(client, **extra):
+    return client.post("/api/project/demo/preview_folder",
+                       json={"mode": "revising", "action": "mkdir_revision", **extra})
+
+
+def test_first_second_third_and_status_still_idempotent(engine, preview_client, tmp_path):
+    root = tmp_path / "demo" / "01上映单集版"
+    root.mkdir(parents=True)
+    engine.db.upsert_project("demo", "", str(root.parent))
+    (root / "1223第十次修改").mkdir()
+    for expected in ("1224修改", "1224二次修改", "1224三次修改"):
+        view = preview_client.get("/api/output_files/demo?mode=revising").get_json()
+        assert view["next_revision_folder"] == expected
+        created = _new_today(preview_client).get_json()
+        assert created["ok"] and created["name"] == expected
+        assert Path(created["path"]) == root / expected and (root / expected).is_dir()
+        assert engine.find_revision_folder("demo")[1] == expected
+    marker = root / "1224修改" / "EP1.mp4"
+    marker.write_bytes(b"preserve")
+    assert engine.set_custom_status("demo", "修改中")[0]
+    assert len(list(root.iterdir())) == 4 and marker.read_bytes() == b"preserve"
+
+
+def test_button_scans_again_and_handles_old_suffixes(versions, preview_client, engine):
+    src, dst = versions
+    assert engine.list_files_by_mode("demo", "revising")["next_revision_folder"] == "1224二次修改"
+    (src / "1224修改-2").mkdir()
+    assert engine.list_files_by_mode("demo", "revising")["next_revision_folder"] == "1224三次修改"
+    (src / "1224第9次修改").mkdir()
+    (src / "1224修改备份").mkdir()
+    for name in ("1224十次修改", "1224十一次修改"):
+        assert _new_today(preview_client).get_json()["name"] == name
+        assert (src / name).is_dir() and not (dst / name).exists()
+    assert (src / "1224修改" / "EP1.mp4").read_bytes() == b"first"
+
+
+def test_create_revision_rejects_other_locations_and_existing_file(versions, preview_client):
+    src, dst = versions
+    for extra in [{"mode": "delivery"}, {"subpath": "1224修改"}, {"folder": str(dst)}, {"name": "../elsewhere"}]:
+        assert _new_today(preview_client, **extra).status_code == 400
+    conflict = src / "1224二次修改"
+    conflict.write_bytes(b"not a directory")
+    assert not _new_today(preview_client).get_json()["ok"]
+    assert conflict.read_bytes() == b"not a directory"
+    assert not (src / "1224三次修改").exists()
+
+
+def test_simultaneous_requests_never_reuse_a_folder(versions, engine, preview_client):
+    from concurrent.futures import ThreadPoolExecutor
+    src, _ = versions
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(engine.create_today_revision_folder, ["demo", "demo"]))
+    assert {Path(p).name for p in paths} == {"1224二次修改", "1224三次修改"}
+    assert all(Path(p).parent == src and Path(p).is_dir() for p in paths)

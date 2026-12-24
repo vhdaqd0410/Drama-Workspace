@@ -289,23 +289,48 @@ def compute_group_completed(db, month=None, cfg_path=None):
     return {name: len(entries) for name, entries in ledger.items()}
 
 
+def _custom_card_rows(month):
+    """补录只有工作量和可选明细，不能从总集数推断实际集号。"""
+    from commission_custom import load_custom_projects
+
+    for person, rows in (load_custom_projects(month) or {}).items():
+        name = str(person or "").strip()
+        if not name or not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            project = row.get("name")
+            if not isinstance(project, str) or not project.strip():
+                continue
+            try:
+                count = int(str(row.get("episodes", "")).strip())
+            except ValueError:
+                continue
+            if count <= 0:
+                continue
+            detail = row.get("detail")
+            yield name, project.strip(), count, detail if isinstance(detail, str) else ""
+
+
 def compute_person_cards(db, year=None, cfg_path=None, month=None):
     """个人工作量卡片（功能2）：每人年度逐月集数 + 角色 + 汇总。
 
     db: 项目数据库
-    year: 如 '2026'；默认当前年。
+    year: 如 '2026'；未传时优先从所选月份取年份，否则用当前年。
     month: 如 '2026-10'；指定时只统计该月（月度报告页选中某月时）。
-    返回 {'year','month','cards':[{'name','role','annual_total','month_count',
+    返回 {'year','month','cards':[{'name','role','annual_total','custom_episodes','month_count',
            'best_month','best_eps','monthly':{'2026-01':n,...}}]}
     """
     from datetime import datetime
     from collections import defaultdict
-    if not year:
-        year = str(datetime.now().year)
-    if month and not month.startswith(year):
-        # month 可能是 '10' 或 '2026-10'
-        if len(str(month)) <= 2:
-            month = year + "-" + str(month).zfill(2)
+    if month:
+        month = str(month).strip()
+    if not year and month and len(month) == 7 and month[4] == "-":
+        year = month[:4]
+    year = str(year or datetime.now().year)
+    if month and len(month) <= 2:
+        month = year + "-" + month.zfill(2)
     roles, _rules, _groups = load_config(cfg_path, db=db)
     details = defaultdict(list)
     # 逐月集数
@@ -338,6 +363,18 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
         if month:
             for name, episodes in by_editor.items():
                 details[name].append({"project": p.get("name") or "未命名项目", "episodes": episodes})
+    # 固定提成项目同样算工作量。按原始记录逐条展示，同名补录不能合并或冲掉正常分集。
+    custom_episodes = defaultdict(int)
+    for number in range(1, 13):
+        pm = f"{year}-{number:02d}"
+        if month and pm != month:
+            continue
+        for name, project, count, detail in _custom_card_rows(pm):
+            monthly[name][pm] += count
+            custom_episodes[name] += count
+            if month:
+                details[name].append({"project": project, "is_custom": True,
+                                      "count": count, "detail": detail})
     # 汇总
     cards = []
     for name, by_month in monthly.items():
@@ -347,6 +384,7 @@ def compute_person_cards(db, year=None, cfg_path=None, month=None):
             "name": name,
             "role": _normalize_role(roles.get(name, "二卡剪辑")),
             "annual_total": total,
+            "custom_episodes": custom_episodes[name],
             "details": details[name],
             "month_count": len(by_month),
             "best_month": best_month,

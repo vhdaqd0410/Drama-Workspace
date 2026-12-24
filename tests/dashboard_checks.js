@@ -46,6 +46,52 @@ const sandbox=()=>{
    assert.equal(state.files[0].name,'new.mp4');
    assert.equal(Object.keys(state.selected).length+Object.keys(state.selectedFolders).length,0);
  });
+ await check("修改列表无目录也可一键续建，等待期间防重，切换项目不回刷",async()=>{
+   const c=sandbox();vm.runInContext(src('deliverables'),c);
+   const state=c._deliverablesState, box={};
+   Object.assign(state,{projectName:'A',mode:'revising',subpath:'',session:{},nextRevision:'1224修改'});
+   c.htm=c.jsq=String;c.$=()=>box;
+   c.renderDeliverablesModal();
+   assert.match(box.innerHTML,/新建 1224修改/);
+   let posted=0,finish;
+   c.api=async(method,url,data)=>{
+     assert.equal(method,'POST');assert.equal(data.action,'mkdir_revision');
+     posted++;return new Promise(done=>finish=done);
+   };
+   const prev=c.delivNewTodayRevFolder();
+   assert.match(c.todayRevisionButton(),/disabled/);
+   await c.delivNewTodayRevFolder();assert.equal(posted,1);
+   state.projectName='B';finish({ok:true,name:'1224修改'});await prev;
+   assert.equal(posted,1);state.projectName='A';
+   assert.doesNotMatch(c.todayRevisionButton(),/disabled/);
+   state.subpath='1224修改';assert.equal(c.todayRevisionButton(),'');
+   state.subpath='';c.renderDeliverablesModal=()=>{};
+   c.api=async method=>method==='POST'?{ok:true,name:'1224二次修改'}:
+     {folders:[{name:'1224二次修改'}],files:[],next_revision_folder:'1224三次修改'};
+   await c.delivNewTodayRevFolder();
+   assert.match(c.todayRevisionButton(),/新建 1224三次修改/);
+   assert.equal(state.folders[0].name,'1224二次修改');
+ });
+ await check("个人卡片点开保留正常集号和自定义数量，同名不合并，补录不生成假集号",async()=>{
+   const c=sandbox();c.setInterval=()=>0;vm.runInContext(src('tabs'),c);
+   const button={},dialog={setAttribute(){},querySelector(){return {}},showModal(){}};
+   c.escHtml=s=>String(s).replace(/</g,'&lt;');
+   c.FenjiCore={numbersToRanges:nums=>nums.join('、')};
+   c.document.body={append(){}};c.document.createElement=()=>dialog;
+   const panel={querySelectorAll:()=>[button]};
+   const card={name:'甲',role:'二卡剪辑',annual_total:7,custom_episodes:5,details:[
+     {project:'同名',episodes:['3','7']},
+     {project:'同名',is_custom:true,count:3,detail:'<说明>'},
+     {project:'补录',is_custom:true,count:2,detail:''}]};
+   c.renderPersonCards(panel,{cards:[card]},'2026-12');
+   assert.match(panel.innerHTML,/含自定义 5 集/);
+   button.onclick();
+   assert.match(dialog.innerHTML,/合计 7 集.*分集 2 集 · 自定义 5 集/);
+   assert.match(dialog.innerHTML,/3、7/);
+   assert.equal((dialog.innerHTML.match(/同名/g)||[]).length,2);
+   assert.match(dialog.innerHTML,/&lt;说明/);
+   assert.doesNotMatch(dialog.innerHTML,/1、2、3|<说明/);
+ });
  await check("同步轮询只查当前项目，失败时不跳到分集页",async()=>{
    const c=sandbox(),calls=[],queue=[];
    c.confirm=()=>true;c.WB={projectKey:x=>x};c.loadProjects=async()=>{};

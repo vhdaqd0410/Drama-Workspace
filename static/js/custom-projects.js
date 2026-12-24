@@ -189,11 +189,16 @@
   }
 
   function doSave() {
+    const month = S.month;
     api('POST', '/api/commission/custom_projects', { month: S.month, people: S.people })
       .then(function (d) {
         if (d && d.ok) {
           toast('✅ 已保存 ' + countAll() + ' 条自定义项目', 'success', 4000);
           close();
+          // 保存后重读当前月，避免卡片仍显示上一次补录的集数。
+          if (document.getElementById('reportMonth')?.value === month && typeof reportChangeMonth === 'function') {
+            reportChangeMonth();
+          }
         } else {
           toast((d && d.message) || '保存失败', 'error');
         }

@@ -1030,9 +1030,10 @@ def api_project_open_folder(project_name):
 @app.route("/api/project/<path:project_name>/preview_folder", methods=["POST"])
 def api_project_preview_folder(project_name):
     """预览界面文件夹操作。
-    body: { mode, subpath, folder, action: reveal|copy|mkdir, name? }
+    body: { mode, subpath, folder, action: reveal|copy|mkdir|mkdir_revision, name? }
     - reveal: 在资源管理器中打开该文件夹
     - copy: 返回该文件夹的绝对路径
+    - mkdir_revision: 在组内成片根目录续建当天的下一轮修改目录
     - mkdir: 在目标目录下新建文件夹（name 必填），返回新文件夹绝对路径
     """
     data = request.get_json(silent=True) or {}
@@ -1040,6 +1041,16 @@ def api_project_preview_folder(project_name):
     subpath = data.get("subpath") or ""
     folder = data.get("folder") or ""
     action = (data.get("action") or "copy").strip()
+    if action == "mkdir_revision":
+        if mode != "revising" or subpath or folder or data.get("name"):
+            return jsonify(ok=False, message="请从修改预览根目录新建当天修改文件夹"), 400
+        try:
+            path = sync_engine.create_today_revision_folder(project_name)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        except OSError as exc:
+            return jsonify(ok=False, message="新建修改文件夹失败：" + str(exc)), 500
+        return jsonify(ok=True, name=os.path.basename(path), path=path)
     try:
         abs_path = sync_engine.resolve_preview_folder(
             project_name, mode=mode, subpath=subpath, folder=folder
@@ -1065,7 +1076,6 @@ def api_project_preview_folder(project_name):
         if not new_name or new_name in (".", ".."):
             return jsonify({"ok": False, "message": "文件夹名称不合法"}), 400
         # 同名已存在时自动加 -2/-3 后缀（不覆盖原文件夹）
-        # 例如当日修改文件夹已存在 → 0825修改-2
         def _exists(p):
             return os.path.isdir(p) or os.path.isdir(sync_engine._to_unc(p))
         base_name = new_name

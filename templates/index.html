@@ -1474,7 +1474,12 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 .person-grid .wb-sk-row{display:grid;gap:20px}
 .wb-person-card{padding:18px 20px}
 .wb-person-card>.wb-tools{justify-content:space-between}
-.wb-person-value{font-size:13px;color:var(--text-sec);margin:14px 0 8px}
+.btn.wb-new-revision{white-space:nowrap;font-size:12px;padding:5px 10px;background:var(--wb-gold-bg,#fff3d5);color:var(--wb-gold,#805004);font-weight:600}
+.btn.wb-new-revision:hover:not(:disabled){box-shadow:inset 0 0 0 1px currentColor}
+.wb-custom-tag{display:inline-flex;align-items:center;white-space:nowrap;background:var(--wb-violet-bg,#f1ebff);color:var(--wb-violet,#6535b6);border-radius:7px;font-size:12px;font-weight:600;line-height:1.5;padding:3px 8px}
+#personBreakdown .wb-custom-tag{margin-right:8px}
+#personBreakdown .wb-custom-project p{color:var(--wb-violet,#6535b6)}
+.wb-person-value{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between;font-size:13px;color:var(--text-sec);margin:14px 0 8px}
 .wb-person-value strong{font-size:28px;color:var(--text);font-variant-numeric:tabular-nums}
 .wb-month-head{margin:14px 0}
 .leader-pay{margin-bottom:12px;overflow:hidden;font-size:13px}
@@ -2497,20 +2502,20 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/core.js?v=20261224range"></script>
 <script src="/static/js/project.js?v=20261224range"></script>
-<script src="/static/js/tabs.js?v=20261224range"></script>
+<script src="/static/js/tabs.js?v=20261224rounds"></script>
 <script src="/static/js/episode.js?v=20261224range"></script>
 <script src="/static/js/fenji-init.js?v=20261224range"></script>
 <script src="/static/js/fenji-assign.js?v=20261224range"></script>
 <script src="/static/js/qa.js?v=20261224range"></script>
 <script src="/static/js/team.js?v=20261223void"></script>
-<script src="/static/js/deliverables.js?v=20261224range"></script>
+<script src="/static/js/deliverables.js?v=20261224rounds"></script>
 <script src="/static/js/deliver-events.js?v=20261224range"></script>
 <script src="/static/js/deliver-batch.js?v=20261224range"></script>
 <script src="/static/js/preview.js?v=20260815m"></script>
 <script src="/static/js/fenmiaozhen.js?v=20261124fm"></script>
 <script src="/static/js/status-menu.js?v=20261125sm"></script>
 <script src="/static/js/delivery-template-picker.js?v=20261130dt"></script>
-<script src="/static/js/custom-projects.js?v=20261130cp"></script>
+<script src="/static/js/custom-projects.js?v=20261224rounds"></script>
 <script src="/static/js/command-palette.js?v=20261219work2"></script>
 <script src="/static/js/backup.js?v=20261219work2"></script>
 <script src="/static/js/thumbnail.js?v=20260816"></script>
