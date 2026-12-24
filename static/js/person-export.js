@@ -38,14 +38,14 @@
           <div class="pe-list" aria-label="勾选要排除的项目"></div>
         </section>
         <section class="pe-right">
-          <div class="pe-line"><b>名单预览</b><label><input type="checkbox" data-leader>单独列出组长</label></div>
+          <div class="pe-line"><b>名单预览</b><label><input type="checkbox" data-leader>列出组长并置顶</label></div>
           <div class="pe-total" aria-live="polite">正在核对集数…</div>
           <div class="pe-preview"></div>
         </section>
       </div>
       <footer><div class="pe-notice" role="status"></div><div class="pe-actions">
         <button data-format="xlsx" class="btn">导出 Excel</button>
-        <button data-format="png" class="btn">保存图片</button>
+        <button data-format="png" class="btn" title="保存后自动将图片放入剪贴板">保存并复制图片</button>
         <button data-format="copy" class="btn btn-primary">复制名单</button></div>
       </footer>`;
     const q=sel=>dlg.querySelector(sel), list=q('.pe-list'), preview=q('.pe-preview');
@@ -155,14 +155,25 @@
         if(local){
           const saved=await response.json();
           if(!saved?.ok)throw new Error(saved?.message||'保存失败');
-          notice('已保存到桌面 · '+saved.filename);
+          if(fmt==='png'){
+            notice(saved.copied?'已保存到桌面并复制图片，可直接粘贴':'图片已保存到桌面，未能复制到剪贴板', !saved.copied);
+          }else notice('已保存到桌面 · '+saved.filename);
         }else{
           const blob=await response.blob();
+          let copied=false;
+          if(fmt==='png' && window.isSecureContext && window.ClipboardItem && navigator.clipboard?.write){
+            try{
+              await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
+              copied=true;
+            }catch(_){ /* 浏览器拒绝剪贴板权限时仍允许下载 */ }
+          }
           const a=document.createElement('a');
           a.href=URL.createObjectURL(blob);a.download=`个人集数明细-${month}.${fmt}`;
           dlg.append(a);a.click();a.remove();
           setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-          notice('已发起下载 · '+a.download);
+          if(fmt==='png'){
+            notice(copied?'已下载并复制图片，可直接粘贴':'已发起下载，浏览器未能复制图片', !copied);
+          }else notice('已发起下载 · '+a.download);
         }
       }catch(e){notice(e.message,true);}
       finally{busy=false;button.textContent=original;toggle();}

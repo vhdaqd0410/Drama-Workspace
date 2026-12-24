@@ -2,15 +2,17 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import time
 
 from flask import jsonify, request, send_file
 
 from commission_service import compute_person_cards
 
-_ROLES = {"一卡剪辑": "卡前", "二卡剪辑": "卡后", "剪辑组长": "组长"}
+_ROLES = {"剪辑组长": "组长", "一卡剪辑": "卡前", "二卡剪辑": "卡后"}
 _TYPES = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "png": "image/png"}
 
@@ -91,6 +93,47 @@ def _save_desktop(filename, content):
     raise OSError("同名导出文件过多，请先整理桌面")
 
 
+def _put_image(clipboard, owner, png, dib):
+    """同时提供标准位图和 PNG。仅在打开时短暂重试，不重复清空剪贴板。"""
+    for attempt in range(5):
+        try:
+            clipboard.OpenClipboard(owner)
+            break
+        except Exception:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+    try:
+        clipboard.EmptyClipboard()
+        clipboard.SetClipboardData(clipboard.CF_DIB, dib)
+        try:
+            clipboard.SetClipboardData(clipboard.RegisterClipboardFormat("PNG"), png)
+        except Exception:
+            # 已提供通用位图，额外的 PNG 格式不影响粘贴。
+            logging.getLogger(__name__).debug("剪贴板仅写入位图", exc_info=True)
+    finally:
+        clipboard.CloseClipboard()
+
+
+def _copy_png(png):
+    """仅写入程序本次生成的图片，不接受来自请求的文件路径。"""
+    import win32clipboard
+    import win32con
+    import win32gui
+    from PIL import Image
+
+    # 在占用剪贴板前完成全部转换。CF_DIB 不含 BMP 的 14 字节文件头。
+    with Image.open(BytesIO(png)) as image, BytesIO() as bmp:
+        image.convert("RGB").save(bmp, format="BMP")
+        dib = bmp.getvalue()[14:]
+    # 导出由后台线程执行，创建本线程的消息窗口作为剪贴板所有者。
+    owner = win32gui.CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, win32con.HWND_MESSAGE, 0, 0, None)
+    try:
+        _put_image(win32clipboard, owner, png, dib)
+    finally:
+        win32gui.DestroyWindow(owner)
+
+
 def register_person_export(app, db):
     @app.post("/api/commission/person_cards/export")
     def person_cards_export():
@@ -121,7 +164,14 @@ def register_person_export(app, db):
             filename = f'个人集数明细-{result["month"]}.{fmt}'
             if desktop:
                 path = _save_desktop(filename, data)
-                return jsonify(ok=True, path=str(path), filename=path.name)
+                copied = False
+                if fmt == "png":
+                    try:
+                        _copy_png(data)
+                        copied = True
+                    except Exception:
+                        app.logger.warning("个人集数图片已保存，写入剪贴板失败", exc_info=True)
+                return jsonify(ok=True, path=str(path), filename=path.name, copied=copied)
             response = send_file(BytesIO(data), mimetype=_TYPES[fmt], as_attachment=True,
                                  download_name=filename, conditional=False)
             response.headers["Cache-Control"] = "no-store"

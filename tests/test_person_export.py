@@ -53,7 +53,7 @@ def test_default_filter_only_in_export_and_same_name_custom_project(roster):
     assert result["text"] == "卡前\n甲-3\n\n卡后\n乙-2"
     assert result["people"] == 2 and result["removed"] == 8
     result = post(client, excluded=[], include_leader=True).get_json()
-    assert result["text"] == "卡前\n甲-7\n丁-2\n\n卡后\n乙-4\n\n组长\n丙-2"
+    assert result["text"] == "组长\n丙-2\n\n卡前\n甲-7\n丁-2\n\n卡后\n乙-4"
     assert result["total"] == sum(c["annual_total"] for c in original["cards"])
     assert client.get("/api/commission/person_cards?month=" + MONTH).get_json() == original
 
@@ -114,3 +114,72 @@ def test_desktop_never_overwrites_a_file(roster, tmp_path, monkeypatch):
     assert result.get_json()["filename"] == previous.stem + " (2).xlsx"
     assert (desktop / result.get_json()["filename"]).read_bytes().startswith(b"PK")
     assert previous.read_bytes() == b"keep"
+
+
+def test_leader_is_first_in_preview_text_excel_and_image_data(roster, monkeypatch):
+    import person_sheet
+    client, _ = roster
+    view = post(client, include_leader=True).get_json()
+    assert [group["label"] for group in view["groups"]] == ["组长", "卡前", "卡后"]
+    assert view["text"].startswith("组长\n丙-1\n\n卡前\n")
+    opts = dict(include_leader=True, version=view["version"])
+    payload = post(client, format="xlsx", **opts).data
+    sheet = load_workbook(BytesIO(payload)).active
+    assert list(sheet.values)[1:3] == [("组长", None), ("丙", 1)]
+    captured = []
+    monkeypatch.setattr(person_sheet, "render_sheet",
+                        lambda month, groups, fmt: captured.append(groups) or b"test-png")
+    assert post(client, format="png", **opts).data == b"test-png"
+    assert captured == [view["groups"]]
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_desktop_png_clipboard_is_best_effort_and_never_remote(roster, tmp_path, monkeypatch, blocked):
+    import person_sheet
+    client, _ = roster
+    monkeypatch.setenv("DRAMA_DESKTOP", "1")
+    monkeypatch.setattr(person_export.Path, "home", lambda: tmp_path)
+    (tmp_path / "Desktop").mkdir()
+    attempts = []
+
+    def copy(data):
+        attempts.append(data)
+        if blocked:
+            raise PermissionError("clipboard busy")
+
+    monkeypatch.setattr(person_export, "_copy_png", copy)
+    monkeypatch.setattr(person_sheet, "render_sheet", lambda *args: b"rendered data")
+    opts = dict(version=post(client).get_json()["version"])
+    assert post(client, format="png", **opts).data == b"rendered data"
+    assert post(client, format="xlsx", desktop=True, **opts).status_code == 200
+    assert not attempts
+    saved = post(client, format="png", desktop=True, **opts).get_json()
+    assert saved["ok"] and saved["copied"] == (not blocked)
+    assert attempts == [b"rendered data"]
+    assert (tmp_path / "Desktop" / saved["filename"]).read_bytes() == attempts[0]
+
+
+def test_clipboard_retry_and_close_without_accessing_real_clipboard(monkeypatch):
+    from unittest.mock import Mock, call
+
+    monkeypatch.setattr(person_export.time, "sleep", lambda delay: None)
+    clip = Mock(CF_DIB=8)
+    clip.OpenClipboard.side_effect = [OSError("busy"), None]
+    clip.RegisterClipboardFormat.return_value = 99
+    person_export._put_image(clip, 123, b"png", b"dib")
+    assert clip.OpenClipboard.call_count == 2
+    clip.EmptyClipboard.assert_called_once()
+    assert clip.SetClipboardData.call_args_list == [call(8, b"dib"), call(99, b"png")]
+    clip.CloseClipboard.assert_called_once()
+
+    clip = Mock(CF_DIB=8)
+    clip.OpenClipboard.side_effect = OSError("busy")
+    with pytest.raises(OSError):
+        person_export._put_image(clip, 123, b"png", b"dib")
+    clip.EmptyClipboard.assert_not_called()
+    clip.CloseClipboard.assert_not_called()
+    clip.OpenClipboard.side_effect = None
+    clip.SetClipboardData.side_effect = OSError("write failed")
+    with pytest.raises(OSError):
+        person_export._put_image(clip, 123, b"png", b"dib")
+    clip.CloseClipboard.assert_called_once()
