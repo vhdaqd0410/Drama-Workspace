@@ -133,7 +133,7 @@ def _desktop_runtime(tmp_path):
                     threading=threading, traceback=traceback, APP_TITLE="offline", BASE_DIR=str(tmp_path),
                     _window_ref=[None], _fm_window_ref=[None], _window_visible=[True],
                     _exit_owner=[None], _desktop_wake=Mock(), _fmup=Mock(), _SERVER_PORT=0,
-                    _update_tray_label=Mock(), _set_app_icon=Mock())
+                    _update_tray_label=Mock(), desktop_recovery=Mock())
 
     # 若真实逻辑重复拉起窗口，测试也要迅速报错。
     state["_desktop_wake"].wait.side_effect = [False, False, False]
@@ -154,6 +154,9 @@ def _desktop_runtime(tmp_path):
 @pytest.mark.parametrize("phase", ["after_hide", "raised", "visible"])
 def test_unexpected_webview_return_reopens_only_the_window(tmp_path, phase):
     gui, state = _desktop_runtime(tmp_path)
+    icon = tmp_path / "static" / "img" / "app.ico"
+    icon.parent.mkdir(parents=True)
+    icon.touch()
     attempts = []
 
     def simulate(**options):
@@ -179,10 +182,30 @@ def test_unexpected_webview_return_reopens_only_the_window(tmp_path, phase):
     state["_run_desktop_windows"](gui, False)
     assert len(attempts) == 2
     assert attempts[1][0].params["hidden"] == (phase == "after_hide")
+    assert attempts[0][1]["icon"] == str(icon)
     assert attempts[0][1] == attempts[1][1]
     assert attempts[1][1]["storage_path"] == str(tmp_path / "data" / "webview_profile")
     assert not attempts[1][1]["private_mode"]
     assert gui.windows == [attempts[1][0]]
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_shortcut_activates_existing_instance(monkeypatch, online):
+    import http.client
+    conn, win32 = Mock(), Mock()
+    conn.getresponse.return_value.status = 200
+    if not online:
+        conn.request.side_effect = TimeoutError()
+    monkeypatch.setattr(http.client, "HTTPConnection", Mock(return_value=conn))
+    runtime = desktop("_activate_existing_window", _SERVER_PORT=8089,
+                      APP_TITLE="offline", ctypes=SimpleNamespace(windll=SimpleNamespace(user32=win32)))
+    runtime["_activate_existing_window"]()
+    conn.request.assert_called_once_with("POST", "/api/_self/focus")
+    conn.close.assert_called_once()
+    if online:
+        win32.FindWindowW.assert_not_called()
+    else:
+        win32.ShowWindow.assert_called_once_with(win32.FindWindowW.return_value, 9)
 
 
 def test_tray_error_does_not_approve_window_close(tmp_path):
@@ -223,3 +246,28 @@ def test_windows_end_session_does_not_reopen(tmp_path):
     gui.start = simulate
     state["_run_desktop_windows"](gui, True)
     assert len(calls) == 1
+    state["desktop_recovery"].disarm.assert_called_once_with()
+
+@pytest.mark.parametrize("mode", ["starting", "restarting", "still_busy"])
+def test_shortcut_cannot_steal_a_starting_instance(mode):
+    kernel = Mock()
+    kernel.CreateMutexW.return_value = 123
+    api = Mock()
+    api.WinDLL.return_value = kernel
+    api.get_last_error.return_value = 183
+    if mode == "restarting":
+        api.get_last_error.side_effect = [183, 0]
+    alive, show = Mock(return_value=False), Mock()
+    if mode == "starting":
+        alive.side_effect = [False, True]
+    runtime = desktop("_claim_desktop_instance", ctypes=api, _MUTEX_NAME="offline", _SERVER_PORT=0,
+                      _port_alive=alive, _activate_existing_window=show)
+    runtime["time"] = Mock()
+    handle = runtime["_claim_desktop_instance"]()
+    if mode == "restarting":
+        assert handle == 123
+        kernel.CloseHandle.assert_called_once_with(123)
+    else:
+        assert handle is None
+        assert kernel.CloseHandle.call_count == kernel.CreateMutexW.call_count
+    assert show.call_count == int(mode == "starting")

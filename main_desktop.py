@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(BASE_DIR, "backend"))
 
 # 统一版本号来源（backend/version.py）
 import version as _version
+from backend import desktop_recovery
 APP_TITLE = _version.APP_TITLE
 
 # 桌面版标记
@@ -103,7 +104,7 @@ else:
     print(f"=== 桌面版启动 (python DEBUG) ===", flush=True)
 
 
-# ============ 单例锁 + 僵尸锁自愈 ============
+# ============ 单例锁 + 快捷方式唤回 ============
 def _port_alive(port):
     import socket
     try:
@@ -115,6 +116,7 @@ def _port_alive(port):
     except Exception:
         return False
 
+
 _MUTEX_NAME = "DramaWorkspace.SingleInstance.Mutex"
 _SERVER_PORT = 8089
 
@@ -124,26 +126,54 @@ try:
 except Exception:
     pass
 
-_mutex = None
-try:
-    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, _MUTEX_NAME)
-    if _mutex and ctypes.windll.kernel32.GetLastError() == 183:
+
+def _activate_existing_window():
+    """桌面快捷方式优先让原实例自行恢复，保持托盘状态和窗口可见性同步。"""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", _SERVER_PORT, timeout=1.5)
+    try:
+        conn.request("POST", "/api/_self/focus")
+        # 已运行实例通过 _show_window 同时处理隐藏到托盘和最小化到任务栏。
+        if conn.getresponse().status == 200:
+            return
+    except (OSError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    hwnd = ctypes.windll.user32.FindWindowW(None, APP_TITLE)
+    if hwnd:
+        ctypes.windll.user32.ShowWindow(hwnd, 9)
+        ctypes.windll.user32.SetForegroundWindow(hwnd)
+
+
+def _claim_desktop_instance():
+    """仅新建互斥量的进程能启动后台。已有实例可能正在启动，端口尚未就绪。"""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    for _ in range(20):
+        ctypes.set_last_error(0)
+        handle = kernel.CreateMutexW(None, False, _MUTEX_NAME)
+        error = ctypes.get_last_error()
+        if not handle:
+            raise ctypes.WinError(error)
+        if error != 183:  # ERROR_ALREADY_EXISTS
+            return handle
+        # 不持有旧锁等端口。真正退出/重启后锁自动释放，下次可以正常新建。
+        kernel.CloseHandle(handle)
         if _port_alive(_SERVER_PORT):
-            print("⚠️  已有实例在运行，正在激活...")
-            try:
-                hwnd = ctypes.windll.user32.FindWindowW(None, APP_TITLE)
-                if hwnd:
-                    ctypes.windll.user32.ShowWindow(hwnd, 9)
-                    ctypes.windll.user32.SetForegroundWindow(hwnd)
-            except Exception:
-                pass
-            sys.exit(0)
-        else:
-            print("🔄 检测到僵尸锁，正在接管...")
-            ctypes.windll.kernel32.CloseHandle(_mutex)
-            _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, _MUTEX_NAME)
-except Exception as e:
-    print(f"⚠️  单例锁失败: {e}")
+            print("已有实例在运行，正在激活...")
+            _activate_existing_window()
+            return None
+        time.sleep(0.2)
+    print("已有实例仍在启动，跳过重复启动")
+    return None
+
+
+_mutex = _claim_desktop_instance()
+if not _mutex:
+    sys.exit(0)
 
 
 # ============ 全局引用 ============
@@ -907,6 +937,7 @@ def _do_quit_tray(icon=None, item=None):
 
 def _do_quit():
     _exit_owner[0] = threading.current_thread()
+    desktop_recovery.disarm()
     _desktop_wake.set()
     time.sleep(0.2)
     try:
@@ -919,7 +950,7 @@ def _do_quit():
     time.sleep(2)
     if _mutex:
         try:
-            ctypes.windll.kernel32.CloseHandle(_mutex)
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_mutex))
         except Exception:
             pass
     print("  → 退出进程")
@@ -942,6 +973,7 @@ def _do_restart_tray(icon=None, item=None):
 def _do_restart():
     """后台执行：优雅关闭窗口后，用 pythonw 重新拉起 main_desktop.py。"""
     _exit_owner[0] = threading.current_thread()
+    desktop_recovery.disarm()
     _desktop_wake.set()
     try:
         w = _window_ref[0]
@@ -970,7 +1002,7 @@ def _do_restart():
 
     if _mutex:
         try:
-            ctypes.windll.kernel32.CloseHandle(_mutex)
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_mutex))
         except Exception:
             pass
     os._exit(0)
@@ -1477,31 +1509,6 @@ def _trigger_global_search():
 # ============================================================
 # 托盘启动（daemon 线程，独立于 WebView 主线程）
 # ============================================================
-def _set_app_icon():
-    """把主窗口（标题栏 + 任务栏）的图标换成图标包里的 app.ico。"""
-    try:
-        import ctypes
-        ico = os.path.join(BASE_DIR, "static", "img", "app.ico")
-        if not os.path.isfile(ico):
-            print("[icon] 找不到 app.ico，跳过窗口图标")
-            return
-        user32 = ctypes.windll.user32
-        hwnd = user32.FindWindowW(None, APP_TITLE)
-        if not hwnd:
-            print("[icon] 未找到主窗口，跳过窗口图标")
-            return
-        IMAGE_ICON = 1
-        LR_LOADFROMFILE = 0x10
-        WM_SETICON = 0x80
-        for size, which in ((32, 1), (16, 0), (256, 1)):
-            h = user32.LoadImageW(None, ico, IMAGE_ICON, size, size, LR_LOADFROMFILE)
-            if h:
-                user32.SendMessageW(hwnd, WM_SETICON, which, h)
-        print("[icon] 窗口图标已设置")
-    except Exception as e:
-        print(f"[icon] 设置窗口图标失败: {e}")
-
-
 def _run_tray():
     try:
         import pystray
@@ -3853,15 +3860,15 @@ def _edit_watch_tick():
         return
 
     try:
-        rows = {p['name']: p for p in _se.db.get_all_projects() if p.get('custom_status') == '剪辑中'}
+        departments = _se.db.editing_project_departments()
     except Exception as e:
         print(f"[edit-watch] 查询剪辑中项目失败: {e}")
         return
 
     notified = _load_edit_notified()
-    changed = bool(notified.difference(rows))
-    notified.intersection_update(rows)
-    for nm in rows:
+    changed = bool(notified.difference(departments))
+    notified.intersection_update(departments)
+    for nm in departments:
         nm = str(nm or "")
         if not nm:
             continue
@@ -3885,7 +3892,7 @@ def _edit_watch_tick():
         changed = True
         print(f"[edit-watch] 剪辑完成: {nm} {cur}/{total}")
         try:
-            _record_and_notify_edit_complete(nm, total, cur, rows[nm].get("department"))
+            _record_and_notify_edit_complete(nm, total, cur, departments[nm])
         except Exception as e:
             print(f"[edit-watch] 通知失败: {e}")
         break          # 一次只处理一个，避免刷屏
@@ -4892,6 +4899,7 @@ def _bind_main_close(window, session_end):
         reason = str(event.CloseReason)
         if reason == "WindowsShutDown":
             session_end.set()
+            desktop_recovery.disarm()
         print(f"[webview] FormClosed reason={reason}")
 
     def before_show():
@@ -4928,10 +4936,8 @@ def _run_desktop_windows(webview, start_hidden):
     _window_visible[0] = not start_hidden
     session_end = threading.Event()
 
-    def apply_icon(target):
-        time.sleep(2)
-        if _window_ref[0] is target and _exit_owner[0] is None:
-            _set_app_icon()
+    # WinForms 必须从创建 Form 时就持有正确的 Icon，重建句柄时才不会退回 Python 图标。
+    icon_path = os.path.join(BASE_DIR, "static", "img", "app.ico")
 
     # WebView profile：必须持久化，否则分秒帧每次重启都要重新登录
     # （pywebview 默认 private_mode=True，cookie/localStorage 全在内存里，退出即丢）
@@ -4964,8 +4970,8 @@ def _run_desktop_windows(webview, start_hidden):
             )
             _window_ref[0] = window
             _bind_main_close(window, session_end)
-            threading.Thread(target=apply_icon, args=(window,), daemon=True).start()
             webview.start(gui="edgechromium", debug=False,
+                          icon=icon_path if os.path.isfile(icon_path) else None,
                           private_mode=_private,
                           storage_path=(None if _private else _profile_dir))
         except Exception:
@@ -4989,10 +4995,16 @@ def _main():
     try:
         import faulthandler
         fault_log = open(os.path.join(BASE_DIR, "desktop-fault.log"), "a", encoding="utf-8")
-        print(f"=== {datetime.now().isoformat()} pid={os.getpid()} ===", file=fault_log, flush=True)
+        print(f"=== {datetime.now().isoformat()} pid={os.getpid()} "
+              f"python={sys.version.split()[0]} dll={getattr(sys, 'dllhandle', 0):#x} ===",
+              file=fault_log, flush=True)
         faulthandler.enable(file=fault_log, all_threads=False)
     except (OSError, RuntimeError) as exc:
         print(f"[startup] 无法记录原生异常堆栈: {exc}")
+    if os.environ.pop("DRAMA_DESKTOP_RECOVERED", "") == "1":
+        print("[recovery] 上一实例发生访问冲突，已重新启动一次，不自动重做中断的任务")
+    else:
+        desktop_recovery.arm()
     import webview
 
     # 1. Flask daemon
@@ -5091,7 +5103,7 @@ def _main():
     print("[webview] 已请求退出或系统结束会话，清理中...")
     if _mutex:
         try:
-            ctypes.windll.kernel32.CloseHandle(_mutex)
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_mutex))
         except Exception:
             pass
     os._exit(0)

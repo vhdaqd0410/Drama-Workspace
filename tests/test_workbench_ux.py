@@ -91,31 +91,46 @@ def test_notice_center_reads_live_engine(engine, tmp_db, tmp_path, monkeypatch):
     assert [p['name'] for p in res['overdue']] == ['R']
 
 
-def test_edit_watcher_requires_all_episode_numbers():
+def test_edit_watcher_requires_all_episode_numbers(tmp_db):
     # 只加载检测函数，绝不启动真实桌面应用或创建气泡。
     from types import SimpleNamespace
     tree=ast.parse((ROOT/'main_desktop.py').read_text('utf-8-sig'))
     fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='_edit_watch_tick')
     source=ast.unparse(fn).replace('from backend.app import sync_engine as _se','pass')
-    rows=[dict(name='P',custom_status='剪辑中')]
+    for name, state in [('P','剪辑中'), ('Q','审核中'), ('R','已完成')]:
+        tmp_db.upsert_project(name,'','',department='二部')
+        tmp_db.update_project_status(name,custom_status=state)
+    checked,queries=[],[]
     status=dict(ok=True,total=3,current_count=3,missing=[2])
-    eng=SimpleNamespace(db=SimpleNamespace(get_all_projects=lambda: rows),get_episode_status=lambda name: status)
+    def check(name):
+        checked.append(name)
+        return status
+    eng=SimpleNamespace(db=tmp_db,get_episode_status=check)
     shown,seen=[],set()
     ns=dict(_se=eng, _load_edit_notified=lambda:seen, _save_edit_notified=lambda:None,
             _record_and_notify_edit_complete=lambda *args:shown.append(args))
     exec(source,ns)
     tick=ns['_edit_watch_tick']
-    tick()
+    conn=tmp_db._get_conn()
+    conn.set_trace_callback(queries.append)
+    try:
+        tick()
+    finally:
+        conn.set_trace_callback(None)
+    # 每两分钟执行一次，不加载历史项目或分集、素材等大字段。
+    reads=[' '.join(q.lower().split()) for q in queries if 'select' in q.lower()]
+    assert len(reads)==1 and 'where custom_status' in reads[0] and '*' not in reads[0]
+    assert checked==['P']
     assert not shown
     status.update(missing=[],pending_count=1)
     tick()
     assert not shown
     status.update(pending_count=0)
     tick(); tick()
-    assert len(shown)==1
-    rows[0]['custom_status']='审核中'
+    assert shown==[('P',3,3,'二部')]
+    tmp_db.update_project_status('P',custom_status='审核中')
     tick()
-    rows[0]['custom_status']='剪辑中'
+    tmp_db.update_project_status('P',custom_status='剪辑中')
     tick()
     assert len(shown)==2
 

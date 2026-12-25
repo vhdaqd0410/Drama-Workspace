@@ -529,6 +529,14 @@ class Database:
             ).fetchone()
             return dict(row) if row else None
 
+    def editing_project_departments(self):
+        """后台剪辑检测只关心在剪项目和通知所属部门。"""
+        with self.get_conn() as conn:
+            return dict(conn.execute(
+                "SELECT name, department FROM projects WHERE custom_status = ? ORDER BY created_at DESC",
+                ("剪辑中",),
+            ))
+
     def get_all_projects(self):
         with self.get_conn() as conn:
             rows = conn.execute(
