@@ -60,7 +60,7 @@ def register_routes(app, db, engine=None, qa_engine=None):
         if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
             return jsonify(ok=False, message="项目列表无效"), 400
         names = list(dict.fromkeys(names))
-        if status == "修改中" and names:
+        if names and (status == "修改中" or (engine is not None and status == "审核中")):
             if engine is None:
                 return jsonify(ok=False, message="建目录服务未就绪"), 503
             count, warnings = 0, []

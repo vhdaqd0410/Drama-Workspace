@@ -3,22 +3,6 @@
   const endpoint='/api/commission/person_cards/export';
   const desktop=()=>!!(window.__IS_DESKTOP__ && (window.pywebview || window.chrome?.webview));
 
-  async function copyList(text,dlg){
-    const bridge=window.pywebview?.api;
-    if(bridge?.copy_clipboard){
-      try{if((await bridge.copy_clipboard(text))?.ok)return;}catch(_){}
-    }
-    try{await navigator.clipboard.writeText(text);return;}catch(_){}
-    const field=document.createElement('textarea');
-    field.value=text;
-    field.style.cssText='position:fixed;left:-9999px';
-    dlg.append(field);
-    try{
-      field.select();
-      if(!document.execCommand('copy'))throw new Error('复制失败，请检查剪贴板权限');
-    }finally{field.remove();}
-  }
-
   window.openPersonExport=function(month){
     const previous=document.getElementById('personExport');
     if(previous?.open)return;
@@ -140,7 +124,7 @@
       button.textContent=fmt==='copy'?'复制中…':'生成中…';
       try{
         if(fmt==='copy'){
-          await copyList(data.text,dlg);
+          await window.WB.copyText(data.text,dlg);
           notice(`名单已复制 · ${data.people} 人，${data.total} 集`);
           return;
         }

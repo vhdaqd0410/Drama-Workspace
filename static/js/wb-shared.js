@@ -104,6 +104,22 @@
     setTimeout(function(){ t.style.opacity='0'; t.style.transition='all .3s'; setTimeout(function(){ t.remove(); },300); }, 3500);
   }
 
+  WB.copyText = async function(text,dlg){
+    const bridge=window.pywebview?.api;
+    if(bridge?.copy_clipboard){
+      try{if((await bridge.copy_clipboard(text))?.ok)return;}catch(_){}
+    }
+    try{await navigator.clipboard.writeText(text);return;}catch(_){}
+    const field=document.createElement('textarea');
+    field.value=text;
+    field.style.cssText='position:fixed;left:-9999px';
+    dlg.append(field);
+    try{
+      field.select();
+      if(!document.execCommand('copy'))throw new Error('复制失败，请检查剪贴板权限');
+    }finally{field.remove();}
+  };
+
   // 挂到命名空间
   WB.escHtml = escHtml;
   WB.htm = htm;

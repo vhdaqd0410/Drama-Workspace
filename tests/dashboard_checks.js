@@ -17,11 +17,84 @@ const sandbox=()=>{
    assert.notEqual(key('云归'),key('山河'));
    assert.notEqual(key('山'),key('_5c71_'));
  });
- await check("流程条与审核、修改、交付、质检状态一致",async()=>{
-   const c=sandbox(),s=src('core');
-   vm.runInContext(s.match(/const WF_STEPS=.*?;/)[0]+s.slice(s.indexOf('function getStepIndex'),s.indexOf('function qaBadgeHTML')),c);
-   for(const [status,label] of [['二审中','审核'],['修改中','修改'],['待交付','交付'],['待质检','质检'],['已完成','完成']])
-     assert.ok(c.workflowHTML(status).includes('wf-dot active">')&&c.workflowHTML(status).split('wf-dot active">')[1].split('</div></div>')[0].endsWith(label));
+ await check("流程筛选合并复审，区分制作部修改与质检修复，交付回传排在质检后",async()=>{
+   const c=sandbox();c.document.addEventListener=()=>{};
+   vm.runInContext(src('wb-shared'),c);vm.runInContext(src('workflow'),c);
+   const f=c.window.WB.flow;
+   for(const [custom_status,key] of [['二审中','审核中'],['修改中','修改中'],['待交付','待交付'],['待质检','@qa'],['已完成','已完成']])
+     assert.ok(f.matches({custom_status},key));
+   assert.equal(f.label({custom_status:'修改中',sync_progress:'质检未通过，自动流转到修改中'}),'质检待修复');
+   assert.ok(f.rank({custom_status:'交付中'})>f.rank({custom_status:'质检中'}));
+ });
+ await check("按阶段筛选时顺着卡片推进，组合筛选保留，质检待修复单列",async()=>{
+   const c=sandbox();c.document.addEventListener=()=>{};
+   vm.runInContext(src('wb-shared'),c);vm.runInContext(src('workflow'),c);
+   const f=c.window.WB.flow;
+   const p=custom_status=>({custom_status});
+   assert.equal(f.follow('审核中',p('二审中'),'修改中'),'修改中');
+   assert.equal(f.follow('修改中',p('修改中'),'审核中'),'审核中');
+   assert.equal(f.follow('待交付',p('待交付'),'待质检'),'@qa');
+   assert.equal(f.follow('@active',p('修改中'),'审核中'),'@active');
+   assert.equal(f.follow('分集中',p('修改中'),'审核中'),'分集中');
+   assert.equal(f.follow('审核中',p('审核中'),''),'');
+ });
+ await check("正在质检时不覆盖当前任务，快速切换只打开最后选择的项目",async()=>{
+   const c=sandbox(),opened=[];let resolveA;
+   c.qa2State={running:true};c.switchTab=()=>{};c.qa2SetDir=(dir)=>opened.push(dir);
+   c.api=async(_,url)=>url.endsWith('A')?new Promise(res=>resolveA=res):{ok:true,project_path:'B'};
+   await c.qaStartFor('B');assert.deepEqual(opened,[]);
+   c.qa2State.running=false;
+   const first=c.qaStartFor('A');await c.qaStartFor('B');
+   resolveA({ok:true,project_path:'A'});await first;
+   assert.deepEqual(opened,['B']);
+ });
+ await check("初版未交齐只能复制本次核对的缺集，按首集排序，导出中不催",async()=>{
+   const c=sandbox();c.document.addEventListener=()=>{};
+   vm.runInContext(src('wb-shared'),c);vm.runInContext(src('workflow'),c);
+   c.WB=c.window.WB;vm.runInContext(src('episode'),c);
+   const d={ok:true,total:9,missing:[1,2,4,5,6,7],editor_plan:{2:'乙',1:'甲',4:'甲',5:'甲',6:'甲'}};
+   assert.equal(c.initialMissingText('A',d),'《A》初版待交回\n甲　01, 04-06 集\n乙　02 集\n未分配　07 集');
+   assert.match(c.WB.flow.next(c.projects[0],d),/复制缺集/);
+   assert.doesNotMatch(c.WB.flow.next(c.projects[0],d),/送审|上传初版/);
+   for(const extra of [{pending_count:1},{ok:false},{unnamed:['预告']},{missing:[]}]){
+     assert.equal(c.initialMissingText('A',{...d,...extra}),'');
+   }
+ });
+ await check("慢盘分集同步只在原项目载入且仍在分集页时执行",async()=>{
+   for(const [name,active,ready,count] of [['A',true,true,1],['B',true,true,0],['A',false,true,0],['A',true,false,0]]){
+     const c=sandbox(),core=src('core');let finish, synced=0;
+     c._openFenjiCore=()=>new Promise(resolve=>finish=resolve);
+     c.$=id=>id==='fjProject'?{value:name}:{classList:{contains:()=>active}};
+     c.fjSyncToWorkbench=()=>synced++;
+     vm.runInContext(core.slice(core.indexOf('async function goFenjiSync'),core.indexOf('async function openInitialUpload')),c);
+     const request=c.goFenjiSync('A');
+     assert.equal(synced,0);finish(ready);await request;
+     assert.equal(synced,count);
+   }
+ });
+ await check("修改与交付只标初版，首次展开时生成分组，交付预览只有一个入口",async()=>{
+   const c=sandbox();c.document.addEventListener=()=>{};c.window.addEventListener=()=>{};
+   vm.runInContext(src('wb-shared'),c);
+   c.WB=c.window.WB;vm.runInContext(src('episode'),c);
+   const data={ok:true,total:3,present:[1,2,3],missing:[],current_count:3,editor_plan:{1:"顾",2:"齐",3:"齐"}};
+   c._episodeStatusCache.A=data;
+   const result=c.buildEpSummaryHtml(data,'A',null,'修改中');
+   assert.match(result.html,/初版 3\/3/);
+   assert.doesNotMatch(result.html,/全部输出完成|ep-person-grid/);
+   const node={style:{display:'none'},dataset:{epDetail:'A'}};
+   c.document.getElementById=()=>node;
+   c.toggleEpMissingDetail("test",null);
+   assert.match(node.innerHTML,/ep-person-grid/);
+   assert.match(node.innerHTML,/齐/);
+   assert.doesNotMatch(c.episodeActions('A','交付中'),/ep-delivery"/);
+   assert.match(c.episodeActions('A','已完成'),/ep-delivery"/);
+   assert.match(c.buildEpSummaryHtml({...data,missing:[2],present:[1,3],current_count:2,editor_plan:{2:'constructor'}},'A',null,'修改中').html,/初版缺 1/);
+ });
+ await check("待送审只保存阶段，不擅自启动回传或打开分秒帧",async()=>{
+   const c=sandbox();let n=0;
+   c.api=async()=>({ok:true});c.loadProjects=async()=>true;c.submitReview=()=>n++;
+   await c.updateStatus('A','待提交审核');
+   assert.equal(n,0);
  });
  await check("空进度、旧任务、失败或数量不足不能推进审核",async()=>{
    for(const task of [null,{batch_id:'old',status:'done',current:1,total:1},{batch_id:'new',status:'error'},{batch_id:'new',status:'done',current:0,total:1},{batch_id:'new',status:'done',current:1,total:1}]){
@@ -132,4 +205,25 @@ const sandbox=()=>{
  c.fetchEpisodeStatus=async()=>({ok:false,message:'离线'});c.updateCardEpisodeSummary=()=>{};
  await c.refreshProjectStatus("A");assert.ok(c.log.includes("error")&&!c.log.includes("success"),JSON.stringify(c.log))
  })
+ await check("审核下拉与快捷按钮只提示本轮链接，待交付快捷按钮保留模板选择",async()=>{
+ const c=sandbox(),opens=[],requests=[];
+ c.window.WB={fmReview:{open:(name,mode)=>opens.push([name,mode]),seed(){}}};
+ c.api=async(m,p,b)=>{if(m==='GET')return {ok:true,sections:[]};requests.push(b);return {ok:true,prompt_review:b.custom_status==='审核中'}};
+ c.getBadge=()=>({cls:'review'});c.refreshProjectStatus=()=>{};
+ await c.onStatusChange("A",{value:'审核中',getAttribute:()=>'剪辑中',setAttribute(){}});
+ await c.updateStatus("A","审核中");await c.updateStatus("A","修改中");
+ assert.deepEqual(opens,[["A","link"],["A","link"]]);
+ c.pickDeliveryTemplate=async()=>null;
+ assert.equal(await c.updateStatus("A","待交付"),false);assert.equal(requests.length,3);
+ c.pickDeliveryTemplate=async()=>"demo-tpl";await c.updateStatus("A","待交付");
+ assert.equal(requests.at(-1).delivery_template,"demo-tpl");
+ });
+ await check("紧凑响应按索引还原完整列表，制作部与组内顺序不变",async()=>{
+ const c=sandbox();let received;c.updateLightLists=()=>{};
+ c.window.WB={fmReview:{seed:x=>{received=x}}};
+ c.api=async()=>({ok:true,sections:[{key:'group_active',projects:[{name:'A'}]},{key:'prod',projects:[{name:'C'},{name:'B'}]}],
+ board_indices:{production:[2,1],group_all:[0],group_completed:[]},reviews:{A:{number:3}}});
+ assert.equal(await c.loadProjects(),true);assert.equal(c.allProjects.production.map(p=>p.name).join(','),'B,C');
+ assert.equal(c.allProjects.group_all[0].name,'A');assert.equal(received.A.number,3);
+ });
 })();

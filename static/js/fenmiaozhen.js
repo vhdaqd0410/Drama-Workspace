@@ -1,6 +1,6 @@
 // ===== 分秒帧板块（待办清单）=====
 // 业务口径（用户确定）：除二部以外的项目全部要传分秒帧。
-//   进行中（active_statuses）→ 列在最上面，未填链接的高亮提示补填。
+//   进行中（active_statuses）→ 列在最上面，未填上传地址的高亮提示补填。
 //   已完成 → 折叠区，默认收起。
 //
 // 为什么不用 iframe：实测 iframe 里点登录必定跳系统浏览器（跨域 iframe 的 window.open
@@ -24,16 +24,14 @@
 
   function el(id) { return document.getElementById(id); }
 
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
+  const esc = WB.escHtml;
+  const wrongAddress = '这里只允许分秒帧网址，请粘贴上传项目页。分享链接请在「本轮审阅」中填写';
 
   function isFmUrl(url) {
     try {
       var u = new URL(url);
-      return /(^|\.)mediatrack\.cn$/i.test(u.hostname);
+      return u.protocol === 'https:' && !u.username && !u.password && !u.port &&
+        /(^|\.)mediatrack\.cn$/i.test(u.hostname) && !/(^|[\/\\])reviews([\/\\]|$)/i.test(decodeURIComponent(u.pathname));
     } catch (e) { return false; }
   }
 
@@ -58,20 +56,25 @@
     return window._fmCfg || {};
   }
 
+  let loadSeq = 0;
   window.fmLoadList = async function () {
+    const seq = ++loadSeq;
     await ensureCfg();
+    if (seq !== loadSeq) return;
     var wrap = el('fmListWrap');
     if (wrap && !state.active.length && !state.completed.length) {
       wrap.innerHTML = '<div class="fm-empty">正在加载…</div>';
     }
     try {
       var d = await api('GET', '/api/fenmiaozhen/board');
+      if (seq !== loadSeq) return;
       if (!d || !d.ok) throw new Error((d && d.msg) || '接口返回失败');
       state.active = d.active || [];
       state.stale = d.stale || [];
       state.completed = d.completed || [];
       state.stats = d.stats || {};
     } catch (e) {
+      if (seq !== loadSeq) return;
       if (wrap) wrap.innerHTML = '<div class="fm-empty">加载失败: ' + esc(e.message) + '</div>';
       return;
     }
@@ -110,7 +113,7 @@
         if (b && b.cls) cls = b.cls;
       }
     } catch (e) {}
-    return '<span class="badge ' + cls + '">' + esc(s) + '</span>';
+    return '<span class="badge ' + cls + '">' + esc(WB.flow.label({custom_status:s})) + '</span>';
   }
 
   // 部门标签
@@ -137,12 +140,17 @@
     var acts = '';
     if (mode !== 'stale') {
       if (miss) {
-        acts = '<button class="btn btn-sm btn-primary" onclick="fmSetLink(' + nameArg + ')">填写链接</button>';
+        acts = '<button class="btn btn-sm btn-primary" onclick="fmSetLink(' + nameArg + ')">填写上传地址</button>';
       } else {
-        acts = '<button class="btn btn-sm btn-primary" onclick="fmOpenFor(' + nameArg + ')">⧉ 打开</button>'
-             + '<button class="btn btn-sm" onclick="fmSetLink(' + nameArg + ')">改</button>'
+        acts = '<button class="btn btn-sm btn-primary" onclick="fmOpenFor(' + nameArg + ')">上传项目页</button>'
+             + '<button class="btn btn-sm" onclick="fmSetLink(' + nameArg + ')">编辑</button>'
              + '<button class="btn btn-sm" onclick="fmRemoveLink(' + nameArg + ')">移除</button>';
       }
+    }
+
+    if (mode === 'active' && it.review_round) {
+      var title = '第' + it.review_round + '轮' + (it.custom_status === '修改中' ? '批注' : '审阅');
+      acts = '<button class="btn btn-sm" onclick="WB.fmReview.open(' + nameArg + ')">' + esc(title) + '</button>' + acts;
     }
 
     // 项目名可点击 → 回首页定位并高亮
@@ -184,7 +192,7 @@
     var s = state.stats || {};
     if (st) {
       st.textContent = '进行中 ' + (s.active || 0) + ' 个'
-        + (s.missing ? '（未填链接 ' + s.missing + ' 个）' : '')
+        + (s.missing ? '（未填上传地址 ' + s.missing + ' 个）' : '')
         + (s.stale ? ' · 目录失效 ' + s.stale + ' 个' : '')
         + ' · 已完成 ' + (s.completed || 0) + ' 个';
     }
@@ -195,23 +203,26 @@
     html += '<div class="fm-tools">'
       + '<label class="fm-chk"><input type="checkbox" id="fmOnlyMissing" '
       + (state.onlyMissing ? 'checked' : '')
-      + ' onchange="fmToggleOnlyMissing(this)"> 只看未填链接</label>'
-      + '<span class="fm-tools-tip">除二部以外的项目都要传分秒帧</span>'
+      + ' onchange="fmToggleOnlyMissing(this)"> 只看未填上传地址</label>'
+      + '<span class="fm-tools-tip">勾选后只筛选进行中的项目</span>'
       + '</div>';
 
-    // 进行中
-    html += '<div class="fm-sec-head">🟢 进行中（需传分秒帧）<span class="fm-sec-count">' + act.length + '</span></div>';
-    if (!act.length) {
-      html += '<div class="fm-empty-sm">'
-        + (state.active.length ? '没有匹配的项目' : '当前没有进行中的项目')
-        + '</div>';
-    } else {
-      act.forEach(function (it) { html += rowHtml(it, 'active'); });
+    const review = it => it.review_round || it.custom_status === '待提交审核';
+    const waiting = act.filter(review).sort((a, b) =>
+      Number(a.has_link)-Number(b.has_link) || WB.flow.rank(a)-WB.flow.rank(b));
+    const other = act.filter(it => !review(it));
+    const group = (title, items) => '<div class="fm-sec-head">' + title +
+      '<span class="fm-sec-count">' + items.length + '</span></div>' +
+      items.map(it => rowHtml(it, 'active')).join('');
+    html += group('送审与修改', waiting);
+    if (!waiting.length) {
+      html += '<div class="fm-empty-sm">' + (kw || state.onlyMissing ? '没有匹配的送审项目' : '当前没有待送审、审核或修改中的项目') + '</div>';
     }
+    if (other.length) html += group('其他进行中项目', other);
 
     // 目录失效（僵尸记录）：单独折叠，不进主清单
     var stale = (state.stale || []).filter(match);
-    var staleTotal = (state.stale || []).length;
+    var staleTotal = stale.length;
     if (staleTotal) {
       html += '<div class="fm-sec-head fm-sec-fold" onclick="fmToggleStale()">'
         + '<span class="fm-fold-arrow">' + (state.showStale ? '▼' : '▶') + '</span>'
@@ -257,15 +268,15 @@
   window.fmSetLink = async function (name) {
     var all = (state.active || []).concat(state.completed || [], state.stale || []);
     var cur = (all.filter(function (x) { return x.name === name; })[0] || {}).url || '';
-    var u = prompt('请输入「' + name + '」在分秒帧的审核链接：\n（打开分秒帧项目页后，复制地址栏网址）',
+    var u = prompt('请输入「' + name + '」在分秒帧的上传项目页地址：\n（打开分秒帧项目页后，复制地址栏网址）',
                    cur || 'https://app.mediatrack.cn/');
     if (!u) return;
     u = u.trim();
-    if (!isFmUrl(u)) { toast('只允许分秒帧网址（mediatrack.cn）', 'error'); return; }
+    if (!isFmUrl(u)) { toast(wrongAddress, 'error'); return; }
     try {
       var r = await api('POST', '/api/fenmiaozhen/link/' + encodeURIComponent(name), { url: u });
       if (r && r.ok) {
-        toast('✅ 链接已保存', 'success');
+        toast('已保存上传地址', 'success');
         window.fmLoadList();
       } else {
         toast((r && r.msg) || '保存失败', 'error');
@@ -274,7 +285,7 @@
   };
 
   window.fmRemoveLink = async function (name) {
-    if (!confirm('确认移除「' + name + '」的分秒帧链接？')) return;
+    if (!confirm('确认移除「' + name + '」的上传地址？本轮审阅记录将保留。')) return;
     try {
       var r = await api('DELETE', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
       if (r && r.ok) { toast('已移除', 'success'); window.fmLoadList(); }
@@ -322,13 +333,13 @@
     try {
       var d = await api('GET', '/api/fenmiaozhen/link/' + enc);
       if (d && d.ok && d.has_link) url = d.url;
-    } catch (e) {}
+    } catch (e) { toast(e.message, 'error'); return false; }
 
     if (!url) {
-      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的审核链接：', 'https://app.mediatrack.cn/');
+      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的上传项目页地址：', 'https://app.mediatrack.cn/');
       if (!entered) return false;
       entered = entered.trim();
-      if (!isFmUrl(entered)) { toast('只允许分秒帧网址', 'error'); return false; }
+      if (!isFmUrl(entered)) { toast(wrongAddress, 'error'); return false; }
       try {
         var saved = await api('POST', '/api/fenmiaozhen/link/' + enc, { url: entered });
         if (!(saved && saved.ok)) {
@@ -346,11 +357,10 @@
     state.projectName = name;
     if (typeof switchTab === 'function') switchTab('fenmiaozhen');
     window.fmOpenWindow(url, name);
-    setTimeout(window.fmLoadList, 800);
     return true;
   };
 
-  // 给其他模块用：确保某项目有分秒帧链接（状态改「审核中」时调用）
+  // 兼容旧调用方，只用于上传入口
   // 返回 true=已有链接，false=用户取消
   window.fmEnsureLink = async function (name) {
     await ensureCfg();
@@ -358,18 +368,18 @@
       var d = await api('GET', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
       if (d && d.ok && d.has_link) return true;
     } catch (e) {}
-    var entered = prompt('⚠️ 该项目要传分秒帧，但还没有分秒帧链接。\n\n'
-      + '请粘贴「' + name + '」在分秒帧的项目页网址：', 'https://app.mediatrack.cn/');
+    var entered = prompt('⚠️ 该项目要传分秒帧，但还没有上传地址。\n\n'
+      + '请粘贴「' + name + '」在分秒帧的上传项目页地址：', 'https://app.mediatrack.cn/');
     if (!entered) return false;
     entered = entered.trim();
     if (!isFmUrl(entered)) {
-      toast('只允许分秒帧网址（mediatrack.cn），链接未保存', 'error');
+      toast(wrongAddress, 'error');
       return false;
     }
     try {
       var r = await api('POST', '/api/fenmiaozhen/link/' + encodeURIComponent(name), { url: entered });
       if (r && r.ok) {
-        toast('✅ 分秒帧链接已保存', 'success');
+        toast('✅ 上传项目页已保存', 'success');
         return true;
       }
       toast((r && r.msg) || '保存失败', 'error');

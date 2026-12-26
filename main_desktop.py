@@ -13,6 +13,7 @@
 """
 
 import os, sys, time, threading, ctypes, traceback, re, json
+import subprocess
 from datetime import datetime
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -3237,9 +3238,50 @@ def _actions_for(title, path, project):
     return acts
 
 
+def _open_review_folder(project, path, upload):
+    """仅接受服务端已经按项目和轮次核准的目录。绝不发起上传。"""
+    if not os.path.isdir(path):
+        raise ValueError("本轮文件夹不可用，请检查组盘连接")
+    if not upload:
+        subprocess.Popen(["explorer", path])
+        return "已打开本轮修改文件夹"
+    import json
+    link = "https://app.mediatrack.cn/"
+    config = os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")
+    try:
+        with open(config, encoding="utf-8") as stream:
+            link = (json.load(stream).get(project) or "").strip() or link
+    except FileNotFoundError:
+        pass
+    except (OSError, AttributeError, ValueError):
+        raise ValueError("分秒帧项目页地址读取失败，请检查原上传链接")
+    ok, message = _open_fm_window(link, "分秒帧 - " + project, project)
+    if not ok:
+        raise ValueError(message or "分秒帧窗口未能打开")
+    copied = _set_clipboard(path)
+    subprocess.Popen(["explorer", path])
+    return "已打开分秒帧和修改文件夹" + ("，路径已复制" if copied else "，请拖入要上传的文件")
+
+
+def _review_bubble_action(project, path, upload):
+    try:
+        from backend.app import sync_engine
+        service = sync_engine.reviews
+        current = service.view(project)
+        if not current:
+            raise ValueError("项目已结束本轮修改")
+        service.open_folder(project, current["token"], upload, previous_path=path)
+    except (OSError, ValueError) as exc:
+        _bubble_popup("请检查本轮修改", str(exc), 5000, project=project)
+
+
 def _run_bubble_action(kind, path, project):
     """执行浮窗按钮动作。"""
     try:
+        if kind in ("review_open", "review_upload"):
+            threading.Thread(target=_review_bubble_action,
+                             args=(project, path, kind == "review_upload"), daemon=True).start()
+            return
         if kind == "copy":
             if path and os.path.isdir(path):
                 ok = _set_clipboard(path)
@@ -4839,7 +4881,8 @@ _server_ready = threading.Event()
 
 def _run_server():
     try:
-        from backend.app import create_app
+        from backend.app import create_app, sync_engine
+        sync_engine.reviews.open_hook = _open_review_folder
         app = create_app()
         _flask_app[0] = app
         _register_quit_api(app)

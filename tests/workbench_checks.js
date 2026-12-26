@@ -69,7 +69,7 @@ console.log('PASS 模板换人、保留多段、补缺、移除、撤销、头�
   assert.deepEqual(requests,['/api/fenji/export_excel']);assert.equal(resets,0);
   reply.target_saved='out.xlsx';requests.length=0;
   pending=c.fjSyncToWorkbench();await settle();await c.fjDoExport(true,true);await pending;
-  assert.deepEqual(requests,['/api/fenji/export_excel','/api/bulk/import_episodes','/api/project/A/custom_status']);
+  assert.deepEqual(requests,['/api/fenji/export_excel','/api/bulk/import_episodes']);
   assert.equal(resets,1);
   console.log('PASS 确认前不写盘，冲突、取消或目标未写入不提交，成功后仅重置一次');
   let date='2026-12-16',today='2026-12-19';
@@ -143,6 +143,7 @@ console.log('PASS 模板换人、保留多段、补缺、移除、撤销、头�
   assert.equal(out.body.previous_plan['40'],'乙');
   await c.syncAssign();
   const post=payloadCalls.find(t=>t.url==='/api/bulk/import_episodes');
+  assert.equal(post.body.start_editing,true);
   assert.equal(post.body.total_episodes,80);
   assert.equal(post.body.expected_scope,30);
   assert.equal(Object.keys(post.body.assign).length,30);

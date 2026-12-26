@@ -5,6 +5,8 @@
 // ---------- 全局状态 ----------
 var qa2State = {
     running: false,
+    starting: false,
+    lastResult: null,
     pollTimer: null,
     startTime: 0,
     layout: null,          // /api/qa/scan_dir 返回的 layout
@@ -25,6 +27,7 @@ var QA2_SUBREGION_KEY = 'qa_sub_regions_v2';
 
 // ---------- 初始化 ----------
 document.addEventListener('DOMContentLoaded', function () {
+    for(const id of ['qa2ProjectName','qa2Dir'])$(id)?.addEventListener('input',qa2UpdateButtons);
     qa2LoadPersisted();
     qa2RefreshRecentSelect();
     qa2UpdateButtons();
@@ -153,6 +156,11 @@ function qa2SetDir(dir, projectName) {
 var qa2ScanSeq=0;
 function qa2ScanDir(dir, projectName) {
     const scan=++qa2ScanSeq;
+    if (!qa2State.running && !qa2State.starting) {
+        qa2State.lastReportReady=false;
+        qa2State.lastResult=null;
+        qa2UpdateButtons();
+    }
     qa2State.layout=null;
     $('qa2CpFolder').innerHTML='';
     $('qa2FileLabel').textContent='正在核对文件…';
@@ -617,8 +625,17 @@ function qa2ConfirmSubRegion() {
 }
 
 // ---------- 按钮状态 ----------
+function qa2SameTarget() {
+    return !!qa2State.tmpProjectName && $('qa2ProjectName').value.trim()===qa2State.tmpProjectName &&
+        $('qa2Dir').value.trim()===qa2State.tmpProjectPath;
+}
+function qa2Passed(result) {
+    return !!(result && result.status==='done' && !result.is_running &&
+        Number(result.total)>0 && Number(result.done)===Number(result.total) &&
+        result.failed===0 && !result.results?.some(item=>item.status==='fail'));
+}
 function qa2UpdateButtons() {
-    var running = qa2State.running;
+    var running = qa2State.running || qa2State.starting;
     $('qa2StartBtn').style.display = running ? 'none' : '';
     $('qa2CancelBtn').style.display = running ? '' : 'none';
     $('qa2HtmlBtn').disabled = !qa2State.lastReportReady;
@@ -626,15 +643,20 @@ function qa2UpdateButtons() {
     // 通过/失败按钮：质检完成且有项目名时才显示
     var pfRow = $('qa2PassFailRow');
     if (pfRow) {
-        var show = qa2State.lastReportReady && !running && qa2State.tmpProjectName;
-        pfRow.style.display = show ? 'flex' : 'none';
+        const show = qa2State.lastReportReady && !running && qa2SameTarget();
+        const failed = show && Number(qa2State.lastResult?.failed)>0;
+        const passed = show && qa2Passed(qa2State.lastResult);
+        pfRow.style.display = passed || failed ? 'flex' : 'none';
+        $('qa2DeliverBtn').hidden=!passed;
+        $('qa2RecheckBtn').hidden=!failed;
+        $('qa2LocateBtn').hidden=!failed;
     }
 }
 
 // ---------- 开始检测 ----------
 // onlyFiles：可选。传了就只强制重检这些文件（其余集沿用上次 checkpoint 结果）
 function qa2Start(onlyFiles) {
-    if (qa2State.running) return;
+    if (qa2State.running || qa2State.starting) return;
     var dir = $('qa2Dir').value.trim();
     if (!dir) { toast('请先选择项目目录', 'warning'); return; }
     var projectName = $('qa2ProjectName').value.trim();
@@ -690,6 +712,8 @@ function qa2Start(onlyFiles) {
         opts.only_files = onlyFiles;
     }
 
+    qa2State.starting=true;
+    qa2State.lastResult=null;
     qa2State.tmpProjectName = projectName;
     qa2State.tmpProjectPath = dir;
     qa2State.lastReportReady = false;
@@ -711,12 +735,15 @@ function qa2Start(onlyFiles) {
 
     api('POST', '/api/project/' + encodeURIComponent(projectName) + '/qa_start', opts).then(function (resp) {
         if (!resp || !resp.ok) throw new Error((resp && resp.message) || '启动失败');
+        qa2State.starting=false;
         qa2State.running = true;
         qa2State.startTime = Date.now();
         qa2UpdateButtons();
         qa2Log('✓ 质检已启动，线程数=' + workers);
         qa2StartPolling();
     }).catch(function (e) {
+        qa2State.starting=false;
+        qa2UpdateButtons();
         qa2Log('✗ 启动失败: ' + e.message);
         toast('启动失败: ' + e.message, 'error');
     });
@@ -727,7 +754,7 @@ function qa2Start(onlyFiles) {
 // 做法：取上次结果里的 fail 项，只重检它们；其余集从 checkpoint 直接跳过，
 //       所以重检完的报告仍然是完整的（其他集保留上次结论）。
 function qa2RecheckFailed() {
-    if (qa2State.running) { toast('质检正在运行中', 'warning'); return; }
+    if (qa2State.running || qa2State.starting) { toast('质检正在运行中', 'warning'); return; }
     var projectName = $('qa2ProjectName').value.trim() || qa2State.tmpProjectName;
     if (!projectName) { toast('请先填写项目名称', 'warning'); return; }
 
@@ -745,6 +772,9 @@ function qa2RecheckFailed() {
             var msg = '将只重检这 ' + names.length + ' 个失败的集：\n'
                     + names.slice(0, 10).join('、') + (names.length > 10 ? ' …' : '')
                     + '\n\n其他集沿用上次结果。继续吗？';
+            if (!qa2SameTarget() || qa2State.tmpProjectName!==projectName || qa2State.running || qa2State.starting) {
+                toast('当前质检项目已变化，请重新核对','warning'); return;
+            }
             if (!confirm(msg)) return;
             qa2Start(names);
         })
@@ -806,6 +836,7 @@ function qa2PollOnce() {
         if (!running && wasRunning) {
             // 刚结束：自动刷新按钮、渲染最终结果、尝试打开报告
             qa2StopPolling();
+            qa2State.lastResult = s;
             qa2State.lastReportReady = s.status==='done' && !!(s.report_html || s.qa_result_file);
             qa2State._logIdx = 0;
             qa2UpdateButtons();
@@ -819,7 +850,7 @@ function qa2PollOnce() {
             // 自动在新标签打开 HTML 报告（如果存在）
             if (!window.__IS_DESKTOP__ && qa2State.lastReportReady && !document.hidden) {
                 setTimeout(function () {
-                    qa2ExportHtml(true);
+                    if (qa2State.lastResult===s && qa2State.lastReportReady) qa2ExportHtml(true);
                 }, 500);
             }
         }
@@ -845,7 +876,7 @@ function qa2PollOnce() {
             var warn = parseInt(s.warnings) || 0;
             var fail = parseInt(s.failed) || 0;
             var el = parseInt(s.elapsed) || Math.floor((Date.now() - qa2State.startTime) / 1000);
-            label = '✅ 检测完成  ' + passed + '通过, ' + warn + '警告, ' + fail + '失败  耗时' + el + 's';
+            label = (fail ? '有失败项，修复后重检  ' : '检测完成  ') + passed + '通过, ' + warn + '警告, ' + fail + '失败  耗时' + el + 's';
         } else if (s.status === 'cancelled') {
             label = '⚠ 任务已取消';
         } else if (s.status === 'error') {
@@ -1092,99 +1123,42 @@ function qa2ExportJson() {
 }
 
 // ---------- 质检通过 → 跳转交付回传 ----------
-function qa2PassToDelivery() {
-    var projectName = qa2State.tmpProjectName;
-    if (!projectName) { toast('项目名未知', 'warning'); return; }
-
-    toast('✅ 质检通过，正在跳转到交付回传...', 'info');
-    qa2Log('→ 跳转到交付回传界面（000交付模式）');
-
-    // 打开交付模态框，强制使用 delivery 模式（根目录 = 000交付 文件夹列表）
-    openDeliverablesModal(projectName, 'delivery');
-
-    // 等文件夹列表加载完成 → 自动触发整目录交付（或子文件夹全选回传）
-    var attempts = 0;
-    var maxAttempts = 30; // 最多等 6s
-    var autoTimer = setInterval(function () {
-        attempts++;
-        if (attempts > maxAttempts) {
-            clearInterval(autoTimer);
-            toast('⚠ 交付目录加载超时，请手动勾选回传', 'warning');
+async function qa2PassToDelivery() {
+    const projectName = qa2State.tmpProjectName;
+    const report = qa2State.lastResult;
+    const current=()=>qa2SameTarget() && qa2State.tmpProjectName===projectName &&
+        qa2State.lastResult===report && !qa2State.running && !qa2State.starting;
+    if(qa2State.openingDelivery)return;
+    if(!current() || !qa2Passed(report))return toast('请先确认当前项目的质检结果','warning');
+    qa2State.openingDelivery=true;
+    const button=$('qa2DeliverBtn');
+    button.disabled=true;
+    try {
+        const latest=await api('GET','/api/project/'+encodeURIComponent(projectName)+'/qa_status');
+        if(!current() || !qa2Passed(latest) || latest.episode_limit!==report.episode_limit ||
+            latest.qa_result_file!==report.qa_result_file || latest.report_html!==report.report_html ||
+            latest.total!==report.total) {
+            toast('质检记录已变化，请重新核对报告','warning');
             return;
         }
-        var folders = _deliverablesState.folders || [];
-        var subp = _deliverablesState.subpath || '';
-        if (_deliverablesState.mode === 'delivery' && folders.length > 0) {
-            clearInterval(autoTimer);
-            // 场景1：在根目录（subpath=""），通常只有 1 个虚拟文件夹 "000交付" → 直接触发整目录交付
-            // 场景2：已进入 "000交付" 内部 → 全选真实子文件夹（00成片、01字幕等）
-            if (!subp && folders.length === 1 && folders[0].name === folders[0].path) {
-                qa2Log('→ 检测到交付根目录（单文件夹: ' + folders[0].name + '），触发整目录交付');
-                _deliverablesState.selectedFolders = {};
-                _deliverablesState.selectedFolders[folders[0].name] = true;
-                renderDeliverablesModal();
-                setTimeout(function () { deliverFolders(); }, 300);
-            } else {
-                qa2AutoSelectAndDeliver(projectName);
-            }
+        const session=await openDeliverablesModal(projectName,'delivery');
+        const state=_deliverablesState;
+        if(!session || session!==state.session || !current() || state.projectName!==projectName ||
+           state.mode!=='delivery' || state.subpath || !state.folders?.length) return;
+        if(!state.deliveryCheck?.all_ok){
+            toast('交付目录尚未核对齐全，请在预览中确认版本和缺件','warning');
+            return;
         }
-    }, 200);
-}
-
-// 自动勾选全部交付文件夹并触发回传
-// 注意：本函数用于"已进入 000交付 内部"的场景（folders 是真实子文件夹：00成片、01字幕等）
-// 如果在根目录，请走 qa2PassToDelivery 中的整目录交付分支
-function qa2AutoSelectAndDeliver(projectName) {
-    var folders = _deliverablesState.folders || [];
-    if (folders.length === 0) {
-        toast('⚠ 交付目录为空，请手动操作', 'warning');
-        return;
-    }
-    // 双重保险：如果只有 1 个文件夹且名字/路径相同（说明是根目录虚拟文件夹），
-    // 也直接按整目录交付处理，避免进入子文件夹再全选
-    var subp = _deliverablesState.subpath || '';
-    if (!subp && folders.length === 1 && folders[0].name === folders[0].path) {
-        qa2Log('→ 修正：检测到根目录虚拟文件夹 ' + folders[0].name + '，按整目录交付处理');
-        _deliverablesState.selectedFolders = {};
-        _deliverablesState.selectedFolders[folders[0].name] = true;
+        state.selectedFolders=Object.fromEntries(state.folders.map(f=>[f.name,true]));
         renderDeliverablesModal();
-        toast('📦 整目录交付已启动（' + folders[0].name + '），请查看系统复制进度对话框', 'success');
-        setTimeout(function () { deliverFolders(); }, 300);
-        return;
+        // 仍由整目录回传入口展示最终确认，并由后端校验文件。
+        return await deliverFolders();
+    } catch(e) {
+        toast(e.message || '未能打开交付预览','error');
+    } finally {
+        button.disabled=false;
+        qa2State.openingDelivery=false;
     }
-    // 正常场景：全选真实子文件夹并触发批量回传
-    _deliverablesState.selectedFolders = {};
-    folders.forEach(function (f) { _deliverablesState.selectedFolders[f.name] = true; });
-    qa2Log('→ 已自动勾选 ' + folders.length + ' 个交付子文件夹: ' + folders.map(function (f) { return f.name; }).join(', '));
-    renderDeliverablesModal();
-
-    toast('📦 已自动勾选 ' + folders.length + ' 个文件夹，开始回传到制作部...', 'success');
-    // 直接触发文件夹回传
-    setTimeout(function () {
-        deliverFolders();
-    }, 400);
-}
-
-// ---------- 质检失败 → 设置项目状态为修改中 ----------
-function qa2FailToRevising() {
-    var projectName = qa2State.tmpProjectName;
-    if (!projectName) { toast('项目名未知', 'warning'); return; }
-    if (!confirm('确定将项目「' + projectName + '」标记为「修改中」并返回修改吗？')) return;
-
-    qa2Log('→ 设置项目状态为「修改中」');
-    api('POST', '/api/project/' + encodeURIComponent(projectName) + '/custom_status', {
-        custom_status: '修改中'
-    }).then(function (r) {
-        if (r && r.ok) {
-            toast('❌ 已标记为「修改中」，请通知剪辑师修改', 'warning');
-            // 刷新 dashboard
-            if (typeof renderDashboard === 'function') renderDashboard();
-        } else {
-            toast('标记失败: ' + ((r && r.message) || '未知错误'), 'error');
-        }
-    }).catch(function (e) {
-        toast('标记失败: ' + e.message, 'error');
-    });
 }
 
 // ---------- 旧版 API 兼容（保留，避免 dashboard 其它地方报错）----------

@@ -9,6 +9,7 @@ from scan import ScanMixin, _natural_key, find_dir_recursive, _quick_find_file
 from sync import SyncMixin
 from deliver import DeliverMixin
 from preview import PreviewMixin
+from fm_rounds import ReviewRounds
 
 logger = logging.getLogger("sync_engine")
 
@@ -17,6 +18,9 @@ class SyncEngine(ScanMixin, SyncMixin, DeliverMixin, PreviewMixin):
     def __init__(self, config, db):
         self.config = config
         self.db = db
+        self.reviews = ReviewRounds(self)
+        # 原位更新后先校验数据，主窗口首屏不触发额外的后台交付检测或缓存预热。
+        self._background_after = time.monotonic() + 90 if os.environ.get("DRAMA_CODE_UPDATE") == "1" else 0
         self.nas = config["nas"]
         self.sync_cfg = config.get("sync", {})
         self.output_dir_name = config.get("output_dir_name",

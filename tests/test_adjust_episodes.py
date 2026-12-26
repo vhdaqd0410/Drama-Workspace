@@ -200,3 +200,32 @@ def test_legacy_paste_cannot_shorten_project_or_drop_tail(ctx):
     db.set_episode_plan("P1", {"28": "保留"})
     assert client.post(endpoint, json=body).status_code == 409
     assert db.get_episode_plan("P1") == {"28": "保留"}
+
+
+@pytest.mark.parametrize("phase", ["", "待同步", "分集中", "剪辑中", "待提交审核", "审核中",
+                                    "二审中", "修改中", "待交付", "待质检", "质检中", "交付中", "已完成"])
+def test_sync_assignment_only_starts_editing_for_new_work(ctx, phase):
+    db = ctx["db"]
+    db.upsert_project("P1", "", "")
+    old_time = "2026-09-01 11:12:13"
+    db.update_project_status("P1", custom_status=phase, status_changed_at=old_time)
+    rv = ctx["client"].post("/api/bulk/import_episodes", json={
+        "project_name": "P1", "total_episodes": 3, "assign": {"1": "林", "2": "乔"}, "start_editing": True})
+    assert rv.status_code == 200 and rv.json["ok"]
+    row = db.get_project("P1")
+    assert db.get_episode_plan("P1") == {"1":"林","2":"乔"}
+    if phase in ("", "待同步", "分集中"):
+        assert row["custom_status"] == "剪辑中"
+        assert row["status_changed_at"] != old_time
+    else:
+        assert row["custom_status"] == phase
+        assert row["status_changed_at"] == old_time
+
+
+def test_plan_only_request_does_not_advance_status(ctx):
+    db = ctx["db"]
+    db.upsert_project("P1", "", "")
+    db.update_project_status("P1", custom_status="分集中")
+    rv = ctx["client"].post("/api/bulk/import_episodes", json={
+        "project_name": "P1", "total_episodes": 2, "assign": {"1": "林"}})
+    assert rv.json["ok"] and db.get_project("P1")["custom_status"] == "分集中"

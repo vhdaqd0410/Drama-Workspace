@@ -7,12 +7,14 @@ function toggleEpisodesPanel(projectName, btn){
   
   if (panel.classList.contains('open')) {
     panel.classList.remove('open');
-    btn.textContent = '📺 分集';
+    btn.textContent = '分集';
+    btn.setAttribute('aria-expanded','false');
     return;
   }
   
   panel.classList.add('open');
   btn.textContent = '收起';
+  btn.setAttribute('aria-expanded','true');
   const cached=window._episodeStatusCache?.[projectName];
   if(cached?.ok&&cached.total){panel.innerHTML=renderEpisodesGrid(projectName,cached);return;}
   

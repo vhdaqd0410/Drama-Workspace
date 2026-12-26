@@ -9,6 +9,7 @@
 """
 import os
 import re
+import unicodedata
 
 # 集号识别优先级（索引越小越优先）：
 #   EP12 / EP_12 / EP-12 / ep12        → 显式 EP 前缀
@@ -79,3 +80,38 @@ def qa_matches_scope(project, run):
     """旧版报告没有范围字段，只能作为整剧报告使用。"""
     summary = run.get('summary_json') or {}
     return isinstance(summary, dict) and (summary.get('episode_limit') or 0) == scope_limit(project)
+
+
+# 审阅/修改对账必须唯一命中。保留原有成片、质检和交付的宽松解析口径。
+REVIEW_VIDEO = re.compile(r"\.\s*(?:mp4|mov|mkv|avi|wmv|webm|m4v|flv|mxf|mpg|mpeg|ts|3gp)$", re.I)
+_REVIEW_LABEL = re.compile(
+    r"第\s*([0-9]{1,3})\s*[集话]|(?<![a-z])(?:s[0-9]{1,3}[\s._-]*e|ep(?:isode)?|e)"
+    r"[\s._-]*([0-9]{1,3})(?![0-9])|(?<![0-9])([0-9]{1,3})\s*[集话]", re.I)
+_RANGE_GLUE = r"\s*[-~到至、–—+,/]\s*"
+
+
+def review_episode(filename):
+    """对分秒帧文件和本轮修改文件应用相同的严格规则，合集或版本号交给人核对。"""
+    if not filename or len(filename) > 1024:
+        return None
+    name = REVIEW_VIDEO.sub("", unicodedata.normalize("NFKC", filename.strip())).strip()
+    labels = list(_REVIEW_LABEL.finditer(name))
+    if labels:
+        match = labels[0]
+        if (len(labels) > 1
+                or re.match(_RANGE_GLUE + r"[0-9]{1,3}(?![0-9])", name[match.end():])
+                or re.search(r"(?<![0-9])[0-9]{1,3}" + _RANGE_GLUE + "$", name[:match.start()])):
+            return None
+        return int(next(s for s in match.groups() if s)) or None
+    if re.fullmatch("[0-9]{1,3}", name):
+        return int(name) or None
+    first = re.match(r"^([0-9]{1,3})(?=[\s._\-、【(《\u4e00-\u9fff])", name)
+    last = re.search(r"[\s._-]([0-9]{1,3})$", name)
+    if bool(first) == bool(last):
+        return None
+    if first and re.match(r"^[0-9]{1,3}(?:[\s._、~–—到至+-]+[0-9]|[年月日版分秒])", name):
+        return None
+    if last and re.search(r"(?:[0-9]|版本|修订|版|(?<![a-z])v(?:er(?:sion)?)?)[\s._-]+[0-9]{1,3}$", name, re.I):
+        return None
+    value = int((first or last)[1])
+    return value if value not in (0, 720, 480, 360) else None

@@ -3,7 +3,7 @@
 
 用户需求（2026-11）：
   待交付 → 复制/打开「组内NAS 交付路径」
-  审核中 → 打开分秒帧窗口、修改分秒帧链接（非二部）
+  审核中 → 打开上传项目页、修改上传项目页及本轮审阅（非二部）
   修改中 → 列出所有修改目录，可复制/打开
   总则：每个状态给出该阶段真正关心的目录，而不是笼统一个“项目根”。
 
@@ -115,8 +115,9 @@ class StatusMenuUiTests(unittest.TestCase):
         """审核类状态且有权限的部门，要出现分秒帧动作。"""
         src = read("static/js/status-menu.js")
         seg = src[src.find("function render"):][:1200]
-        self.assertIn("打开分秒帧窗口", seg, "审核中缺分秒帧入口")
-        self.assertIn("修改分秒帧链接", seg, "审核中缺改链接入口")
+        self.assertIn("打开上传项目页", seg, "审核中缺分秒帧入口")
+        self.assertIn("本轮审阅", seg, "缺少本轮审阅链接和批注入口")
+        self.assertIn("修改上传项目页", seg, "审核中缺改链接入口")
         self.assertIn("审", seg, "未按状态判断")
 
     def test_dept2_excluded(self):

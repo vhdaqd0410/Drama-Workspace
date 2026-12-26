@@ -115,7 +115,9 @@ class BoardUiTests(unittest.TestCase):
         src = read("static/js/fenmiaozhen.js")
         self.assertIn("is-miss", src, "未填链接行没有左侧色条")
         self.assertIn("未填", src, "缺少未填链接标记")
-        self.assertIn("填写链接", src, "缺少补填入口")
+        self.assertIn("填写上传地址", src, "缺少上传地址补填入口")
+        self.assertIn("it.review_round", src, "本轮审核缺少独立入口")
+        self.assertNotIn("的审核链接", src, "旧上传入口不应提示用户填审核链接")
 
     def test_rows_use_left_color_bar(self):
         """已配置/未配置用左侧色条 + 胶囊区分，比只靠小徒标明显。"""
@@ -178,7 +180,9 @@ class StatusChangePromptTests(unittest.TestCase):
         i = src.find("async function onStatusChange")
         self.assertGreater(i, 0)
         seg = src[i:i + 3600]
-        self.assertIn("fmEnsureLink", seg, "状态改为审核时未提示补链接")
+        self.assertIn("r.prompt_review", seg, "送审后按本轮提示填审阅链接")
+        self.assertIn("fmReview?.open(name, 'link')", seg)
+        self.assertNotIn("fmEnsureLink(", seg, "不能把审阅链接保存到上传项目页")
         self.assertIn("'审'", seg, "未覆盖二审/三审等状态")
 
     def test_skip_submit_state(self):

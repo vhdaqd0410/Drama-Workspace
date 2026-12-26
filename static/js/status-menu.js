@@ -20,13 +20,11 @@
     busy: false
   };
 
-  function esc(s) {
-    return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
+  const esc = WB.escHtml;
+  let lookup = 0;
 
   function closeMenu() {
+    lookup++;
     if (state.el && state.el.parentNode) state.el.parentNode.removeChild(state.el);
     state.el = null;
   }
@@ -96,13 +94,16 @@
     var html = '';
     html += '<div class="st-menu-head">'
       + '<div class="st-menu-title">' + esc(state.name) + '</div>'
-      + '<div class="st-menu-sub">' + esc(state.status || '未设置') + ' · 右键菜单</div>'
+      + '<div class="st-menu-sub">' + esc(state.label) + ' · 右键菜单</div>'
       + '</div>';
 
-    // 审核类状态且非二部 → 分秒帧动作
-    if (state.status && state.status.indexOf('审') >= 0 && !isDept2()) {
-      html += '<div class="st-menu-act" onclick="statusMenuFmOpen()">🔗 打开分秒帧窗口</div>'
-            + '<div class="st-menu-act" onclick="statusMenuFmLink()">✎ 修改分秒帧链接</div>';
+    if (['审核中','待提交审核','修改中'].includes(state.stage) && !isDept2()) {
+      if (state.stage !== '待提交审核') {
+        html += '<div class="st-menu-act" onclick="statusMenuReview()">'
+             + (state.stage === '修改中' ? '查看本轮批注与缺件' : '编辑本轮审阅链接') + '</div>';
+      }
+      html += '<div class="st-menu-act" onclick="statusMenuFmOpen()">打开上传项目页</div>'
+            + '<div class="st-menu-act" onclick="statusMenuFmLink()">修改上传项目页</div>';
     }
 
     if (!state.sections.length) {
@@ -161,19 +162,23 @@
     ev.stopPropagation();
     var status = (selEl && selEl.value) || '';
     var p = findProject(name);
+    const request = ++lookup;
+    const project = {...p, custom_status: status};
+    state.stage = WB.flow.stage(project);
+    state.label = WB.flow.label(project);
     state.name = name;
     state.status = status;
-    state.dept = (p && p.department) || '';
+    state.dept = project.source_department || project.department || '';
     state.sections = [];
 
     var el = ensureEl();
     el.innerHTML = '<div class="st-menu-head"><div class="st-menu-title">' + esc(name)
-      + '</div><div class="st-menu-sub">' + esc(status || '未设置') + ' · 正在读取目录…</div></div>';
+      + '</div><div class="st-menu-sub">' + esc(state.label) + ' · 正在读取目录…</div></div>';
     position(el, ev.clientX, ev.clientY);
 
     api('POST', '/api/project/' + encodeURIComponent(name) + '/state_paths',
         { status: status }).then(function (d) {
-      if (state.name !== name) return;    // 期间切到别的项目了
+      if (request !== lookup || !state.el) return;    // 期间切到别的项目了
       if (!d || !d.ok) {
         state.sections = [];
         toast((d && d.msg) || '读取目录失败', 'error');
@@ -181,9 +186,12 @@
         state.sections = d.sections || [];
       }
       render();
+      position(el, ev.clientX, ev.clientY);
     }).catch(function (e) {
+      if (request !== lookup || !state.el) return;
       state.sections = [];
       render();
+      position(el, ev.clientX, ev.clientY);
       toast('读取目录失败: ' + e.message, 'error');
     });
     return false;
@@ -204,6 +212,12 @@
     closeMenu();
   };
 
+  window.statusMenuReview = function () {
+    const name = state.name;
+    closeMenu();
+    WB.fmReview.open(name);
+  };
+
   window.statusMenuFmOpen = function () {
     var name = state.name;
     closeMenu();
@@ -214,12 +228,7 @@
   window.statusMenuFmLink = function () {
     var name = state.name;
     closeMenu();
-    if (typeof fmSetLink === 'function') {
-      // 板块清单没加载时 state 里没有条目，fmSetLink 会用空当前值，仍可输入
-      fmSetLink(name);
-    } else {
-      toast('分秒帧功能不可用', 'warning');
-    }
+    editFenmiaozhenLink(name);
   };
 
   // 关闭时机

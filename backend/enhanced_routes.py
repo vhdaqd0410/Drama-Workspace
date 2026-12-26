@@ -8,6 +8,7 @@ import yaml as _y
 import logging as _logging
 from flask import request, jsonify, send_file, send_from_directory, abort
 from utils import scan_dir
+from fm_store import UploadLinks, UploadStorageError, is_upload_url
 import episode_number
 from fenji_exporter import _replace_workbook, export_from_template, export_upsert, backup_template, list_templates as _list_templates
 
@@ -1298,8 +1299,12 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     return jsonify(ok=False, message=f'第 {ep} 集重复或未填写人员'), 400
                 clean[ep] = person.strip()
             assign = clean
+            start_editing = body.get("start_editing") is True
+            if start_editing and not project:
+                raise LookupError("项目已移除，请重新选择后再同步")
+            check = start_editing or "expected_scope" in body or episode_number.scope_limit(project)
             updated = db.replace_episode_assignment(
-                project_name, assign, total, previous=project if "expected_scope" in body or episode_number.scope_limit(project) else None)
+                project_name, assign, total, previous=project if check else None, start_editing=start_editing)
         except ValueError as e:
             return jsonify(ok=False, message=str(e)), 400
         except LookupError as e:
@@ -1358,17 +1363,11 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         'data', 'fenmiaozhen_links.json'
     )
 
-    def _fm_load_links():
-        try:
-            with open(_FM_LINKS_FILE, 'r', encoding='utf-8') as _f:
-                return _j.load(_f)
-        except (FileNotFoundError, Exception):
-            return {}
+    uploads = UploadLinks(_FM_LINKS_FILE)
 
-    def _fm_save_links(data):
-        _os.makedirs(_os.path.dirname(_FM_LINKS_FILE), exist_ok=True)
-        with open(_FM_LINKS_FILE, 'w', encoding='utf-8') as _f:
-            _j.dump(data, _f, ensure_ascii=False, indent=2)
+    @app.errorhandler(UploadStorageError)
+    def fm_storage_error(error):
+        return jsonify(ok=False, msg=str(error), message=str(error)), 409
 
     @app.route('/api/fenmiaozhen/config', methods=['GET'])
     def fenmiaozhen_config():
@@ -1418,12 +1417,13 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         用户口径：除二部以外的项目全部要传分秒帧。
         默认只看「进行中」的项目（按 active_statuses 判定），已完成单独放折叠区。
         """
-        links = _fm_load_links()
+        links = uploads.load()
         excl, active_statuses = _fm_policy()
 
         try:
-            from backend.app import sync_engine as _se
-            all_projects = _se.db.get_all_projects() or []
+            all_projects = db.review_board_projects()
+            reviews = getattr(sync_engine, 'reviews', None)
+            cards = reviews.cards() if reviews else {}
         except Exception as _e:
             return jsonify(ok=False, msg='读取项目失败: %s' % _e), 500
 
@@ -1438,12 +1438,15 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             if any(k and k in dept for k in excl):
                 continue
             status = (p.get('custom_status') or '').strip()
+            if status == '修改中' and reviews and not reviews.active(p):
+                continue
             name = p.get('name') or ''
             url = links.get(name, '') or ''
             _path_map[name] = [x for x in ((p.get('production_path') or '').strip(),
                                            (p.get('group_path') or '').strip()) if x]
             item = {
                 'name': name,
+                'review_round': cards.get(name, {}).get('number', 0),
                 'department': dept,
                 'custom_status': status,
                 'has_link': bool(url),
@@ -1505,37 +1508,31 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
     @app.route('/api/fenmiaozhen/links', methods=['GET'])
     def fenmiaozhen_all_links():
         """一次返回全部项目的分秒帧链接（板块清单用，避免 N 次请求）。"""
-        links = _fm_load_links()
+        links = uploads.load()
         items = [{"name": k, "url": v} for k, v in links.items() if v]
         items.sort(key=lambda x: x["name"])
         return jsonify(ok=True, count=len(items), items=items)
 
     @app.route('/api/fenmiaozhen/link/<path:name>', methods=['GET'])
     def fenmiaozhen_get_link(name):
-        links = _fm_load_links()
+        links = uploads.load()
         url = links.get(name, '')
         return jsonify(ok=True, url=url, has_link=bool(url))
 
     @app.route('/api/fenmiaozhen/link/<path:name>', methods=['DELETE'])
     def fenmiaozhen_delete_link(name):
-        links = _fm_load_links()
-        if name in links:
-            links.pop(name, None)
-            _fm_save_links(links)
+        uploads.update(name, None)
         return jsonify(ok=True)
 
     @app.route('/api/fenmiaozhen/link/<path:name>', methods=['POST'])
     def fenmiaozhen_save_link(name):
-        try:
-            body = request.get_json(force=True, silent=True) or {}
-            url = (body.get('url') or '').strip()
-        except Exception:
-            url = ''
-        if not url:
-            return jsonify(ok=False, msg='链接不能为空'), 400
-        links = _fm_load_links()
-        links[name] = url
-        _fm_save_links(links)
+        body = request.get_json(silent=True)
+        url = body.get('url') if isinstance(body, dict) else None
+        url = url.strip() if isinstance(url, str) else ''
+        if not is_upload_url(url):
+            msg = '请填分秒帧上传项目页地址。审阅分享链接请在项目的本轮审阅中填写'
+            return jsonify(ok=False, msg=msg, message=msg), 400
+        uploads.update(name, url)
         return jsonify(ok=True, url=url)
 
     # ===========================

@@ -5,7 +5,7 @@ import task_registry
 
 def live_tasks(engine=None, qa_engine=None):
     tasks = {}
-    names = {"qa":"质检","delivery":"交付","deliver":"回传","sync":"同步","upload":"分秒帧"}
+    names = {"qa":"质检","delivery":"交付","deliver":"回传","sync":"同步","upload":"分秒帧","fm_review":"批注核对"}
     def put(project, kind, record):
         kind = "deliver" if kind == "delivery" else kind
         record = dict(record)
@@ -16,7 +16,7 @@ def live_tasks(engine=None, qa_engine=None):
             detail=record.get("message") or "", current=int(record.get("current") or 0),
             total=int(record.get("total") or 0),pct=pct, tab="qa" if kind=="qa" else "dashboard",
             path=record.get("path") or record.get("dst") or "",live=True,
-            unit=record.get("unit") or ("视频" if kind=="qa" else "文件"),
+            unit=record.get("unit") or ("视频" if kind in ("qa","fm_review") else "文件"),
             started_at=record.get("started_at"), updated_at=record.get("updated_at") or time.time())
     for r in task_registry.active():
         put(r["project"],r["kind"],r)

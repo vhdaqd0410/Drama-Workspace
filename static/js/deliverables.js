@@ -49,6 +49,10 @@ function closeDeliverablesModal(){
 function openDeliverablesModal(projectName, forceMode, autoReview=false){
     closeDeliverablesModal();
     _deliverablesState.session = {};
+    _deliverablesState.files = [];
+    _deliverablesState.folders = [];
+    _deliverablesState.breadcrumbs = [];
+    _deliverablesState.deliveryCheck = null;
     _deliverablesState.projectName = projectName;
     _deliverablesState.mode = forceMode || 'auto';
     _deliverablesState.subpath = '';
@@ -56,7 +60,7 @@ function openDeliverablesModal(projectName, forceMode, autoReview=false){
     _deliverablesState.selectedFolders = {};
     var modal = document.getElementById('detailModal');
     if(modal){ modal.classList.add('active'); }
-    refreshDeliverablesList(autoReview);
+    return refreshDeliverablesList(autoReview);
 }
 
 async function refreshDeliverablesList(autoReview=false){
@@ -85,6 +89,7 @@ async function refreshDeliverablesList(autoReview=false){
         var resp = await api('GET', url);
         if(_deliverablesState.request!==request)return;
 
+        if(!resp || resp.ok===false)throw new Error(resp?.message || '未能读取成片目录');
         _deliverablesState.nextRevision = resp?.next_revision_folder || '';
         if(Array.isArray(resp)){
             _deliverablesState.files = resp;
@@ -106,11 +111,12 @@ async function refreshDeliverablesList(autoReview=false){
         }else if(autoReview===true && mode==='revising'){
           toast('请选择本次修改目录，核对文件后再批量回传','info');
         }
+        return _deliverablesState.session;
     }catch(e){
         if(_deliverablesState.request!==request)return;
         console.error("[deliverables]", e);
         var c2 = document.getElementById('detailContent');
-        if(c2) c2.innerHTML = '<div style="padding:40px;text-align:center;color:#ff3b30">❌ 加载失败: ' + e.message + '</div>';
+        if(c2) c2.innerHTML = '<div style="padding:40px;text-align:center;color:#ff3b30">❌ 加载失败: ' + WB.escHtml(e.message) + '</div>';
     }
 }
 
@@ -283,7 +289,7 @@ function renderDeliverablesModal(){
         + '<span style="flex:1"></span>'
         + '<button class="btn btn-sm" onclick="delivUploadCurrentDir()" '
         +   'style="margin-right:14px;padding:4px 12px;font-size:12px;background:#0071e3;color:#fff;border-radius:6px" '
-        +   'title="打开分秒帧窗口并复制成片目录路径">📛 上传到分秒帧</button>'
+        +   'title="打开分秒帧窗口并复制成片目录路径">📤 上传到分秒帧</button>'
         + '<span class="deliv-close" onclick="closeDeliverablesModal()">×</span>'
       + '</div>'
 
@@ -467,14 +473,26 @@ function renderDeliverablesModal(){
 //   1) 自动打开该项目对应的分秒帧窗口
 //   2) 把选中文件夹的绝对路径写入剪贴板
 //   3) 用户直接拖文件夹进窗口，或在分秒帧上传框里 Ctrl+V 定位
+async function uploadRevisionFolder(name, folder){
+  const r = await api('POST','/api/project/' + encodeURIComponent(name) + '/fm-review',
+    {action:'preview_upload', folder});
+  toast(r.message, r.ok ? 'success' : 'warning');
+}
+
 async function delivUploadCurrentDir(){
   var name = _deliverablesState.projectName || '';
   if(!name){ toast('未选中项目', 'warning'); return; }
   try{
+
+    if(_deliverablesState.mode === 'revising'){
+      const folder = (_deliverablesState.subpath || '').split(/[\\/]/)[0];
+      if(folder) return await uploadRevisionFolder(name, folder);
+      return await delivUploadToFenmiaozhen();
+    }
     var d = await api('GET', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
     var url = (d && d.ok && d.has_link) ? d.url : '';
     if(!url){
-      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的审核链接：', 'https://app.mediatrack.cn/');
+      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的上传项目页地址：', 'https://app.mediatrack.cn/');
       if(!entered) return;
       entered = entered.trim();
       if(entered.indexOf('mediatrack.cn') < 0){ toast('只允许分秒帧（mediatrack.cn）网址', 'error'); return; }
@@ -513,11 +531,15 @@ async function delivUploadToFenmiaozhen(){
   if(!abs){ toast('无法获取文件夹路径', 'error'); return; }
 
   try{
+    if(_deliverablesState.mode === 'revising'){
+      if(picked.length > 1 && !confirm('将打开第一个选中的修改目录「' + picked[0].name + '」，是否继续？'))return;
+      return await uploadRevisionFolder(name, picked[0].name);
+    }
     // 1) 拿分秒帧链接（没有就让用户填一次，之后记住）
     var d = await api('GET', '/api/fenmiaozhen/link/' + encodeURIComponent(name));
     var url = (d && d.ok && d.has_link) ? d.url : '';
     if(!url){
-      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的审核链接：', 'https://app.mediatrack.cn/');
+      var entered = prompt('🔗 请输入「' + name + '」在分秒帧的上传项目页地址：', 'https://app.mediatrack.cn/');
       if(!entered) return;
       entered = entered.trim();
       if(entered.indexOf('mediatrack.cn') < 0){ toast('只允许分秒帧（mediatrack.cn）网址', 'error'); return; }

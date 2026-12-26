@@ -15,13 +15,13 @@ def _is_active_project(p):
     s = str(p.get("custom_status") or "").strip()
     d = str(p.get("delivery_status") or "").strip()
     t = int(p.get("total_episodes") or 0)
-    return bool(s) or (d and d != "pending") or t > 0
+    return s not in ("", "待同步") or d not in ("", "pending") or t > 0
 
 
 def _is_producing(p):
     """项目是否处于制作中（进行中状态，含分集中/剪辑中/审核中/修改中等）。"""
     s = str(p.get("custom_status") or "").strip()
-    return bool(s) and s != "已完成"
+    return s not in ("", "待同步", "已完成")
 
 
 def compute_overview_stats(production, group_all, group_completed, now_month=None):
@@ -29,9 +29,9 @@ def compute_overview_stats(production, group_all, group_completed, now_month=Non
     - 总项目：所有有制作痕迹的项目（跨分组去重）
     - 本月项目：本月(project_month==now_month)且有制作痕迹的项目
     - 本月已完成：本月项目里状态为已完成
-    - 制作中：本月项目里处于制作中状态（非空且非已完成）
+    - 制作中：有明确制作状态的本月项目，排除待同步和已完成
     - 上月遗留未交：上月(project_month==上个月)且至今仍未完成的项目
-    恒等式：本月项目 = 本月已完成 + 制作中
+    有集数但尚未同步的项目保留在项目总数，不计入制作中。
     """
     import time as _t
     if now_month is None:
@@ -81,9 +81,6 @@ def compute_overview_stats(production, group_all, group_completed, now_month=Non
         and _is_active_project(p)
         and str(p.get("custom_status") or "").strip() != "已完成"
     )
-
-    # 恒等式校验：本月项目 = 本月已完成 + 制作中
-    # （制作中含所有进行中状态，故恒成立）
 
     return {
         "total": total,
@@ -485,15 +482,12 @@ class ScanMixin:
             db_projects[proj["name"]] = proj
 
         # 预先扫描 00已完成 目录名，用于过滤 production（手动归档的项目不要重复出现）
-        completed_names = set()
         completed_root = os.path.join(group_root, "00已完成")
-        if os.path.isdir(completed_root):
-            try:
-                for _cn in os.listdir(completed_root):
-                    if os.path.isdir(os.path.join(completed_root, _cn)):
-                        completed_names.add(_cn)
-            except OSError:
-                pass
+        try:
+            with os.scandir(completed_root) as entries:
+                completed_names = {item.name for item in entries if item.is_dir()}
+        except OSError:
+            completed_names = set()
 
         for proj in db_projects.values():
             if proj.get("source_root"):
@@ -522,12 +516,15 @@ class ScanMixin:
         # 扫描 O 盘全部项目目录（实时）
         month_pattern = re.compile(r'^\d{1,2}月$')
         ignored_names = set(self.db.get_ignored_projects())
-        group_available = os.path.isdir(group_root)
+        try:
+            with os.scandir(group_root) as entries:
+                group_directories = [(item.name, item.path) for item in entries if item.is_dir()]
+            group_available = True
+        except OSError:
+            group_available = False
+            group_directories = []
         if group_available:
-            for name in os.listdir(group_root):
-                full = os.path.join(group_root, name)
-                if not os.path.isdir(full):
-                    continue
+            for name, full in group_directories:
                 # 跳过模板/占位目录，但保留 00编号_项目 这类项目
                 if _is_template_dir(name) or month_pattern.match(name):
                     continue
@@ -622,8 +619,20 @@ class ScanMixin:
                 if not g.get("created_at"):
                     g["created_at"] = p.get("created_at", "") or ""
 
-        # 后台异步检测交付状态（不阻塞 API 响应）
-        self._start_delivery_check_background(production)
+        # 组盘枚举已证实不存在的普通待同步目录，不再逐项目去 NAS 递归查找。
+        # 独立配置的组内路径可能不在组盘根目录，保留对这类项目的检测。
+        allow_background = time.monotonic() >= getattr(self, "_background_after", 0)
+        if group_available and allow_background:
+            def needs_check(p):
+                if p["on_group"] or p["custom_status"].strip() not in ("", "待同步"):
+                    return True
+                saved = p.get("group_path")
+                default = os.path.join(group_root, p["name"])
+                return saved and os.path.normcase(os.path.normpath(saved)) != os.path.normcase(os.path.normpath(default))
+
+            candidates = [p for p in production if p["name"] not in ignored_names and needs_check(p)]
+            if candidates:
+                self._start_delivery_check_background(candidates)
 
         # 同一轮只枚举一次归档目录。路径仅供读取，不在看板刷新时改写项目记录。
         group_completed = []
@@ -731,7 +740,7 @@ class ScanMixin:
                         "items": [], "overall_pct": 0, "pending": True,
                     }
                     _need_warm.append(proj["name"])
-        if _need_warm:
+        if _need_warm and allow_background:
             try:
                 self.start_delivery_stats_warmup(_need_warm)
             except Exception as _we:

@@ -28,6 +28,7 @@ async function loadFenjiProjects(targetName){
   // 以「团队成员配置」为准重建剪辑师列表：离职移除、新人加入、按角色排序（组长→卡前→卡后）
   try{
     const td = await _teamP;
+    if(!_isLatest()) return;
     if(td){
     const _roleOf = function(m){
       var t = (m && m.title) || '';
@@ -49,7 +50,7 @@ async function loadFenjiProjects(targetName){
       return { name: m.name, role: _roleOf(m) };
     });
     team.sort(function(a,b){
-      var d = (_ROLE_ORDER[a.role]||9) - (_ROLE_ORDER[b.role]||9);
+      var d = (_ROLE_ORDER[a.role]??9) - (_ROLE_ORDER[b.role]??9);
       if(d) return d;
       return a.name > b.name ? 1 : (a.name < b.name ? -1 : 0);
     });
@@ -71,7 +72,8 @@ async function loadFenjiProjects(targetName){
   try{
     const data = await _lightP;
     if(!_isLatest()) return;   // 已被更新的调用取代，放弃写 DOM
-    fenjiLight = Array.isArray(data) ? data : ((data && data.projects) || []);
+    if (!data) throw new Error('项目列表暂不可用');
+    fenjiLight = Array.isArray(data) ? data : (data.projects || []);
     // 目标项目可能不在 light 列表里（如已完成项目只在 group_completed 桶）：
     // 动态补进去，否则下拉选不中、后续 readFromProject 会拿到空项目名
     if(targetName && !fenjiLight.some(p => p && p.name === targetName)){
@@ -92,8 +94,8 @@ async function loadFenjiProjects(targetName){
     if(fenjiLight.length > 0){
       const savedVal = targetName || $('fjProject').value;
       const _opts = fenjiLight.map(function(p){
-        return '<option value="' + String(p.name).replace(/"/g, '&quot;') + '">'
-          + p.name + ' (' + (p.total_episodes || '?') + '集)</option>';
+        const name=WB.escHtml(p.name);
+        return '<option value="' + name + '">' + name + ' (' + (Number(p.total_episodes) || '?') + '集)</option>';
       }).join('');
       $('fjProject').innerHTML = '<option value="">— 选择项目 —</option>' + _opts;
       if(savedVal) $('fjProject').value = savedVal;
@@ -112,7 +114,7 @@ async function loadFenjiProjects(targetName){
       const sel = $('fjHeadTailPerson');
       if(sel){
         sel.innerHTML = '<option value="">选一位...</option>' + fjPersons.map(function(p){
-          return '<option value="' + String(p).replace(/"/g, '&quot;') + '">' + p + '</option>';
+          return '<option value="' + WB.escHtml(p) + '">' + WB.escHtml(p) + '</option>';
         }).join('');
       }
     }
@@ -136,6 +138,8 @@ async function loadFenjiProjects(targetName){
 async function loadQAProjects(){ await loadFenjiProjects(); }
 
 function fjOnProjectChange(){
+  window._fjOpenVersion=(window._fjOpenVersion||0)+1;
+  window._fjPendingTarget='';
   const name=$('fjProject').value;
   if(name===fjScopeProject)return;
   fjResetUndo();

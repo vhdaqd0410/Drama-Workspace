@@ -674,103 +674,72 @@ class DeliverMixin:
             return None  # 组内没有成片目录
 
         limit = episode_number.scope_limit(proj)
-        if limit:
-            # 已存在的超范围文件、重复版本和字幕不能替代缺少的视频集。
-            def videos(directories):
-                files = {}
-                for folder in directories:
-                    try:
-                        for item in os.scandir(folder):
-                            if _episode_media(item.name) != "video" or not item.is_file():
+
+        def files(directories):
+            found = {}
+            for folder in directories:
+                with os.scandir(folder) as entries:
+                    for item in entries:
+                        if not item.is_file():
+                            continue
+                        number = None
+                        if limit:
+                            if _episode_media(item.name) != "video":
                                 continue
                             number = episode_number.extract_episode_number(item.name)
-                            if number and number <= limit and (size := item.stat().st_size) > 0:
-                                files[(item.name, size)] = number
-                    except OSError:
-                        continue
-                return files
-            expected = videos(source_dirs)
-            received = videos(self._find_output_dirs(prod_path, project_name))
-            matched = {expected[key] for key in expected.keys() & received.keys()}
-            complete = len(matched) == limit and len(expected) == limit
-            return "delivered" if complete else "partial" if matched else "pending"
+                            if not number or number > limit:
+                                continue
+                        size = item.stat().st_size
+                        if size > 0:
+                            found[(item.name, size)] = number
+            return found
 
-        # 获取源文件名集合
-        source_files = set()
-        for sd in source_dirs:
-            try:
-                for name in os.listdir(sd):
-                    if os.path.isfile(os.path.join(sd, name)):
-                        source_files.add(name)
-            except OSError:
-                continue
+        try:
+            expected = files(source_dirs)
+            if not expected:
+                return None
+            dest_dirs = self._find_output_dirs(prod_path, project_name)
+            if not dest_dirs and not os.path.isdir(prod_path):
+                return None  # 制作部根目录失联，不能推断交付状态
+            received = files(dest_dirs)
+        except OSError:
+            return None  # 枚举中断不能拿残缺结果覆盖上次的判断
 
-        if not source_files:
-            return None  # 没有成片文件
-
-        dest_dirs = self._find_output_dirs(prod_path, project_name)
-        if not dest_dirs:
-            return "pending"  # 制作部没有成片目录
-
-        # 获取目标文件名集合
-        dest_files = set()
-        for dd in dest_dirs:
-            try:
-                for name in os.listdir(dd):
-                    if os.path.isfile(os.path.join(dd, name)):
-                        dest_files.add(name)
-            except OSError:
-                continue
-
-        # 检查所有源文件是否都存在于目标
-        if source_files.issubset(dest_files):
-            return "delivered"
-        elif source_files & dest_files:
-            return "partial"
-        else:
-            return "pending"
+        matched = expected.keys() & received.keys()
+        complete = len(matched) == len(expected)
+        if limit:
+            complete = complete and len(expected) == limit and len(set(expected.values())) == limit
+        return "delivered" if complete else "partial" if matched else "pending"
 
     def _start_delivery_check_background(self, production):
         """在后台线程中检测交付状态，避免阻塞 API 响应"""
-        if self._delivery_check_running:
-            return
-        self._delivery_check_running = True
+        with self._lock:
+            if self._delivery_check_running:
+                return
+            self._delivery_check_running = True
 
         def _check():
             try:
                 for proj in production:
                     name = proj["name"]
                     current_status = proj.get("delivery_status", "pending")
-                    if current_status == "delivering":
-                        continue  # 正在回传中，跳过
-                    limit = episode_number.scope_limit(proj)
-                    if limit and (proj.get("custom_status") in ("待交付", "已完成")
-                                  or self._deliver_task_active(name)[0]):
-                        # 初版成片目录不能证明多版本交付已完成。
+                    # 初版成片目录不能证明多版本交付已完成，全剧和前 N 集遵循同一原则。
+                    if (current_status == "delivering"
+                            or proj.get("custom_status") in ("待交付", "待质检", "质检中", "交付中", "已交付", "已完成")
+                            or self._deliver_task_active(name)[0]):
                         continue
-                    auto_status = self.check_delivery_status(name)
-                    if auto_status and auto_status != current_status:
-                        if limit:
-                            latest = self.db.get_project(name)
-                            if (not latest or episode_number.scope_limit(latest) != limit
-                                    or latest.get("custom_status") != proj.get("custom_status")
-                                    or latest.get("delivery_status") != current_status
-                                    or self._deliver_task_active(name)[0]):
-                                continue
+                    try:
+                        auto_status = self.check_delivery_status(name)
+                        if not auto_status or auto_status == current_status or self._deliver_task_active(name)[0]:
+                            continue
                         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                        delivered_at = proj.get("last_delivered_at") or ""
-                        if auto_status == "delivered" and not delivered_at:
-                            delivered_at = now
-                        self.db.update_project_status(
-                            name,
-                            delivery_status=auto_status,
-                            last_delivered_at=delivered_at or None)
-                        logger.info("交付状态更新: %s %s -> %s",
-                                    name, current_status, auto_status)
-            except Exception as e:
-                logger.error("后台交付状态检测失败: %s", e)
+                        if self.db.apply_detected_delivery(proj, auto_status, now):
+                            logger.info("交付状态更新: %s %s -> %s", name, current_status, auto_status)
+                    except Exception as exc:
+                        logger.warning("跳过交付状态检测失败的项目 %s: %s", name, exc)
             finally:
-                self._delivery_check_running = False
+                with self._lock:
+                    self._delivery_check_running = False
 
         threading.Thread(target=_check, daemon=True).start()
 
@@ -833,6 +802,10 @@ class DeliverMixin:
         return True, "项目已移入 00已完成"
 
     def set_custom_status(self, project_name, status, delivery_template=None):
+        with self.reviews.lock(project_name):
+            return self._change_status(project_name, status, delivery_template)
+
+    def _change_status(self, project_name, status, delivery_template):
         """设置项目的自定义状态。
 
         状态动作：
@@ -854,6 +827,8 @@ class DeliverMixin:
             return False, "项目不存在"
 
         old_status = proj.get("custom_status", "")
+        if old_status == status and (self.reviews.reviewing(status) or status == "修改中"):
+            return True, "当前已是" + status
         # 状态推进时清掉残留的同步进度文案。
         # 否则同步中途挂住（如 COM 卡死）会留下“10% 完整同步项目目录...”，
         # 即使后续手动分集、状态已改为剪辑中，界面仍一直显示那句同步中。
@@ -866,9 +841,9 @@ class DeliverMixin:
                 _extra["sync_status"] = "synced"
                 if not proj.get("last_synced_at"):
                     _extra["last_synced_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        if _extra:
-            self.db.update_project_status(project_name, **_extra)
-        self.db.update_project_status(project_name, custom_status=status)
+        if old_status != status and _old_prog.startswith(("质检未通过，", "质检通过，", "质检进行中")):
+            _extra["sync_progress"] = ""
+        self.db.update_project_status(project_name, custom_status=status, **_extra)
         logger.info("项目状态变更: %s %s -> %s", project_name, old_status, status)
 
         # 状态变更写入审计日志（供项目时间线展示）
@@ -890,6 +865,15 @@ class DeliverMixin:
                     logger.info("项目已完成，自动记录交付日期: %s", project_name)
             except Exception as e:
                 logger.warning("记录交付日期失败: %s", e)
+
+        try:
+            created = self.reviews.entered(proj, status)
+            if created:
+                return True, "状态已更新为修改中，" + created
+        except (OSError, ValueError) as exc:
+            logger.warning("逐轮审核记录或修改目录创建失败：%s", type(exc).__name__)
+            warning = str(exc) if isinstance(exc, ValueError) else "请检查本地存储和组内成片目录"
+            return True, f"状态已更新为{status}，本轮记录或修改目录创建失败，{warning}"
 
         # 设为"修改中"时，在01上映单集版目录中新建日期文件夹
         if status == "修改中":
@@ -1669,67 +1653,44 @@ class DeliverMixin:
         集号匹配失败或无映射时返回 ''。editor_map 为空时跳过。"""
         return episode_number.editor_for_filename(filename, editor_map)
 
-    def _collect_video_filenames(self, project_name, which="group", settled_only=False, min_age=15):
-        """收集项目视频文件名列表。which: group=组内成片, dest=制作部成片
+    def _episode_files(self, project_name, proj, which="group", min_age=15):
+        """一次目录枚举区分已稳定与正在写入的成片，避免进度与缺集来自两次扫描。"""
+        root = (proj.get("production_path") if which == "dest"
+                else self._group_read_path(project_name, proj))
+        dirs = self._find_output_dirs(root, project_name) if root else []
+        if root and not dirs and not os.path.isdir(root):
+            raise OSError("项目目录不可用")
+        cutoff = time.time() - min_age
+        settled, writing = [], []
+        for folder in dirs:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if (name.startswith((".", "~")) or os.path.splitext(name)[1].lower() not in _VIDEO_EXT
+                            or not entry.is_file(follow_symlinks=False)):
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    target = settled if info.st_size > 0 and info.st_mtime <= cutoff else writing
+                    target.append(name)
+        return bool(dirs), settled, writing
 
-        settled_only=True 时只统计“已经写完”的文件：
-          - 跳过临时/隐藏文件（~$、.tmp、.part、.crdownload 等）
-          - 跳过大小为 0 或最后修改时间距今不足 min_age 秒的文件
-            （正在导出/拷贝中的文件大小还在增长，不能当成已完成）
-        """
+    def _collect_video_filenames(self, project_name, which="group", settled_only=False, min_age=15):
+        """兼容只需要文件名的调用。"""
         proj = self.db.get_project(project_name)
         if not proj:
             return []
-        if which == "dest":
-            root = proj.get("production_path", "")
-            dirs = self._find_output_dirs(root, project_name) if root else []
-        else:
-            root = self._group_read_path(project_name, proj)
-            dirs = self._find_output_dirs(root, project_name) if root else []
-        if not dirs:
+        try:
+            _, settled, writing = self._episode_files(project_name, proj, which, min_age)
+        except OSError:
             return []
-        video_exts = {'.mp4', '.mkv', '.avi', '.mov', '.webm', '.flv', '.wmv', '.m4v'}
-        # 导出/下载中途的临时后缀
-        temp_exts = {'.tmp', '.part', '.crdownload', '.filepart', '.download', '.!qb', '.partial'}
-        now = time.time()
-        names = []
-        for d in dirs:
-            try:
-                entries = os.listdir(d)
-            except OSError:
-                continue
-            for name in entries:
-                full = os.path.join(d, name)
-                try:
-                    if not os.path.isfile(full):
-                        continue
-                except OSError:
-                    continue
-                ext = os.path.splitext(name)[1].lower()
-                if ext not in video_exts:
-                    continue
-                if name.startswith("~$") or name.startswith("."):
-                    continue
-                if ext in temp_exts:
-                    continue
-                if settled_only:
-                    try:
-                        stt = os.stat(full)
-                        if stt.st_size <= 0:
-                            continue
-                        if (now - stt.st_mtime) < min_age:
-                            continue
-                    except OSError:
-                        continue
-                names.append(name)
-        return names
+        return settled if settled_only else settled + writing
 
     def get_episode_status(self, project_name, force=False):
         """返回项目剪辑进度详情，供前端渲染：
         {
             ok, project_name,
             total: int (应剪集数),
-            current_count: int (前段项目按已完成集号去重),
+            current_count: int (已完成集号去重，排除片头和无法识别的文件),
             present: [1, 2, 3, ...],          # 从文件名识别的集号
             missing: [4, 27, ...],             # 缺失集号
             unnamed: [文件名...],               # 文件名里没识别出集号的
@@ -1745,7 +1706,7 @@ class DeliverMixin:
             return {"ok": False, "message": "项目不存在"}
         limit = episode_number.scope_limit(proj)
         total = episode_number.required_total(proj)
-        # 短 TTL 缓存：episodes_status 每次实时扫 NAS（_collect_video_filenames），
+        # 短 TTL 缓存：episodes_status 每次实时扫 NAS（_episode_files），
         # 批量面板刷新频繁调用会把 waitress 线程池占满导致"掉线"。
         # force=True（手动刷新） 时跳过缓存，必须拿磁盘最新状态。
         try:
@@ -1753,8 +1714,10 @@ class DeliverMixin:
             if not force and _cached is not None and project_name in _cached:
                 _ts, _res = _cached[project_name]
                 ttl = getattr(self, "_episode_status_ttl", 600.0)
-                if limit:
-                    ttl = min(ttl, 30 if _res.get("pending_count") else 60)
+                if _res.get("pending_count"):
+                    ttl = min(ttl, 30)
+                elif limit or proj.get("custom_status") == "剪辑中" or not _res.get("output_found", True):
+                    ttl = min(ttl, 60)
                 if (time.time() - _ts < ttl and _res.get("scope_limit", 0) == limit
                         and _res.get("source_total", total) == int(proj.get("total_episodes") or 0)):
                     return _res
@@ -1782,38 +1745,21 @@ class DeliverMixin:
             editor_plan = {ep: owner for ep, owner in editor_plan.items()
                            if str(ep).isdecimal() and 1 <= int(ep) <= limit}
 
-        video_names = self._collect_video_filenames(project_name, which="group", settled_only=True)
-        if not video_names:
-            # 组内没有任何“已写完”的成片时，才去看制作部；
-            # 若组内已有成片目录（只是文件都还在写），不能跳去别处统计
-            _g_dirs = []
-            try:
-                _p0 = self.db.get_project(project_name) or {}
-                _gp0 = self._group_read_path(project_name, _p0).strip()
-                if _gp0:
-                    _g_dirs = self._find_output_dirs(_gp0, project_name) or []
-            except Exception:
-                _g_dirs = []
-            if not _g_dirs:
-                video_names = self._collect_video_filenames(project_name, which="dest", settled_only=True)
-        current_count = len(video_names)
-
-        # 正在输出中（文件已出现但还没写完）的数量，供前端提示
         try:
-            _all = self._collect_video_filenames(project_name, which="group", settled_only=False)
-            if limit:
-                pending_count = sum(1 for name in set(_all) - set(video_names)
-                                    if 0 < (self._extract_episode_number(name) or 0) <= limit)
-            else:
-                pending_count = max(0, len(_all) - current_count)
-        except Exception:
-            pending_count = 0
+            found, video_names, writing = self._episode_files(project_name, proj)
+            if not found and proj.get("production_path"):
+                # 仅组内尚无成片目录时查制作部，组盘读失败或正在写入时不得跨目录补数。
+                found, video_names, writing = self._episode_files(project_name, proj, "dest")
+        except OSError:
+            return {"ok": False, "message": "无法完整读取成片目录，请检查组盘和目录权限后重试"}
+        pending_count = (sum(1 for name in writing if 0 < (self._extract_episode_number(name) or 0) <= limit)
+                         if limit else len(writing))
 
         present_set = set()
         unnamed = []
         for name in video_names:
             n = self._extract_episode_number(name)
-            if n is not None:
+            if n is not None and n > 0:
                 if not limit or n <= limit:
                     present_set.add(n)
             else:
@@ -1822,9 +1768,8 @@ class DeliverMixin:
         present = sorted(present_set)
 
         # 进度查询可按磁盘上实际集号估算范围，不能因此覆盖人工填写的总集数。
-        if limit:
-            current_count = len(present_set)
-        elif present:
+        current_count = len(present_set)
+        if not limit and present:
             total = max(total, present[-1])
 
         missing = []
@@ -1844,6 +1789,7 @@ class DeliverMixin:
             "source_total": int(proj.get("total_episodes") or 0),
             "current_count": current_count,
             "pending_count": pending_count,
+            "output_found": found,
             "present": present,
             "missing": missing,
             "unnamed": unnamed,
@@ -1896,7 +1842,7 @@ class DeliverMixin:
         return self._scan_revision_folders(self._revision_directories(project_name, "production_path"))
 
     def create_today_revision_folder(self, project_name):
-        """仅供用户主动新建。切换状态仍使用幂等的 _create_revision_folder。"""
+        """主动新建和新一轮送审退回使用。重复设置同一状态不会续建。"""
         roots = self._revision_directories(project_name, "group_path")
         if not roots:
             raise ValueError("找不到组内成片目录，请先检查项目路径")

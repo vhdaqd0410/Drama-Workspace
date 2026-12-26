@@ -97,12 +97,12 @@ function renderNotifBody(body){
     html += '<div style="margin-bottom:16px"><div style="font-size:12px;font-weight:600;color:#0071e3;margin-bottom:6px">最近动态 ('+evs.length+')</div>';
     evs.forEach(function(ev,i){
       if(i===4) html+='<details><summary style="cursor:pointer">展开更早的记录</summary>';
-      const st = STYLE[ev.type] || {bg:'#f0f0f5', fg:'#6b7280', ic:'ℹ️', name:'事件'};
+      const st = ev.kind==='fm_review' ? {bg:'#e0f2f1',fg:'#146457',ic:'✓',name:'本轮修改已收齐'} : STYLE[ev.type] || {bg:'#f0f0f5', fg:'#6b7280', ic:'ℹ️', name:'事件'};
       const isErr = (ev.status === 'error');
       const bg = isErr ? '#fdecea' : st.bg;
       const fg = isErr ? '#b3261e' : st.fg;
       const title = ev.title || st.name;
-      const go = ev.project ? 'onclick="notifGo(\'' + jsq(ev.project) + '\')"' : '';
+      const go = ev.project && ev.kind!=='fm_review' ? 'onclick="notifGo(\'' + jsq(ev.project) + '\')"' : '';
       html += '<div style="padding:9px 12px;background:'+bg+';border:1px solid rgba(0,0,0,.06);border-radius:9px;margin-bottom:6px;font-size:13px;cursor:'+(ev.project?'pointer':'default')+'" '+go+'>'
         + '<div style="display:flex;align-items:center;gap:6px">'
         +   '<span>'+st.ic+'</span>'
@@ -111,6 +111,9 @@ function renderNotifBody(body){
         + '</div>'
         + '<div style="font-size:12px;color:#555;margin-top:3px;word-break:break-all">'+escHtml(ev.project||'')+'</div>'
         + (ev.detail ? '<div style="font-size:11.5px;color:#86868b;margin-top:2px">'+escHtml(ev.detail)+'</div>' : '')
+        + (ev.kind==='fm_review' && ev.round && window.WB?.fmReview?.number(ev.project)===ev.round
+            ? '<div style="margin-top:6px"><button class="btn btn-sm" data-fmr="detail" data-fmr-round="'+Number(ev.round)+'" data-fmr-project="'+escHtml(ev.project)+'">查看当前轮次</button></div>'
+            : '')
         + (ev.type==='qa_done' && ev.has_report
             ? '<div style="margin-top:6px"><button class="btn btn-sm" onclick="event.stopPropagation();openQaReportFor(\''+jsq(ev.project||'')+'\')">📄 查看报告</button></div>'
             : '')

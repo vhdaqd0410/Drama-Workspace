@@ -159,10 +159,7 @@ def test_scoped_output_counts_distinct_settled_numbers_only(tmp_db, engine, monk
     videos = [f"EP{i}.mp4" for i in range(1, 29) if i != 8] + ["EP2-dup.mov", "预告.mp4"]
     writing = ["EP8.mp4", "EP29.mp4"]
 
-    def files(name, which, settled_only):
-        return videos if settled_only else videos + writing
-
-    monkeypatch.setattr(engine, "_collect_video_filenames", files)
+    monkeypatch.setattr(engine, "_episode_files", lambda *a: (True, videos, writing))
     status = engine.get_episode_status("P")
     assert (status["current_count"], status["total"], status["pending_count"]) == (26, 27, 1)
     assert status["missing"] == [8] and status["editor_missing"] == [{"episode": 8, "editor": "组员乙"}]

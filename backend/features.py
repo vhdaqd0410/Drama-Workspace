@@ -1213,7 +1213,7 @@ def register_routes(app, db, sync_engine=None):
         today = _dt.now().strftime("%Y-%m-%d")
         day3 = (_dt.now() + _td(days=3)).strftime("%Y-%m-%d")
         try:
-            projs = db.get_all_projects() or []
+            projs = getattr(db, "delivery_reminder_projects", db.get_all_projects)() or []
         except Exception:
             projs = []
         overdue = []

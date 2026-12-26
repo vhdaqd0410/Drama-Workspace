@@ -41,7 +41,10 @@ def test_revising_preserves_existing_date_folder(engine, tmp_path):
     sample.write_bytes(b"preserve")
     assert engine.set_custom_status("demo", "审核中")[0]
     assert engine.set_custom_status("demo", "修改中")[0]
-    assert list(output.iterdir()) == [folder]
+    # 再次送审后必须隔离上一轮成片，重复点击同一状态也不应多建。
+    assert engine.set_custom_status("demo", "修改中")[0]
+    second = output / datetime.now().strftime("%m%d二次修改")
+    assert set(output.iterdir()) == {folder, second} and not list(second.iterdir())
     assert sample.read_bytes() == b"preserve"
 
 

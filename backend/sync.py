@@ -968,27 +968,27 @@ class SyncMixin:
     def _find_output_dirs(self, base_path, project_name):
         """在项目目录下递归查找 01上映单集版 目录，带持久化缓存"""
         cache_key = base_path + "|" + project_name
-        with self._lock:
-            if cache_key in self._output_dir_cache:
-                cached = self._output_dir_cache[cache_key]
-                # 校验节流：缓存命中时逐个 os.path.isdir 是 NAS 上的天文数字往返
-                # （几百项目 × 几个目录，每次 ~100ms，累计 40s），所以同 key 60 秒内
-                # 直接信任缓存，不再验证路径存活。
-                _ts_map = getattr(self, "_output_dir_check_ts", None)
-                if _ts_map is None:
-                    _ts_map = {}
-                    self._output_dir_check_ts = _ts_map
-                _last_check = _ts_map.get(cache_key, 0)
-                if cached and (time.time() - _last_check) < 60:
+        while True:
+            with self._lock:
+                cached = self._output_dir_cache.get(cache_key)
+                if not cached:
+                    break
+                if not hasattr(self, "_output_dir_check_ts"):
+                    self._output_dir_check_ts = {}
+                checked = self._output_dir_check_ts.get(cache_key, 0)
+                if 0 <= time.time() - checked < 60:
                     return cached
-                if cached:
-                    alive = [d for d in cached if os.path.isdir(d)]
-                    _ts_map[cache_key] = time.time()
-                    if alive == cached:
-                        return cached
-                # 缓存失效，重新扫描
+            # 路径校验可能等待 NAS 超时，不持有进度/任务锁。期间刷新过的结果优先。
+            alive = all(os.path.isdir(path) for path in cached)
+            with self._lock:
+                if self._output_dir_cache.get(cache_key) is not cached:
+                    continue
+                if alive:
+                    self._output_dir_check_ts[cache_key] = time.time()
+                    return cached
                 self._output_dir_cache.pop(cache_key, None)
-                _ts_map.pop(cache_key, None)
+                self._output_dir_check_ts.pop(cache_key, None)
+                break
 
         dir_name = self._get_output_dir_name(project_name)
         dirs = find_dir_recursive(base_path, dir_name)
@@ -1016,6 +1016,7 @@ class SyncMixin:
     def clear_cache(self):
         with self._lock:
             self._output_dir_cache.clear()
+            self._output_dir_check_ts = {}
         # 同时删除持久化缓存文件，避免下次启动加载旧数据
         try:
             if hasattr(self, "_output_dir_cache_file") and os.path.isfile(self._output_dir_cache_file):
@@ -1216,9 +1217,14 @@ class SyncMixin:
         if "同步" in _title_s and status != "error":
             _acts.append({"label": "去分集", "kind": "goto_fenji"})
         if ("剪辑完成" in _title_s) or ("已剪辑" in _title_s):
-            _acts.append({"label": "去回传", "kind": "open_deliver"})
+            _acts.append({"label": "查看初版", "kind": "open_deliver"})
             if project and '二部' not in str(event.get("department") or ''):
                 _acts.append({"label": "上传到分秒帧", "kind": "fm"})
+        if t == "done" and event.get("kind") == "fm_review" and _has_path:
+            item["kind"] = "fm_review"
+            item["round"] = event.get("round")
+            _acts = [{"label": "打开修改文件夹", "kind": "review_open"},
+                     {"label": "上传到分秒帧", "kind": "review_upload"}]
         item["actions"] = _acts
         lst = getattr(self, "_notify_events", None)
         if lst is None:

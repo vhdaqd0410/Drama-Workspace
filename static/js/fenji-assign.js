@@ -997,7 +997,7 @@ async function syncAssign(){
   try{
     const body=await fjSyncPayload(project,assign,stamp);if(!body)return;
     toast('正在同步...','info');
-    const result=await api('POST','/api/bulk/import_episodes',body);
+    const result=await api('POST','/api/bulk/import_episodes',{...body,start_editing:true});
     if(!result?.ok) throw new Error(result?.message||'未保存分配');
     if(stamp!==fjStamp()) return toast('已提交原分配，新改动尚未同步','warning');
     toast(`已同步 ${Object.keys(assign).length} 集到 ${project}`,'success');
@@ -1006,10 +1006,6 @@ async function syncAssign(){
   finally{fjSyncBusy=false;}
   // 同步后把分集页恢初始（用户要求：不同保留上一轮内容）
   fjResetAfterSync();
-  // 问题2：同步后自动把项目状态改为"剪辑中"
-  try{
-    await api('POST','/api/project/'+encodeURIComponent(project)+'/custom_status',{custom_status:'剪辑中'});
-  }catch(_){}
   // 问题2：跳转项目看板 + 高亮当前项目
   try{
     if(typeof jumpToProject === 'function') jumpToProject(project);
@@ -1037,9 +1033,8 @@ async function _openFenjiCore(name){
   try{
     switchTab('fenji');
     await loadFenjiProjects(name);
-    if(version!==window._fjOpenVersion) return false;
-    $('fjProject').value = name;
-    if(!await readFromProject(true)) return false;
+    if(version!==window._fjOpenVersion || $('fjProject').value!==name || !$('tab-fenji').classList.contains('active')) return false;
+    if(!await readFromProject(true) || version!==window._fjOpenVersion || $('fjProject').value!==name) return false;
     fjUpdateTplBadge();
     fjUpdateTargetBadge();
     return true;
@@ -1205,12 +1200,9 @@ async function fjSyncToWorkbench(){
       if(!appended) return;
     }else if(!confirm('未设置模板或目标文件，仅复制并同步到工作台？本次将跳过 Excel 追加。')) return;
     if(stamp!==fjStamp()) return toast('分配已变动，未同步到工作台，请重新核对','warning');
-    const result = await api('POST','/api/bulk/import_episodes',body);
+    const result = await api('POST','/api/bulk/import_episodes',{...body,start_editing:true});
     if(!result?.ok) throw new Error(result?.message || '分集未保存');
     let notice = '';
-    try{
-      await api('POST','/api/project/'+encodeURIComponent(project)+'/custom_status',{custom_status:'剪辑中'});
-    }catch(_){ notice = '，项目状态未更新'; }
     if(result.file_synced===false) notice += '，提成项目文件未同步';
     toast(project+' 分集已同步'+notice,notice?'warning':'success');
     if(fjStamp()===stamp){

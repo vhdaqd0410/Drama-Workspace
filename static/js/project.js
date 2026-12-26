@@ -73,7 +73,7 @@ async function readProjectBoard(force=false){
     }
   }catch(_){}
   try{
-    const [d] = await Promise.all([api('GET',force?'/api/projects?refresh=1':'/api/projects'), window.boardConfigReady]);
+    const [d] = await Promise.all([api('GET',force?'/api/projects?board=1&refresh=1':'/api/projects?board=1'), window.boardConfigReady]);
     if(!d || d.ok===false || !Array.isArray(d.sections))
       throw new Error(d?.message || '项目列表响应异常');
     if(d.group_unavailable && projects.length) throw new Error('组内 NAS 暂时无法访问');
@@ -86,7 +86,10 @@ async function readProjectBoard(force=false){
     }
     projects=Array.from(byName.values());
     allSections=d.sections;
-    allProjects={production:d.production||[],group_all:d.group_all||[],group_completed:d.group_completed||[]};
+    const rows = d.sections.flatMap(section => section.projects || []);
+    const bucket = key => d.board_indices?.[key]?.map(i => rows[i]) || d[key] || [];
+    allProjects={production:bucket('production'),group_all:bucket('group_all'),group_completed:bucket('group_completed')};
+    window.WB?.fmReview?.seed(d.reviews);
     window._overviewStats=d.overview_stats || null;
     window.__projectsCache=projects;
     const notice = $('boardNotice');
@@ -96,8 +99,7 @@ async function readProjectBoard(force=false){
     }
     renderDashboard();
     hideProjectsSkeleton();
-    updateLightLists();
-    await loadAllEpisodeSummary();
+    await loadAllEpisodeSummary(force);
     return !d.group_unavailable;
   }catch(e){
     hideProjectsSkeleton();
@@ -136,6 +138,10 @@ async function onStatusChange(pname, sel){
 
   // 改为「待交付」：先让用户选交付模板（不同部门/项目模板不一样），
   // 用户取消则不改状态（回退下拉选中值）。
+  if(newStatus==='已完成' && _oldStatus!=='已完成'){
+    const ok=await showConfirm('将「'+pname+'」标为已完成，并把组内项目移入 00已完成。请先确认所有交付都已完成。','完成并归档','完成并归档');
+    if(!ok){sel.value=_oldStatus;return;}
+  }
   var _deliveryTpl = null;
   if(newStatus === '待交付' && typeof pickDeliveryTemplate === 'function'){
     sel.disabled = true;
@@ -154,51 +160,15 @@ async function onStatusChange(pname, sel){
   sel.disabled = true;
   sel.title = '保存中...';
   try{
-    var _body = { custom_status: newStatus };
+    var _body = { custom_status: newStatus, expected_status: _oldStatus };
     if(_deliveryTpl) _body.delivery_template = _deliveryTpl;
     const r = await api('POST', `/api/project/${encodeURIComponent(pname)}/custom_status`, _body);
     if(r.ok){
-      showStatusResult(r, newStatus);
+      showStatusResult(r, newStatus, pname);
       sel.setAttribute('data-prev',newStatus);
       const newCls = getBadge(newStatus).cls;
       sel.className = 'badge editable-badge ' + newCls;
-      sel.disabled = (newStatus === '已完成') ? true : false;
-      sel.title = '点击修改项目状态';
-      window._lastStatusChanged=pname;
-      if(newStatus==='已完成'){
-        await loadProjects();
-        refreshProjectStatus(pname, null, true);
-        return;
-      }
-      // 立即更新可见项目，同时从后端获取新的统计口径和变更后的实际审核轮次。
-      (allSections||[]).forEach(sec=>(sec.projects||[]).forEach(p=>{
-        if(p.name===pname)p.custom_status=newStatus;
-      }));
-      renderDashboard();
-      refreshProjectStatus(pname, null, true);
-      loadProjects();
-      // 状态变为"待提交审核"：自动进入审核流程（二部批量回传 / 其他部门打开成片目录+分秒帧）
-      if(newStatus === '待提交审核' && typeof submitReview === 'function'){
-        setTimeout(function(){ submitReview(pname); }, 300);
-      }
-      // 状态进入审核环节（审核中/二审中/三审中…）：除二部外的项目都要传分秒帧，
-      // 没填链接就提示补填。"待提交审核"走上面的 submitReview 流程，不重复提示。
-      if(newStatus.indexOf('审') >= 0 && newStatus !== '待提交审核'){
-        var _p = (projects||[]).find(function(x){ return x.name === pname; });
-        var _dept = _p ? (_p.department || '') : '';
-        var _excluded = (typeof fmDeptExcluded === 'function')
-          ? fmDeptExcluded(_dept)
-          : (_dept.indexOf('二部') >= 0);   // 回退：与默认配置一致
-        if(!_excluded && typeof fmEnsureLink === 'function'){
-          setTimeout(function(){
-            fmEnsureLink(pname).then(function(had){
-              if(!had){
-                toast('⚠️ 该项目还没填分秒帧链接，可以稍后在「🔗 分秒帧」板块里补', 'warning', 6000);
-              }
-            });
-          }, 350);
-        }
-      }
+      await refreshAfterStatus(pname,newStatus,_oldStatus);
     }else{
       toast('❌ 更新失败: ' + (r.message||''), 'error');
       sel.value = _oldStatus;
@@ -211,19 +181,44 @@ async function onStatusChange(pname, sel){
     sel.title = '左键改状态，右键定位文件';
   }
 }
-function showStatusResult(r,status){
+async function refreshAfterStatus(pname,newStatus,oldStatus){
+  const filter=$('filterStatus');
+  if(filter?.value && window.WB?.flow){
+    const project=projects.find(p=>p.name===pname);
+    const previous={...project, custom_status:oldStatus};
+    filter.value=window.WB.flow.follow(filter.value,previous,newStatus);
+  }
+  window._lastStatusChanged=pname;
+  // 新项目表会自动渲染。若组盘离线则保留本地卡片，并明确提示数据未刷新。
+  const loaded=await loadProjects();
+  if(loaded===false){renderDashboard();return;}
+  if(newStatus === '已完成')delete window._episodeStatusCache?.[pname];
+  if(typeof refreshProjectStatus==='function')refreshProjectStatus(pname, null, true);
+}
+function showStatusResult(r,status,name){
+  if(r.prompt_review && status.includes('审') && status !== '待提交审核'){
+    window.WB?.fmReview?.open(name, 'link');
+  }
   if(typeof loadNotifications==='function') loadNotifications();
   const warning = /失败|异常|未能/.test(r.message||'');
-  toast(r.message || ('状态已更新为 ' + (status||'未设置')), warning?'warning':'success');
+  const label=window.WB?.flow?.label({custom_status:status}) || status || '未设置';
+  const message=(r.message||'').replace(/^状态已更新为[:：]?\s*[^，]+/, '状态已更新为 '+label);
+  toast(message || ('状态已更新为 ' + label), warning?'warning':'success');
 }
-async function updateStatus(name,status){
+async function updateStatus(name,status,reviewToken){
   try{
-    const r=await api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status',{custom_status:status});
+    const body={custom_status:status};
+    if(reviewToken)body.expected_review=reviewToken;
+    const project=projects.find(p=>p.name===name);
+    if(project)body.expected_status=project.custom_status||'';
+    if(status==='待交付' && typeof pickDeliveryTemplate==='function'){
+      body.delivery_template=await pickDeliveryTemplate(name);
+      if(!body.delivery_template) return false;
+    }
+    const r=await api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status',body);
     if(!r?.ok)throw new Error(r?.message || '保存未完成');
-    showStatusResult(r,status);
-    window._lastStatusChanged=name;
-    await loadProjects();
-    if(status==='待提交审核'&&typeof submitReview==='function')submitReview(name);
+    showStatusResult(r,status,name);
+    await refreshAfterStatus(name,status,body.expected_status);
     return true;
   }catch(e){toast('更新失败: '+e.message,'error');return false}
 }
@@ -367,7 +362,7 @@ async function openFenmiaozhen(name){
       }
       return;
     }
-    const entered = prompt('🔗 请输入该项目的分秒帧审核链接：', 'https://www.mediatrack.cn/');
+    const entered = prompt('🔗 请输入用于上传的分秒帧项目页地址：', 'https://app.mediatrack.cn/');
     if (!entered) { setBtn('🔗 分秒帧', false); return; }
     setBtn('⏳ 保存中...', true);
     const saved = await fetch(`/api/fenmiaozhen/link/${enc}`, {
@@ -413,11 +408,17 @@ async function openFenjiFor(name){
     window._fjSkipAutoLoadUntil = 0;
   }
 }
+let qaLocateSeq=0;
 async function qaStartFor(name){
+  const seq=++qaLocateSeq;
   switchTab('qa');
+  const busy=()=>typeof qa2State!=='undefined' && (qa2State.running || qa2State.starting);
+  if(busy()){toast('正在质检，已保留当前任务','info');return;}
+  const scan=typeof qa2ScanSeq!=='undefined' ? qa2ScanSeq : null;
   // 调用后端获取项目目录（优先 000交付 文件夹）
   try {
     var d = await api('GET', '/api/qa/project_dir?name=' + encodeURIComponent(name));
+    if (seq!==qaLocateSeq || busy() || (scan!==null && qa2ScanSeq!==scan)) return;
     if (d && d.ok && d.project_path) {
       // 自动填入目录并触发扫描
       qa2SetDir(d.project_path,d.project_name||name);
@@ -430,22 +431,23 @@ async function qaStartFor(name){
       toast(d && d.message ? d.message : '未找到项目目录，请手动选择', 'warning');
     }
   } catch(e) {
-    toast('获取项目目录失败: ' + e.message, 'error');
+    if(seq===qaLocateSeq)toast('获取项目目录失败: ' + e.message, 'error');
   }
 }
 async function editFenmiaozhenLink(name){
   const enc = encodeURIComponent(name);
   try {
     const d = await fetch(`/api/fenmiaozhen/link/${enc}`).then(r => r.json());
-    const curUrl = (d.ok && d.url) ? d.url : '';
-    const entered = prompt('🔗 修改分秒帧审核链接：', curUrl || 'https://www.mediatrack.cn/');
+    if (!d.ok) throw new Error(d.message || '无法读取上传地址');
+    const curUrl = d.url || '';
+    const entered = prompt('🔗 修改分秒帧上传项目页地址：', curUrl || 'https://app.mediatrack.cn/');
     if(!entered) return;
     const saved = await fetch(`/api/fenmiaozhen/link/${enc}`, {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({url: entered})
     }).then(r => r.json());
     if(saved.ok){
-      toast('✅ 链接已更新', 'success');
+      toast('上传地址已更新', 'success');
     } else {
       toast('❌ 保存失败: '+(saved.msg||''), 'error');
     }

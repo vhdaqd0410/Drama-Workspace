@@ -537,6 +537,42 @@ class Database:
                 ("剪辑中",),
             ))
 
+    def review_board_projects(self):
+        """分秒帧页不读取制作部成千上万的待同步项目和分集长文本。"""
+        with self.get_conn() as conn:
+            rows = conn.execute("""SELECT name, department, source_root, custom_status, sync_progress,
+                production_path, group_path, current_episodes, total_episodes, project_month
+                FROM projects WHERE source_root <> '' AND custom_status NOT IN ('', '待同步')""")
+            return [dict(r) for r in rows]
+
+    def delivery_reminder_projects(self):
+        """通知面板只用交期和判断初审/归档所需的字段。"""
+        with self.get_conn() as conn:
+            rows = conn.execute("""SELECT name, department, custom_status, group_path, delivered_date, due_date
+                FROM projects WHERE delivered_date <> '' OR due_date <> '' ORDER BY created_at DESC""")
+            return [dict(r) for r in rows]
+
+    def apply_detected_delivery(self, project, status, stamp):
+        """仅在状态、路径与范围仍符合本次检测快照时落库。"""
+        delivered = project.get("last_delivered_at") or (stamp if status == "delivered" else "")
+        with self.get_conn() as conn:
+            updated = conn.execute("""UPDATE projects SET delivery_status=?, last_delivered_at=?,
+                       delivered_date=CASE WHEN ?='delivered' AND TRIM(COALESCE(delivered_date,''))=''
+                                           THEN ? ELSE delivered_date END
+                   WHERE id=? AND name=? AND COALESCE(custom_status,'')=?
+                       AND COALESCE(delivery_status,'pending')=? AND COALESCE(last_delivered_at,'')=?
+                       AND COALESCE(leader_partial_episodes,0)=? AND COALESCE(total_episodes,0)=?
+                       AND group_path IS ? AND production_path IS ? AND status_changed_at IS ?""",
+                (status, delivered or None, status, delivered[:10], project["id"], project["name"],
+                 project.get("custom_status") or "", project.get("delivery_status") or "pending",
+                 project.get("last_delivered_at") or "", project.get("leader_partial_episodes") or 0,
+                 project.get("total_episodes") or 0, project.get("group_path"), project.get("production_path"),
+                 project.get("status_changed_at")))
+        if updated.rowcount:
+            _notify_projects_changed()
+            return True
+        return False
+
     def get_all_projects(self):
         with self.get_conn() as conn:
             rows = conn.execute(
@@ -582,13 +618,13 @@ class Database:
         (action='状态变更' AND REPLACE(detail,' ','')='剪辑中->审核中'))"""
 
     def record_first_review(self, conn, names):
-        """与状态 UPDATE 在同一事务中执行，仅剪辑中首次进入审核中时插入。"""
+        """与状态 UPDATE 在同一事务中执行，从剪辑或待送审首次进入审核中时插入。"""
         if not names:
             return
         slots = ",".join("?" for _ in names)
         conn.execute(f"""INSERT INTO audit_logs(project_name,action,detail)
             SELECT p.name,'初版交付','首次送审' FROM projects p
-            WHERE p.name IN ({slots}) AND p.custom_status='剪辑中'
+            WHERE p.name IN ({slots}) AND p.custom_status IN ('剪辑中','待提交审核')
             AND NOT EXISTS (SELECT 1 FROM audit_logs
                 WHERE project_name=p.name AND created_at>=p.created_at AND {self._REVIEW_EVENT})""", names)
 
@@ -695,7 +731,7 @@ class Database:
             )
         _notify_projects_changed()
 
-    def replace_episode_assignment(self, name, plan, total, *, previous=None):
+    def replace_episode_assignment(self, name, plan, total, *, previous=None, start_editing=False):
         """同步替换分集和工作量。带快照的请求在写入时再次核对项目及分集。"""
         from collections import Counter
         sql = """UPDATE projects SET episode_plan=?, editor_workload=?,
@@ -712,6 +748,15 @@ class Database:
             updated = conn.execute(sql, args).rowcount == 1
             if previous is not None and not updated:
                 raise LookupError("项目或分集已变化，请重新读取后再同步")
+            if start_editing and updated:
+                # 同一事务内核对最新阶段。调整分集不能中断审核、修改、质检或交付。
+                phase = conn.execute("SELECT COALESCE(custom_status,'') FROM projects WHERE name=?",
+                                     (name,)).fetchone()[0]
+                if phase in ("", "待同步", "分集中"):
+                    conn.execute("""UPDATE projects SET custom_status='剪辑中',
+                                    status_changed_at=datetime('now','localtime') WHERE name=?""", (name,))
+                    conn.execute("INSERT INTO audit_logs(project_name,action,detail) VALUES (?,?,?)",
+                                 (name, "状态变更", (phase or "未设置") + " -> 剪辑中"))
         if updated:
             _notify_projects_changed()
         return updated

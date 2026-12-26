@@ -174,7 +174,7 @@ a{color:var(--blue);text-decoration:none}
 .fm-fold-arrow{font-size:10px;color:var(--text-sec);width:14px}
 .fm-sec-count{font-size:11px;font-weight:500;color:var(--text-sec);background:var(--wb-track,#e8ebf0);padding:1px 8px;border-radius:9px}
 .fm-sec-hint{margin-left:auto;font-size:11.5px;font-weight:400;color:var(--text-sec);opacity:.75}
-.fm-row{display:grid;grid-template-columns:minmax(0,1fr) 110px 96px 88px auto;align-items:center;gap:10px;padding:11px 16px 11px 13px;border-bottom:1px solid var(--wb-border,#f5f6f8);border-left:3px solid transparent}
+.fm-row{display:grid;grid-template-columns:minmax(0,1fr) 110px 96px 88px 290px;align-items:center;gap:10px;padding:11px 16px 11px 13px;border-bottom:1px solid var(--wb-border,#f5f6f8);border-left:3px solid transparent}
 .fm-row:last-child{border-bottom:none}
 .fm-row:hover{background:var(--wb-soft,#fafbfc)}
 /* 行左侧色条：绿=已配置，红=未填链接，一眼分辨 */
@@ -191,11 +191,12 @@ a{color:var(--blue);text-decoration:none}
 .fm-flag.ok{background:var(--wb-mint-bg,#dcfce7);color:var(--wb-mint,#15803d);border:1px solid var(--wb-border,#bbf7d0)}
 .fm-flag.miss{background:var(--wb-rose-bg,#fee2e2);color:var(--wb-rose,#b91c1c);border:1px solid var(--wb-border,#fecaca)}
 .fm-flag.stale{background:var(--wb-soft,#f4f4f5);color:var(--wb-muted,#71717a);border:1px solid var(--wb-border,#e4e4e7)}
-.fm-row-acts{display:flex;gap:6px;justify-self:end}
+.fm-row-acts{display:flex;gap:6px;justify-self:end;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .fm-sec-note{padding:8px 16px;font-size:11.5px;color:var(--text-sec);background:var(--wb-surface,#fcfcfd);opacity:.85;border-bottom:1px solid var(--wb-border,#f5f6f8);line-height:1.6}
 .fm-empty-sm{display:flex;align-items:center;justify-content:center;padding:26px 16px;font-size:12.5px;color:var(--text-sec);border-bottom:1px solid var(--wb-border,#f5f6f8)}
 .fm-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:60px 24px;color:var(--text-sec);font-size:13px;line-height:1.8;min-height:420px}
-@media(max-width:900px){.fm-input{width:100%}.fm-bar-right{width:100%;margin-left:0}.fm-row{grid-template-columns:minmax(0,1fr) 88px 80px auto;gap:8px}.fm-row .fm-tag.dept{display:none}.fm-flag{display:none}}
+@media(max-width:900px){.fm-input{width:100%}.fm-bar-right{width:100%;margin-left:0}.fm-row{grid-template-columns:minmax(0,1fr) 80px 288px;gap:8px}.fm-row>div:nth-child(2),.fm-row>div:nth-child(4){display:none}}
+@media(max-width:660px){.fm-row{grid-template-columns:minmax(0,1fr) auto}.fm-row-acts{grid-column:1/-1;justify-self:start}.fm-tools-tip{display:none}}
 @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
 .stats-row{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin-bottom:20px}
 .stat-card{background:var(--card);border-radius:var(--radius-lg);padding:18px 20px;box-shadow:var(--shadow);display:flex;align-items:center;gap:14px}
@@ -616,7 +617,7 @@ a{color:var(--blue);text-decoration:none}
 .ep-block-miss .ep-person-unassigned .ep-person-range { color: var(--wb-muted,#6b6b70); }
 .ep-detail-btn { font-size: 11px; padding: 2px 8px; border-radius: 4px; border: 1px solid currentColor; background: transparent; cursor: pointer; margin-top: 4px; color: inherit; font-family: inherit; }
 .ep-detail-btn:hover { opacity: 0.8; }
-.ep-fold-btn { float: right; margin-top: 0 !important; padding: 0 6px !important; font-size: 10.5px !important; border-color: transparent !important; background: transparent !important; color: var(--wb-rose,#c5221f) !important; opacity: .85; }
+.ep-fold-btn { float: right; margin-top: 0 !important; padding: 0 6px !important; font-size: 10.5px !important; border-color: transparent !important; background: transparent !important; color: var(--text-sec) !important; opacity: .95; }
 .ep-fold-btn:hover { opacity: 1; }
 .ep-missing-summary.has-missing .ep-fold-btn { color: var(--wb-rose,#c5221f); }
 .ep-detail-grid { display: grid; grid-template-columns: 56px 1fr 72px; gap: 4px 10px; align-items: center; font-size: 12px; }
@@ -1676,6 +1677,197 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 .live-track{height:4px;grid-column:2/-1;background:var(--wb-track,#e9edf3);border-radius:4px;overflow:hidden}
 .live-track i{display:block;height:100%;border-radius:inherit;background:var(--live-color);transition:width .42s cubic-bezier(.2,.7,.2,1)}
 @media(max-width:850px){.wb-task-dock{margin:9px 16px 0}.live-task{grid-template-columns:42px minmax(90px,1fr) auto 40px}.live-detail{grid-column:2/4;grid-row:2}.live-count{grid-column:3;grid-row:1}.live-pct{grid-column:4;grid-row:1}.live-track{grid-row:3}}
+/* 分秒帧逐轮审核。普通项目不占位，修改中保留单行摘要。 */
+.fmr-strip{display:flex;align-items:center;min-width:0;gap:4px;padding:0 5px 0 9px;background:var(--wb-panel);border-radius:7px;box-shadow:inset 0 0 0 1px var(--wb-line);margin:5px 0}
+.fmr-strip button,#fm-review button{appearance:none;font-family:inherit;cursor:pointer;border:0;background:transparent;white-space:nowrap;transition:background .14s,color .14s,box-shadow .14s}
+.fmr-strip button{border-radius:5px;color:var(--blue);font-weight:550;font-size:12px;line-height:22px;padding:0 6px}
+.fmr-strip button:first-child{padding:4px 0;flex:1;text-align:left;color:var(--text-sec);min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fmr-strip button:hover{color:var(--blue);background:var(--blue-light)}
+.fmr-strip button:first-child:hover{background:none}
+.fmr-strip b{margin-left:4px;color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.fmr-strip em{font-weight:600;font-style:normal;margin-left:6px;color:var(--danger)}
+.fmr-strip span{margin-left:6px;color:var(--text-sec)}
+.fmr-strip.is-ready em{color:var(--wb-good)}
+.fmr-strip.is-ready{background:var(--wb-mint-bg);box-shadow:none}
+.fmr-strip.is-busy button:first-child{color:var(--blue)}
+.fmr-strip.is-warn button:first-child{color:var(--wb-warn)}
+.fmr-strip button:disabled,#fm-review button:disabled{opacity:.55;cursor:default}
+.episode-actions button.fmr-link{color:var(--blue);border-color:var(--wb-border);background:var(--card)}
+#fm-review{margin:auto;border:1px solid var(--wb-border);border-radius:17px;padding:0;width:min(612px,94vw);max-width:none;max-height:min(790px,91vh);overflow:hidden;color:var(--text);background:var(--card);box-shadow:0 28px 76px #0d1b3430,0 6px 16px #07173714;font-size:13px;line-height:1.6}
+#fm-review[open]{display:flex;flex-direction:column;animation:fmrIn .18s ease-out}
+#fm-review::backdrop{background:rgb(15 24 40 / 38%)}
+@keyframes fmrIn{from{transform:translateY(6px);opacity:.1}}
+#fm-review header{position:relative;padding:20px 54px 16px 23px;border-bottom:1px solid var(--wb-line)}
+#fm-review h2{font-size:18px;font-weight:650;letter-spacing:.15px;line-height:1.4;margin:0}
+.fmr-headline,.fmr-line,.fmr-copy,.fmr-pick:not([hidden]),#fm-review footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.fmr-round{color:var(--wb-sky);background:var(--wb-sky-bg);font-size:11px;line-height:20px;padding:0 8px;border-radius:6px;font-weight:600}
+.fmr-project{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:3px;color:var(--text-sec)}
+#fm-review .fmr-close{position:absolute;right:16px;top:19px;width:30px;height:30px;background:var(--wb-soft);color:var(--text-sec);font-size:21px;line-height:27px;border-radius:50%}
+#fm-review .fmr-close:hover{color:var(--text);background:var(--wb-track)}
+#fm-review section{overflow:auto;overscroll-behavior:contain;padding:16px 23px 19px;min-height:0}
+#fm-review textarea,#fm-review select{width:100%;background:var(--wb-panel);border:1px solid var(--wb-border);font:inherit;color:inherit;padding:10px 12px;border-radius:9px;resize:vertical}
+#fm-review textarea{margin-top:8px;display:block;min-height:92px;max-height:28vh}
+#fm-review select{padding:5px 7px;flex:1;min-width:125px}
+#fm-review :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.fmr-links{overflow-wrap:anywhere;max-height:24vh;overflow:auto}
+.fmr-links:not(:empty){padding:11px 13px;background:var(--wb-panel);border-radius:9px;margin-top:12px}
+.fmr-links label{display:flex;gap:8px;margin-top:8px;align-items:baseline;cursor:pointer}
+.fmr-found,#fm-review .ok{color:var(--wb-good)}
+.fmr-found{font-weight:650;margin-bottom:2px}
+.fmr-sub,#fm-review small{font-size:12px;color:var(--text-sec)}
+.fmr-sub{margin-top:10px}
+.fmr-hint:not(:empty){margin-top:10px;color:var(--wb-good)}
+.fmr-hint.is-warn,#fm-review .missing{color:var(--danger)}
+#fm-review .wait{color:var(--wb-warn)}
+#fm-review footer{padding:14px 23px;justify-content:flex-end;border-top:1px solid var(--wb-line);background:var(--wb-panel)}
+#fm-review .fmr-btn{border:1px solid var(--wb-border);background:var(--card);padding:6px 12px;border-radius:7px;font-size:12.5px;line-height:18px;color:var(--text);font-weight:550}
+#fm-review .fmr-btn:not(:disabled):hover{background:var(--blue-light);color:var(--blue)}
+#fm-review .fmr-btn:not(:disabled):active{transform:translateY(1px)}
+#fm-review .fmr-btn.primary{background:#1d68ce;border-color:#1d68ce;color:#fff}
+#fm-review .fmr-btn.primary:not(:disabled):hover{background:#1556bc;color:white}
+#fm-review .fmr-btn.quiet{color:var(--blue);border:0;background:none;padding:4px 0}
+#fm-review .fmr-btn.quiet:hover{text-decoration:underline}
+.fmr-line :last-child{margin-left:auto}
+.fmr-line strong{font-size:13px;overflow-wrap:anywhere}
+.fmr-count{padding:13px 16px;background:var(--wb-panel);border-radius:10px;margin-top:14px}
+.fmr-count>div{display:flex;align-items:center;gap:16px;justify-content:space-between}
+.fmr-count b{font-size:22px;line-height:1.45;font-variant-numeric:tabular-nums}
+#fm-review .fmr-count b small{font-size:14px;font-weight:500}
+.fmr-count span{font-weight:650}
+.fmr-count progress{display:block;border:0;height:5px;width:100%;border-radius:4px;margin-top:10px;appearance:none;background:var(--wb-track)}
+.fmr-count progress::-webkit-progress-bar{background:var(--wb-track);border-radius:4px}
+.fmr-count progress::-webkit-progress-value{background:var(--wb-good);border-radius:4px;transition:width .25s}
+.fmr-people{list-style:none;padding:0;margin:7px 0}
+.fmr-people li{display:grid;grid-template-columns:minmax(4.4em,6em) 1fr 60px;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--wb-line)}
+.fmr-people strong{font-weight:600;overflow-wrap:anywhere}
+.fmr-people small{text-align:right;font-weight:550}
+.fmr-episodes{display:flex;gap:5px;flex-wrap:wrap;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.fmr-episodes span{padding:2px 7px;min-width:31px;text-align:center;border-radius:6px}
+.fmr-episodes .ok{background:var(--wb-mint-bg)}
+.fmr-episodes .missing{background:var(--wb-rose-bg)}
+.fmr-episodes .wait,.fmr-notes{background:var(--wb-gold-bg)}
+.fmr-notes{color:var(--wb-gold);padding:9px 12px;border-radius:8px;font-size:12px;overflow-wrap:anywhere;margin-top:10px}
+.fmr-copy{padding-top:6px;justify-content:flex-end}
+.fmr-copy .fmr-sub{margin:0 auto 0 0}
+.fmr-folder{margin-top:16px;border:1px solid var(--wb-line);padding:10px 14px 12px;border-radius:10px}
+.fmr-folder label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--text-sec)}
+.fmr-folder input{accent-color:var(--blue);width:14px;height:14px}
+.fmr-folder .fmr-line+.fmr-pick,.fmr-folder .fmr-line:last-child{margin-top:8px}
+.fmr-empty,.fmr-loading{background:var(--wb-panel);text-align:center;padding:28px 18px;border-radius:10px;margin-top:14px;color:var(--text-sec)}
+.fmr-loading{display:flex;align-items:center;flex-direction:column;gap:5px}
+.fmr-loading b{color:var(--text);font-size:14px}
+.fmr-loading i{border:2px solid var(--wb-track);border-top-color:var(--blue);border-radius:50%;width:22px;height:22px;margin-bottom:8px;animation:fmrSpin .75s linear infinite}
+@keyframes fmrSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){ #fm-review[open],.fmr-loading i{animation:none}}
+@media(max-width:520px){ #fm-review section,#fm-review header,#fm-review footer{padding:13px 15px}#fm-review header{padding-right:50px}.fmr-people li{grid-template-columns:4em 1fr 53px;gap:6px}.fmr-line small{display:none}.fmr-copy .fmr-sub{width:100%}}
+/* 在概览下方显示一次全流程。卡片保留当前状态与下一步。 */
+:root:not([data-wb-theme=dark]) :is(.flow-summary,.flow-next,.flow-more,.fmr-strip,.fmr-link,#fm-review){
+ --wb-soft:#f3f5f9;--wb-track:#e4e9f1;--wb-border:#dfe4ec;
+ --wb-sky:#235fab;--wb-sky-bg:#eaf2ff;--wb-rose-bg:#fff0f1;--wb-gold-bg:#fff5e0;
+ --wb-gold:#94520b;--wb-mint-bg:#e5f7ef;--wb-mint:#137052;
+}
+#statsRow{gap:12px;margin-bottom:12px}
+#statsRow .stat-card{padding:11px 16px;gap:12px}
+#statsRow .stat-num{line-height:1.2;font-size:22px;font-variant-numeric:tabular-nums}
+#statsRow .stat-icon{width:37px;height:37px;border-radius:10px}
+.flow-summary{display:flex;align-items:center;gap:10px;background:var(--card);box-shadow:var(--shadow);border-radius:12px 12px 0 0;padding:8px 14px}
+#flowQueue{display:flex;align-items:center;flex:1;justify-content:space-between;min-width:0;overflow-x:auto;scrollbar-width:thin}
+#flowQueue>span{color:var(--text-sec);opacity:.64;font-size:15px}
+#flowQueue button,#showMonthCharts{border:none;background:none;color:var(--text);font:inherit;white-space:nowrap;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;transition:background .15s ease}
+#flowQueue b{background:var(--wb-soft);font-size:12px;font-weight:650;min-width:20px;line-height:19px;text-align:center;padding:0 5px;border-radius:6px;font-variant-numeric:tabular-nums}
+#flowQueue button:disabled{color:var(--text-sec);cursor:default}
+#flowQueue button:disabled b{font-weight:400}
+#flowQueue [data-stage="修改中"]:not(:disabled) b{background:var(--wb-gold-bg);color:var(--wb-gold)}
+#flowQueue [data-stage="审核中"]:not(:disabled) b{background:var(--wb-violet-bg,#f0eaff);color:var(--wb-violet,#7045b6)}
+#flowQueue [data-stage="交付中"]:not(:disabled) b{background:var(--wb-mint-bg);color:var(--wb-mint)}
+#flowQueue button:not(:disabled):hover,#showMonthCharts:hover,#showMonthCharts[aria-expanded=true]{background:var(--wb-soft);color:var(--blue)}
+#flowQueue button[aria-pressed=true],#flowQueue button[aria-pressed=true]:hover{color:white;background:#2268c7;font-weight:600}
+#flowQueue button[data-stage][aria-pressed=true] b{color:white;background:#ffffff2b}
+#showMonthCharts{color:var(--blue);padding:7px 10px;font-size:12px;margin-left:10px}
+#showMonthCharts:after{content:"";width:6px;height:6px;margin:0 2px 3px 0;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0}
+#showMonthCharts[aria-expanded=true]:after{transform:rotate(225deg) translate(-2px,-2px)}
+#overviewCharts[hidden]{display:none}
+#overviewCharts:not([hidden]){display:grid;grid-template-columns:1fr 1fr;background:var(--card);gap:14px;padding:3px 14px 12px}
+#filterBar{padding:9px 16px;margin-bottom:13px;border-radius:0 0 12px 12px;border-top:1px solid var(--wb-line)}
+#filterBar select{padding:5px 9px;min-width:100px;font-size:12px}
+#projectGrid .section-header{padding:10px 15px}
+#projectGrid .card{padding:14px 15px 13px 16px;min-width:0;display:flex;flex-direction:column;container-type:inline-size}
+#projectGrid .card-title-line .ep-search-btn{font-size:12px;line-height:16px;padding:3px 8px}
+#projectGrid .card-title-line{align-items:center}
+#projectGrid .card-title-name{text-wrap:pretty}
+#projectGrid .card-meta-line .dept-badge:last-of-type{margin-left:auto}
+#projectGrid .card-meta-line .dept-badge:not(:last-of-type){max-width:32%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#projectGrid .card-head{gap:7px;margin-bottom:9px}
+#projectGrid .card-stripe.jianji{background:#4085d8}
+#projectGrid .card-stripe.xiugai{background:#e29a37}
+#projectGrid .card-stripe.jiaofu{background:#22a980}
+#projectGrid .card-meta-line select.editable-badge{padding:4px 5px;font-weight:600;font-size:12px;order:-1;min-width:77px;width:auto;max-width:113px;appearance:auto;cursor:pointer}
+#projectGrid .card-meta-line option,#projectGrid .card-meta-line optgroup{color:var(--text);background:var(--card);font-weight:400}
+#projectGrid .card-meta-line .leader-flag{padding:3px 6px;font-size:11.5px}
+#projectGrid .card-meta-line .dept-badge{font-size:11px;padding:2px 5px}
+#projectGrid .card-plan-tools{display:grid;gap:3px;flex:none}
+#projectGrid .card-plan-tools button{display:flex;align-items:center;justify-content:center;min-width:42px;margin:0;line-height:15px;font-size:11px;padding:2px 5px;border-radius:6px}
+#projectGrid .card-plan-tools button[aria-expanded=true]{color:#fff;background:var(--blue)}
+#projectGrid .card-actions{display:flex;align-items:center;gap:5px;margin-top:8px;padding-top:9px;border-top:1px solid var(--wb-line)}
+#projectGrid .card-actions .btn{font-size:11.5px;padding:3px 7px;line-height:18px;border-radius:6px;white-space:nowrap}
+#projectGrid .card-actions [data-resubmit]{color:var(--blue);border-color:var(--blue)}
+#projectGrid .card-open-group{gap:5px}
+@container (max-width:380px){
+ #projectGrid .card-actions, #projectGrid .card-open-group{gap:4px}
+ #projectGrid .card-actions .btn{padding-inline:5px;font-size:11px}
+ #projectGrid .card-head .card-meta-line{gap:4px}
+ #projectGrid .card-head .card-meta-line .dept-badge{padding-inline:4px;max-width:27%}
+ #projectGrid .card-head .card-meta-line .leader-flag{font-size:11px;gap:4px}
+ #projectGrid .card-head .card-meta-line select.editable-badge{font-size:11.5px;min-width:71px}
+}
+#projectGrid .card-assignment{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px}
+#projectGrid .assign-summary{flex:1;min-width:0;margin:0;padding:5px 8px;line-height:1.55;overflow-wrap:anywhere}
+#projectGrid .card-todo{font-size:11.5px;padding:3px 6px;margin:0;white-space:nowrap;border-radius:6px;gap:2px}
+#qa2PassFailRow button[hidden]{display:none}
+.edit-complete .modal{width:min(480px,95vw)}
+.edit-complete p{margin-top:8px;color:var(--text-sec)}
+.edit-complete .modal-foot{flex-wrap:wrap}
+#projectGrid .card-progress{margin:8px 0 6px}
+#projectGrid .flow-next{display:flex;align-items:center;gap:6px;border-radius:8px;min-height:31px;margin:5px 0 7px;padding:4px 5px 4px 10px;background:var(--wb-panel);color:var(--text-sec);font-size:12px}
+.flow-next span{flex:1;min-width:0;line-height:1.45}
+.flow-next.is-fix span{color:var(--danger)}
+.flow-next.is-transfer span{color:var(--wb-good)}
+.flow-next.is-review span{color:var(--wb-violet,#6b489e)}
+#projectGrid button.flow-action{font:inherit;background:var(--card);color:var(--text);border:1px solid var(--wb-border);border-radius:6px;white-space:nowrap;cursor:pointer;padding:3px 8px;line-height:17px;transition:background .16s}
+#projectGrid button.flow-action:hover{border-color:var(--blue);color:var(--blue)}
+#projectGrid button.flow-action.is-primary{color:#fff;background:#2367c4;border-color:#2367c4}
+#projectGrid button.flow-action.is-primary:hover{background:#1955a5}
+#projectGrid button.flow-action:disabled{cursor:progress;opacity:.65}
+.flow-more{position:relative;margin-left:auto}
+.flow-more summary{cursor:pointer;list-style:none;display:inline-flex}
+.flow-more summary::-webkit-details-marker{display:none}
+.flow-more[open] summary{color:var(--blue);background:var(--blue-light)}
+.flow-more>div{position:absolute;right:0;bottom:calc(100% + 5px);display:grid;background:var(--card);padding:5px;min-width:144px;z-index:26;box-shadow:var(--shadow-lg);border-radius:10px;border:1px solid var(--border)}
+#projectGrid .flow-more>div button.btn{background:none;justify-content:flex-start;text-align:left;border:0;color:var(--text);padding:7px 10px;font-size:12px}
+#projectGrid .flow-more>div button:hover{background:var(--wb-panel);color:var(--blue)}
+#projectGrid .ep-missing-summary{padding:5px 8px;border-radius:8px}
+#projectGrid .card:is([data-phase="待提交审核"],[data-phase="审核中"],[data-phase="修改中"],[data-phase="待交付"],[data-phase="@qa"],[data-phase="交付中"],[data-phase="已完成"]) .ep-missing-summary.ok{
+  color:var(--text-sec);background:none;border:none;padding:2px 3px;margin:5px 0 0
+}
+#projectGrid .card .ep-missing-summary .ep-detail-btn.ep-fold-btn{color:var(--text-sec);background:transparent;font-weight:500}
+#projectGrid .card .ep-missing-summary .ep-detail-btn.ep-fold-btn:hover{color:var(--blue)}
+#projectGrid .ep-missing-summary .episode-actions{gap:5px;margin-top:4px;align-items:center}
+#projectGrid .episode-actions .ep-detail-btn{margin:0;padding:2px 6px;font-size:11.5px;line-height:17px;border-radius:5px}
+#projectGrid .episode-actions button[data-action]{background:var(--card);color:var(--text-sec);border:1px solid var(--border)}
+#projectGrid .episode-actions button:is([data-action="ep-revising"],[data-action="ep-delivery"]){background:var(--wb-panel);color:var(--blue);border-color:var(--border)}
+#projectGrid .episode-actions button:hover{color:var(--blue);border-color:var(--blue)}
+@media(max-width:1150px){
+ #flowQueue button{padding-inline:6px;gap:5px;font-size:12px}
+ #showMonthCharts{margin-left:0}
+ #statsRow .stat-card{padding:10px 11px;gap:9px}
+ #statsRow .stat-num{font-size:19px}
+}
+@media(max-width:930px){
+ #flowQueue{display:grid;grid-template-columns:repeat(4,1fr)}
+ #flowQueue>span{display:none}
+ #flowQueue button{justify-content:space-between}
+ #filterBar .filter-spacer{display:none}
+}
 </style>
 </head>
 <body>
@@ -1739,7 +1931,11 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   <div id="dashSkeleton" class="dash-sk"></div>
   <div id="boardNotice" role="status" hidden></div>
   <div class="stats-row" id="statsRow"><div class="loading-wrap"><div class="spinner"></div><div>加载统计数据...</div></div></div>
-  <div id="overviewCharts" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px"></div>
+  <div class="flow-summary">
+    <nav id="flowQueue" aria-label="按工作阶段筛选"></nav>
+    <button id="showMonthCharts" type="button" aria-controls="overviewCharts" aria-expanded="false">本月分布</button>
+  </div>
+  <div id="overviewCharts" hidden></div>
   <div class="filter-bar" id="filterBar">
     <div class="filter-group">
       <label>📅 月份</label>
@@ -1757,18 +1953,28 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
         <option value="@left">遗留未交</option>
         <option value="@all">有制作记录</option>
         <option value="@month">当月有制作记录</option>
-        <option value="分集中">分集中</option>
-        <option value="待提交审核">待提交审核</option>
-        <option value="待交付">待交付</option>
-        <option value="交付中">交付中</option>
-        <option value="剪辑中">剪辑中</option>
-        <option value="审核中">审核中（含复审）</option>
-        <option value="修改中">修改中</option>
-        <option value="待同步">待同步</option>
-        <option value="已交付">已交付</option>
-        <option value="待质检">待质检</option>
-        <option value="质检中">质检中</option>
-        <option value="已完成">已完成</option>
+        <optgroup label="制作">
+          <option value="待同步">待同步</option>
+          <option value="分集中">分集中</option>
+          <option value="剪辑中">剪辑中</option>
+        </optgroup>
+        <optgroup label="送审与修改">
+          <option value="待提交审核">待送审</option>
+          <option value="审核中">审核中（含复审）</option>
+          <option value="修改中">修改中</option>
+        </optgroup>
+        <optgroup label="交付准备与质检">
+          <option value="待交付">待交付</option>
+          <option value="@qa">质检（全部）</option>
+          <option value="待质检">待质检</option>
+          <option value="质检中">质检中</option>
+          <option value="@fix">质检待修复</option>
+        </optgroup>
+        <optgroup label="回传与归档">
+          <option value="交付中">待回传</option>
+          <option value="已交付">已交付</option>
+          <option value="已完成">已完成</option>
+        </optgroup>
       </select>
     </div>
     <div class="filter-group">
@@ -2028,9 +2234,9 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
                     id="qa2RecheckBtn" onclick="qa2RecheckFailed()"
                     title="只重检上次失败的集，其余集沿用上次结果">🔁 重检失败项</button>
             <button class="btn btn-sm" style="background:#2E7D32;color:#fff;font-weight:600;padding:6px 16px"
-                    onclick="qa2PassToDelivery()">✅ 通过 → 回传</button>
+                    id="qa2DeliverBtn" onclick="qa2PassToDelivery()">核对并回传</button>
             <button class="btn btn-sm" style="background:#c5221f;color:#fff;font-weight:600;padding:6px 16px"
-                    onclick="qa2FailToRevising()">❌ 失败 → 修改</button>
+                    id="qa2LocateBtn" onclick="qa2FilterRows('fail');qa2FocusIssues(qa2State.tmpProjectName)">定位失败集</button>
           </div>
         </div>
       </div>
@@ -2133,8 +2339,8 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
     </div>
   </div>
   <div class="fm-tip">
-    登录和上传都用 <b>⧉ 打开分秒帧窗口</b>（软件内的独立窗口，登录态长期保存）。<br>
-    打开时会自动把该项目的成片目录路径复制到剪贴板，在分秒帧上传对话框里按 <b>Ctrl+V</b> 可直接定位到目录。
+    <b>上传项目页</b> 用于登录和上传，地址可反复使用。上传时按 <b>Ctrl+V</b> 定位到成片目录。<br>
+    <b>本轮审阅</b> 填写发给制作部的分享链接。进入修改中后，点本轮批注查看负责人和缺件。
   </div>
   <div class="fm-list-wrap" id="fmListWrap">
     <div class="fm-empty">正在加载…</div>
@@ -2513,18 +2719,11 @@ window.__API_KEY__ = "{{ api_key|default('','safe') }}";
     } else {
       return _origFetch(input, init);
     }
-    // 优先走 X-API-KEY 请求头（不进 URL，避免密钥泄漏到访问日志）
-    init = init || {};
-    init.headers = init.headers || {};
-    if(init.headers instanceof Headers){
-      if(!init.headers.has('X-API-KEY')) init.headers.set('X-API-KEY', window.__API_KEY__);
-    } else if(!init.headers['X-API-KEY']){
-      init.headers['X-API-KEY'] = window.__API_KEY__;
-    }
-    // 保留 query 参数兜底（老代码/SSE 等未走该包装的调用）
-    if(!url.searchParams.get('key')){
-      url.searchParams.set('key', window.__API_KEY__);
-    }
+    // 只给同源工作台 API 添加请求头，不把密钥放入分享请求或访问日志。
+    if(url.origin !== location.origin || !url.pathname.startsWith('/api/')) return _origFetch(input, init);
+    const headers = new Headers(init?.headers || input?.headers);
+    if(!headers.has('X-API-KEY')) headers.set('X-API-KEY', window.__API_KEY__);
+    init = {...init, headers};
     if(typeof input === 'string'){
       return _origFetch(url.toString(), init);
     } else if(input && input.url){
@@ -2540,26 +2739,28 @@ window.__API_KEY__ = "{{ api_key|default('','safe') }}";
 window.onerror = function(msg, url, line, col, err){
 };
 </script>
-<script src="/static/js/wb-shared.js?v=20261219work2"></script>
+<script src="/static/js/wb-shared.js?v=20261226review1"></script>
 <script src="/static/js/wb-features.js?v=20261219review2"></script>
 <script src="/static/js/workbench-ui.js?v=20261219review2"></script>
 <script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
-<script src="/static/js/core.js?v=20261224range"></script>
-<script src="/static/js/project.js?v=20261224range"></script>
+<script src="/static/js/workflow.js?v=20261226review1"></script>
+<script src="/static/js/fm-review.js?v=20261226review1"></script>
+<script src="/static/js/core.js?v=20261226review1"></script>
+<script src="/static/js/project.js?v=20261226review1"></script>
 <script src="/static/js/tabs.js?v=20261224list"></script>
-<script src="/static/js/person-export.js?v=20261224clip"></script>
-<script src="/static/js/episode.js?v=20261224range"></script>
-<script src="/static/js/fenji-init.js?v=20261224range"></script>
-<script src="/static/js/fenji-assign.js?v=20261224range"></script>
-<script src="/static/js/qa.js?v=20261224range"></script>
+<script src="/static/js/person-export.js?v=20261226review1"></script>
+<script src="/static/js/episode.js?v=20261226review1"></script>
+<script src="/static/js/fenji-init.js?v=20261226review1"></script>
+<script src="/static/js/fenji-assign.js?v=20261226review1"></script>
+<script src="/static/js/qa.js?v=20261226review1"></script>
 <script src="/static/js/team.js?v=20261223void"></script>
-<script src="/static/js/deliverables.js?v=20261224rounds"></script>
+<script src="/static/js/deliverables.js?v=20261226review1"></script>
 <script src="/static/js/deliver-events.js?v=20261224range"></script>
-<script src="/static/js/deliver-batch.js?v=20261224range"></script>
+<script src="/static/js/deliver-batch.js?v=20261226review1"></script>
 <script src="/static/js/preview.js?v=20260815m"></script>
-<script src="/static/js/fenmiaozhen.js?v=20261124fm"></script>
-<script src="/static/js/status-menu.js?v=20261125sm"></script>
+<script src="/static/js/fenmiaozhen.js?v=20261226review1"></script>
+<script src="/static/js/status-menu.js?v=20261226review1"></script>
 <script src="/static/js/delivery-template-picker.js?v=20261130dt"></script>
 <script src="/static/js/custom-projects.js?v=20261224rounds"></script>
 <script src="/static/js/command-palette.js?v=20261219work2"></script>
@@ -2567,7 +2768,7 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/thumbnail.js?v=20260816"></script>
 <script src="/static/js/insights.js?v=20261219review2"></script>
 <script src="/static/js/data-center.js?v=20260819e"></script>
-<script src="/static/js/notifications.js?v=20261219review2"></script>
+<script src="/static/js/notifications.js?v=20261226review1"></script>
 <script src="/static/js/risk.js?v=20260823risk"></script>
 <script src="/static/js/live-progress.js?v=20261220live1"></script>
 <script src="/static/js/app.js?v=20261219work2"></script>

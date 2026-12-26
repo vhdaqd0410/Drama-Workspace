@@ -24,6 +24,7 @@ from flask import Flask, render_template, jsonify, request, send_file
 from db import Database
 import episode_number
 from sync_engine import SyncEngine
+import fm_api
 from watcher import Watcher
 from qa_engine import qa_engine
 
@@ -119,6 +120,8 @@ def _auth_gate():
         return None
     # API 请求校验 header 或 query param（兼容 fetch）
     provided = request.headers.get("X-API-KEY", "") or request.args.get("key", "")
+    if request.endpoint in ("parse_review", "project_review"):
+        provided = request.headers.get("X-API-KEY", "")
     if provided != _API_SECRET:
         return jsonify({"ok": False, "message": "Unauthorized"}), 401
 
@@ -156,6 +159,7 @@ def _bg(fn, *args, **kwargs):
 
 # 开发模式：禁用浏览器缓存，避免修改代码后看到旧页面
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+fm_api.register(app, lambda: sync_engine)
 
 
 @app.after_request
@@ -311,6 +315,15 @@ def api_projects():
         result['overview_stats'] = None
 
 
+    if request.args.get("board") == "1":
+        # 每个项目只传一次，保留旧客户端所需的平铺列表的原顺序与成员。
+        order = {id(p): i for i, p in enumerate(
+            p for section in result["sections"] for p in section["projects"])}
+        result["board_indices"] = {}
+        for key in ("production", "group_all", "group_completed"):
+            if all(id(item) in order for item in result[key]):
+                result["board_indices"][key] = [order[id(item)] for item in result.pop(key)]
+        result["reviews"] = sync_engine.reviews.cards()
     return jsonify(result)
 
 
@@ -1115,12 +1128,34 @@ def api_project_preview_folder(project_name):
 
 @app.route("/api/project/<path:project_name>/custom_status", methods=["POST"])
 def api_project_custom_status(project_name):
-    data = request.get_json(silent=True) or {}
-    status = data.get("custom_status", "")
+    data = request.get_json(silent=True)
+    if (not isinstance(data, dict) or not isinstance(data.get("custom_status"), str)
+            or (data.get("delivery_template") is not None and not isinstance(data["delivery_template"], str))):
+        return jsonify(ok=False, message="请明确选择要设置的项目阶段"), 400
+    status = data["custom_status"]
     # 改为「待交付」时前端会弹窗选模板，这里把选中的模板路径透传下去
     delivery_template = (data.get("delivery_template") or "").strip()
-    ok, msg = sync_engine.set_custom_status(project_name, status, delivery_template or None)
-    if ok: return jsonify({"ok": True, "message": msg})
+    reviews = sync_engine.reviews
+    with reviews.lock(project_name):
+        before = sync_engine.db.get_project(project_name)
+        if "expected_status" in data and before:
+            expected = data["expected_status"]
+            actual = before.get("custom_status") or ""
+            # 仅看板把尚未同步的空状态显示成「待同步」。
+            if expected != actual and not (expected == "待同步" and not actual):
+                return jsonify(ok=False, message="项目阶段已变化，请刷新看板后再操作"), 409
+        if "expected_review" in data:
+            try:
+                row = reviews.view(project_name)
+            except ValueError:
+                row = None
+            if not row or row["token"] != data["expected_review"] or row["status"] != "修改中":
+                return jsonify(ok=False, message="本轮审阅已更新，请重新打开修改明细核对"), 409
+        ok, msg = sync_engine.set_custom_status(project_name, status, delivery_template or None)
+        if ok:
+            prompt = bool(before and reviews.reviewing(status) and reviews.eligible(before)
+                          and before["custom_status"] != status and not reviews.damaged)
+            return jsonify(ok=True, message=msg, prompt_review=prompt)
     return jsonify({"ok": False, "message": msg}), 400
 
 
@@ -2012,6 +2047,7 @@ def main():
     port = web_cfg.get("port", 8080)
     logger.info("Web 服务启动: http://%s:%d", host, port)
 
+    sync_engine.reviews.monitor.start()
     threading.Thread(target=watcher.start, daemon=True).start()
 
     try:
@@ -2041,6 +2077,7 @@ if __name__ == "__main__":
 def create_app():
     if _isolated:
         return app
+    sync_engine.reviews.monitor.start()
     # 启动成片目录监听（桌面版走 create_app 也会生效；Web 版 main() 里也会调 start，
     # 已由 Watcher.start 的幂等保护避免重复启动）
     try:
