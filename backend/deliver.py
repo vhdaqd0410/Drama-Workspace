@@ -1080,9 +1080,18 @@ class DeliverMixin:
             message="源: " + src + " -> 目标: " + dst)
 
         try:
+            # 只在模板根过滤重复占位，不改原模板，不影响其他目录里同名的素材。
+            aliases = empty_subtitle_aliases(src, os.listdir(src))
+        except OSError as exc:
+            return False, "无法检查交付模板: " + str(exc)
+
+        def ignore_duplicate(path, names):
+            return aliases if os.path.normpath(path) == os.path.normpath(src) else ()
+
+        try:
             # 方案1：Python shutil.copytree（Windows本地路径最快）
             import shutil as _shutil
-            _shutil.copytree(src, dst)
+            _shutil.copytree(src, dst, ignore=ignore_duplicate)
             self.db.add_sync_log(
                 project_name, "交付文件夹复制完成", "delivery_folder->group",
                 file_path=src, status="success", message="已复制到: " + dst)
@@ -1096,7 +1105,12 @@ class DeliverMixin:
                     dst_unc = self._to_unc(dst) or dst
                 # /E 递归复制所有子目录（包括空的），不删除目标原有文件
                 cmd = ["robocopy", src, dst_unc, "/E", "/R:1", "/W:1", "/NP"]
-                _sp.run(cmd, capture_output=True, timeout=60)
+                if aliases:
+                    # /XD 指定完整源路径，避免把下级资料目录里的同名文件夹一并过滤。
+                    cmd.extend(["/XD", *(os.path.abspath(os.path.join(src, n)) for n in sorted(aliases))])
+                result = _sp.run(cmd, capture_output=True, timeout=60)
+                if result.returncode >= 8:
+                    raise OSError(f"robocopy 复制失败（退出码 {result.returncode}）")
                 if os.path.isdir(dst):
                     self.db.add_sync_log(
                         project_name, "交付文件夹复制完成(robocopy兜底)", "delivery_folder->group",
@@ -1270,7 +1284,8 @@ class DeliverMixin:
             task["task_id"] = tid
             task["unit"] = "文件夹"
             self.db.update_project_status(project_name, sync_progress="回传 0/%d 文件夹" % total)
-            aliases = empty_subtitle_aliases(src_parent, folder_names)
+            # 即使只选了旧占位，也要从同级真实目录判断。未选的字幕绝不加入回传。
+            aliases = empty_subtitle_aliases(src_parent, os.listdir(src_parent))
             skipped = set()
             for name in folder_names:
                 src, dst = os.path.join(src_parent, name), os.path.join(dst_parent, name)
@@ -1284,8 +1299,8 @@ class DeliverMixin:
                         with self._lock:
                             task.update(pct=whole,message=message,last_beat=time.time())
                         tr.update(tid,pct=whole,message=message)
-                    if name in aliases and not os.listdir(src):
-                        # 仅略过确实无内容的占位。子目录、说明文件等一律照常复制。
+                    if name in aliases:
+                        # 系统目录元数据不属于交付物，结束前复核占位是否仍为空。
                         skipped.add(name)
                         ok, msg = True, "重复的空字幕目录，已跳过"
                     else:
@@ -1326,7 +1341,7 @@ class DeliverMixin:
                 # 自动归档前再次检查整批目录，防止早先复制的文件在途中发生变化。
                 scope = _DeliveryScope(limit)
                 if limit:
-                    scope.expect_versions(folder_names)
+                    scope.expect_versions(set(folder_names) - skipped)
                 for name in folder_names:
                     if name in skipped:
                         continue
@@ -1334,9 +1349,12 @@ class DeliverMixin:
                                                       os.path.join(dst_parent, name),
                                                       include_file=lambda rel, size, folder=Path(name): scope.include(folder / rel, size)):
                         raise RuntimeError(name + " 最终复核失败")
-                if skipped and (not skipped.issubset(empty_subtitle_aliases(src_parent, folder_names))
-                                or any(os.listdir(os.path.join(src_parent, name)) for name in skipped)):
+                if skipped and not skipped.issubset(empty_subtitle_aliases(src_parent, os.listdir(src_parent))):
                     raise RuntimeError("字幕目录内容已变化，请重新核对")
+                if len(skipped) == total:
+                    task["partial"] = True
+                    status, detail = "done", "已跳过重复的空字幕目录，未回传文件。请选择实际字幕所在目录。"
+                    return
                 self._checked_delivery_limit(project_name, task)
                 with self._lock:
                     if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
@@ -1538,11 +1556,19 @@ class DeliverMixin:
                 tr.update(tid, current=current, total=total, pct=pct, message=message)
         scope = _DeliveryScope(self._checked_delivery_limit(project_name, task),
                                initial=task.get("task_type") == "initial_version")
-        if scope.limit and not scope.initial:
-            with os.scandir(src) as folders:
-                scope.expect_versions(entry.name for entry in folders if entry.is_dir(follow_symlinks=False))
         copy_options = {"include_file": scope.include} if scope.limit else {}
+        aliases = set()
+        if not scope.initial:
+            with os.scandir(src) as folders:
+                versions = {entry.name for entry in folders if entry.is_dir(follow_symlinks=False)}
+            aliases = empty_subtitle_aliases(src, versions)
+            if aliases:
+                copy_options["skip_root_dirs"] = aliases
+            if scope.limit:
+                scope.expect_versions(versions - aliases)
         result = self._copy_dir(src, dst, None, progress=report, transfer_progress=transfer, **copy_options)
+        if result[0] and aliases and not aliases.issubset(empty_subtitle_aliases(src, versions)):
+            return False, "字幕目录内容已变化，请重新核对"
         self._checked_delivery_limit(project_name, task)
         if scope.limit and result[0]:
             task["missing_note"] = scope.incomplete(src)
@@ -1570,6 +1596,7 @@ class DeliverMixin:
             self.db.update_project_status(project_name, sync_progress="回传 0/%d 文件" % _total)
             ok, msg = self._copy_with_progress(project_name, task, src, dst)
             if ok:
+                _total = task["total"]
                 now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 if task.get("missing_note"):
                     detail = "已回传现有文件，" + task["missing_note"] + "，未自动归档"

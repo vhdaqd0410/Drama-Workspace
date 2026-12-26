@@ -543,7 +543,7 @@ class SyncMixin:
         return path.resolve()
 
     @staticmethod
-    def _source_tree(root, patterns=(), *, include_file=None):
+    def _source_tree(root, patterns=(), *, include_file=None, skip_root_dirs=()):
         entries = {}
         def visit(folder):
             with os.scandir(folder) as it:
@@ -555,6 +555,8 @@ class SyncMixin:
                     if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
                         raise ValueError("源目录包含链接: " + str(rel))
                     if stat.S_ISDIR(st.st_mode):
+                        if len(rel.parts) == 1 and entry.name in skip_root_dirs:
+                            continue
                         entries[rel] = None
                         visit(entry.path)
                     elif stat.S_ISREG(st.st_mode):
@@ -658,7 +660,8 @@ class SyncMixin:
                 raise
             return False
 
-    def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None, *, include_file=None):
+    def _copy_dir(self, src, dst, exclude_patterns, progress=None, transfer_progress=None, *,
+                  include_file=None, skip_root_dirs=()):
         """按相对路径增量复制。独占发布已校验文件，不清理目标中已有内容。"""
         try:
             if not src or not dst:
@@ -669,7 +672,7 @@ class SyncMixin:
             patterns = exclude_patterns or ()
             if transfer_progress:
                 transfer_progress(0, 0, 0, "扫描源目录")
-            entries = self._source_tree(src, patterns, include_file=include_file)
+            entries = self._source_tree(src, patterns, include_file=include_file, skip_root_dirs=skip_root_dirs)
             dst.mkdir(parents=True, exist_ok=True)
             total = sum(info is not None for info in entries.values())
             status = CopyProgress(total, progress, transfer_progress)
@@ -704,7 +707,7 @@ class SyncMixin:
                     self._publish_file(src / rel, dst / rel, info)
                     status.checked()
             status.tick("复核源目录与目标目录")
-            if entries != self._source_tree(src, patterns, include_file=include_file):
+            if entries != self._source_tree(src, patterns, include_file=include_file, skip_root_dirs=skip_root_dirs):
                 raise ValueError("复制时源目录发生变化，请重新核对")
             self._dst_already_complete(src, dst, entries, content=False, strict=True, stamps=stamps, tick=status.tick)
             return True, "复制完成，文件已校验" if pending else "已校验，无需复制"

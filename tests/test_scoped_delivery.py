@@ -392,3 +392,88 @@ def test_empty_srt_alias_never_replaces_required_video(engine, project):
     _populate(root / "工程截图", [f"{n}.png" for n in range(5)])
     _populate(root / "SRT", [])
     assert not engine.list_files_by_mode("demo", "delivery")["delivery_check"]["all_ok"]
+
+
+def test_delivery_template_does_not_create_second_subtitle_folder(engine, project, base_config, tmp_path):
+    template = tmp_path / "template" / "000交付"
+    base_config["delivery_folder"] = str(template)
+    for name in ("4.字幕文件", "SRT"):
+        (template / name).mkdir(parents=True)
+    engine.set_custom_status("demo", "待交付")
+    delivery = project[0] / "000交付"
+    assert {d.name for d in delivery.iterdir()} == {"4.字幕文件"}
+    assert (template / "SRT").is_dir()
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_selected_template_skips_only_root_placeholder(engine, project, tmp_path, monkeypatch, fallback):
+    import shutil
+    if fallback:
+        if not shutil.which("robocopy"):
+            pytest.skip("Windows 的 robocopy 兜底")
+        monkeypatch.setattr(shutil, "copytree", Mock(side_effect=PermissionError("本机复制被拒绝")))
+    template = tmp_path / "template" / "000交付"
+    _populate(template / "SRT", ["desktop.ini"])
+    _populate(template / "4.字幕文件", [])
+    _populate(template / "3.无音乐有字幕", [])
+    _populate(template / "00成片" / "SRT", ["说明.txt"])
+    ok, msg = engine.set_custom_status("demo", "待交付", str(template))
+    delivery = project[0] / "000交付"
+    assert ok and "复制失败" not in msg, msg
+    assert not (delivery / "SRT").exists()
+    assert (delivery / "4.字幕文件").is_dir()
+    assert (delivery / "3.无音乐有字幕").is_dir()
+    assert (delivery / "00成片" / "SRT" / "说明.txt").is_file()
+    assert (template / "SRT" / "desktop.ini").is_file()
+
+
+@pytest.mark.parametrize("limit", [0, 3])
+@pytest.mark.parametrize("folder, other, metadata", [
+    ("4.字幕文件", "SRT", []),
+    ("06.字幕文件", "SRT", ["desktop.ini", "Thumbs.db"]),
+    ("SRT", "4.字幕文件", []),
+])
+def test_whole_delivery_leaves_empty_alias_at_source(engine, project, monkeypatch, limit, folder, other, metadata):
+    import deliver
+    monkeypatch.setattr(deliver.threading.Thread, "start", lambda t: t.run())
+    if not limit:
+        engine.db.set_leader_scope("demo", 3, 0)
+        engine.db.set_episodes("demo", 3, 0)
+    src, dst = (root / "000交付" for root in project)
+    _populate(src / "00成片", ["01.mp4", "02.mp4", "03.mp4"])
+    _populate(src / folder, ["01.srt", "02.srt", "03.SRT"])
+    _populate(src / other, metadata)
+    _populate(src / "截图", [f"{i}.jpg" for i in range(5)])
+    _populate(src / "截图" / other, ["说明.txt"])
+    assert engine.deliver_to_production("demo", expected_source=str(src))[0]
+    status = engine.get_deliver_status("demo")
+    assert status["status"] == "done" and not status["partial"], status["message"]
+    assert not (dst / other).exists()
+    assert {p.name for p in (src / other).iterdir()} == set(metadata)
+    assert (dst / "截图" / other / "说明.txt").is_file()
+    assert (dst / folder / "03.SRT").read_bytes() == b"03.SRT"
+    assert status["total"] == status["current"] == 12
+
+
+@pytest.mark.parametrize("only_placeholder", [False, True])
+def test_legacy_batch_skips_empty_subtitle_including_metadata(engine, project, monkeypatch, only_placeholder):
+    import deliver
+    monkeypatch.setattr(deliver.threading.Thread, "start", lambda t: t.run())
+    src, dst = (root / "000交付" for root in project)
+    _populate(src / "00成片", ["01.mp4", "02.mp4", "03.mp4"])
+    _populate(src / "4.字幕文件", ["01.srt", "02.srt", "03.srt"])
+    _populate(src / "SRT", ["desktop.ini"])
+    selected = ["SRT"] if only_placeholder else ["00成片", "SRT", "4.字幕文件"]
+    assert all(row["ok"] for row in engine.deliver_delivery_folders_batch("demo", selected))
+    status = engine.get_deliver_status("demo")
+    assert not (dst / "SRT").exists()
+    assert (src / "SRT" / "desktop.ini").is_file()
+    assert next(r for r in status["results"] if r["name"] == "SRT")["skipped"]
+    if only_placeholder:
+        assert status["partial"] and "空字幕" in status["message"]
+        assert not dst.exists()
+        engine._move_to_completed.assert_not_called()
+        assert engine.db.get_project("demo")["custom_status"] == "剪辑中"
+    else:
+        assert status["status"] == "done" and not status["partial"], status["message"]
+        assert (dst / "4.字幕文件" / "03.srt").is_file()

@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import detection
 import episode_number
 from db import db
-from output_dir_util import empty_subtitle_aliases
+from output_dir_util import empty_subtitle_aliases, is_subtitle_folder, unique_subtitle_folder
 
 logger = logging.getLogger("qa_engine")
 
@@ -412,7 +412,8 @@ class QAEngine:
                 # 带硬字幕的视频属于成片版本，不可用作外挂字幕目录。
                 layout['cp_like_folders'].append(subdir)
                 layout['all_folders'].append(subdir)
-            elif has_srt or (matched == '字幕文件' and not videos_here):
+            elif has_srt or (matched == '字幕文件' and not videos_here
+                             and not any(word in subdir for word in ('有字幕', '带字幕', '硬字幕'))):
                 layout['srt_folders'].append(subdir)
             elif videos_here:
                 layout['other_folders'].append(subdir)
@@ -484,6 +485,14 @@ class QAEngine:
             hardsub_folders = folder_layout.get('hardsub_folders') or [cp_folder]
             srt_folder = ((folder_layout.get('srt_folders') or [folder_layout.get('srt_folder')])[0]
                           if merged_opts.get('srt_folder') is None else merged_opts['srt_folder'])
+
+            # 预扫描后剪辑师可能才交回字幕。只纠正同一层已明确失效的通用目录选择。
+            if srt_folder and is_subtitle_folder(os.path.basename(srt_folder)):
+                relative = Path(srt_folder)
+                if not relative.anchor and ".." not in relative.parts:
+                    selected = unique_subtitle_folder(Path(project_path) / relative.parent)
+                    if selected:
+                        srt_folder = (relative.parent / selected).as_posix()
 
             # opts 以 merged_opts 为基础（已包含检测项复选 / sub_region / hardsub_folders）
             opts = dict(merged_opts)

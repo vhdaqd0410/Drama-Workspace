@@ -336,3 +336,45 @@ def test_full_qa_matches_delivery_preview_subtitles(tmp_path, tmp_db, qa, source
     report = qa.get_last_result(NAME)["extra_data"]
     assert report["srt_folder"] == source and report["srt_count"] == 2
     assert report["file_counts"]["3.无音乐有字幕"] == 2 and report["consistent"]
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+@pytest.mark.parametrize("placeholder", [False, True])
+def test_qa_recognizes_one_required_empty_subtitle_folder_without_creating_it(tmp_path, tmp_db, qa, limit, placeholder):
+    if not limit:
+        tmp_db.set_leader_scope(NAME, 2, 0)
+        tmp_db.set_episodes(NAME, 2, 0)
+    _put(tmp_path, "00成片", "01.mp4", "02.mp4")
+    _put(tmp_path, "3.无音乐有字幕")
+    _put(tmp_path, "4.字幕文件")
+    if placeholder:
+        _put(tmp_path, "SRT", "desktop.ini")
+    before = {p.name for p in tmp_path.iterdir() if p.is_dir()}
+    layout = qa_toolkits.auto_detect_folders(str(tmp_path), scope_limit=limit, preview=False)
+    assert layout["srt_folder"] == "4.字幕文件"
+    assert not layout["consistent"] and layout["srt_count"] == 0
+    _run(qa, tmp_path)
+    report = qa.get_last_result(NAME)["extra_data"]
+    assert report["srt_folder"] == "4.字幕文件"
+    assert not report["consistent"] and report["srt_count"] == 0
+    assert {p.name for p in tmp_path.iterdir() if p.is_dir()} == before
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+@pytest.mark.parametrize("nested", [False, True])
+def test_qa_rechecks_stale_srt_choice_for_the_same_version(tmp_path, tmp_db, qa, limit, nested):
+    if not limit:
+        tmp_db.set_leader_scope(NAME, 2, 0)
+        tmp_db.set_episodes(NAME, 2, 0)
+    root = tmp_path / "000交付" if nested else tmp_path
+    prefix = "000交付/" if nested else ""
+    _put(root, "00成片", "01.mp4", "02.mp4")
+    _put(root, "SRT")
+    layout = qa_toolkits.auto_detect_folders(str(tmp_path), scope_limit=limit, preview=False)
+    assert layout["srt_folder"] == prefix + "SRT"
+    _put(root, "4.字幕文件", "01.srt", "02.srt")
+    _run(qa, tmp_path, opts={"srt_folder": prefix + "SRT"}, folder_layout=layout)
+    report = qa.get_last_result(NAME)["extra_data"]
+    assert report["srt_folder"] == prefix + "4.字幕文件"
+    assert report["srt_count"] == 2 and report["consistent"]
+    assert list((root / "SRT").iterdir()) == []

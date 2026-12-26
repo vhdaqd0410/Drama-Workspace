@@ -22,27 +22,36 @@
 """
 import os
 import re
+import stat
 
 DEFAULT_DELIVERY_NAME = "000交付"
 
 
-# 仅匹配通用名，保留单独交付的语种、带字幕视频和其他指定版本。
-_SUBTITLE_ALIAS = re.compile(r"(?:\d+[\s.．、_-]*)?(?:字幕(?:文件)?|srt|subtitles?)", re.I)
+# 只认通用的外挂字幕目录。语种、硬字幕视频和其他指定版本独立交付。
+_SUBTITLE_ALIAS = re.compile(r"(?:\d+[\s.．、_-]*)?(?P<kind>字幕(?:文件)?|srt|subtitles?)", re.I)
+_FOLDER_METADATA = {"desktop.ini", "thumbs.db", ".ds_store"}
+
+
+def is_subtitle_folder(name):
+    return bool(_SUBTITLE_ALIAS.fullmatch(name.strip()))
 
 
 def empty_subtitle_aliases(root, names):
-    """有同级实际 SRT 文件时，返回重复的空字幕目录名。仅供核对，不改磁盘。"""
-    aliases = [n for n in names if _SUBTITLE_ALIAS.fullmatch(n.strip())]
-    if len(aliases) < 2:
+    """仅返回可忽略的同级空占位。两边均空时沿用模板的字幕文件夹，仍核对一份。"""
+    candidates = {n for n in names if is_subtitle_folder(n)}
+    if len(candidates) < 2:
         return set()
-    empty = set()
-    found_srt = False
-    for name in aliases:
+    empty, found_srt, named = set(), False, False
+    for name in candidates:
         try:
-            with os.scandir(os.path.join(root, name)) as entries:
+            folder = os.path.join(root, name)
+            st = os.stat(folder, follow_symlinks=False)
+            if not stat.S_ISDIR(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                continue
+            with os.scandir(folder) as entries:
                 occupied = False
                 for entry in entries:
-                    if entry.name.casefold() in {"desktop.ini", "thumbs.db", ".ds_store"}:
+                    if entry.name.casefold() in _FOLDER_METADATA and entry.is_file(follow_symlinks=False):
                         continue
                     occupied = True
                     if found_srt:
@@ -53,10 +62,26 @@ def empty_subtitle_aliases(root, names):
                         break
                 if not occupied:
                     empty.add(name)
+                if _SUBTITLE_ALIAS.fullmatch(name.strip()).group("kind").casefold() != "srt":
+                    named = True
         except OSError:
-            # 无法读取不能当成空目录。原有检查仍须报告缺件或读取失败。
+            # 不可读目录不能当成空目录，留给后续检查报告。
             continue
-    return empty if found_srt else set()
+    if found_srt:
+        return empty
+    if named:
+        return {n for n in empty if n.strip().casefold().endswith("srt")}
+    return set()
+
+
+def unique_subtitle_folder(root):
+    """确定同级唯一的通用字幕目录。有多份实际内容时不替用户选择。"""
+    with os.scandir(root) as entries:
+        names = {e.name for e in entries if is_subtitle_folder(e.name)
+                 and e.is_dir(follow_symlinks=False)
+                 and not getattr(e.stat(follow_symlinks=False), "st_file_attributes", 0) & 0x400}
+    active = names - empty_subtitle_aliases(root, names)
+    return next(iter(active)) if len(active) == 1 else None
 
 
 def _folder_name_of(path):

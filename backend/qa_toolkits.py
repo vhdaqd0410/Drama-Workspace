@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import detection
 import episode_number
+from output_dir_util import unique_subtitle_folder
 
 logger = logging.getLogger("qa_toolkits")
 
@@ -271,6 +272,17 @@ def auto_detect_folders(base, scope_limit=0, *, preview=True):
                         hardsub_matches.append(f)
                 except OSError:
                     continue
+
+    if cp_match and not srt_match:
+        # 无文件的字幕目录也有交付要求。只看成片同层，避免误用其他版本的目录。
+        parent = os.path.dirname(cp_match)
+        root = os.path.join(base, parent)
+        try:
+            selected = unique_subtitle_folder(root)
+            if selected:
+                srt_match = (parent + "/" if parent else "") + selected
+        except OSError:
+            pass
 
     out["cp_folder"] = cp_match
     out["srt_folder"] = srt_match
