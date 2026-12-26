@@ -22,7 +22,13 @@ def run_gc(code):
         "import sys, json\n"
         "sys.path.insert(0, r'%s')\n"
         "sys.path.insert(0, r'%s')\n"
-        "import generate_commission as gc\n"
+        "from pathlib import Path\n"
+        "from unittest.mock import patch\n"
+        "import config_loader\n"
+        "example = Path(config_loader.__file__).resolve().parents[1] / 'config.example.json'\n"
+        "sample = config_loader.load_config(example)\n"
+        "with patch.object(config_loader, 'load_config', return_value=sample):\n"
+        "    import generate_commission as gc\n"
         "%s\n"
     ) % (SRC, os.path.join(BASE, "backend"), code)
     r = subprocess.run([sys.executable, "-c", full], capture_output=True,
@@ -45,7 +51,7 @@ class FixedBonusTests(unittest.TestCase):
 
     def _records(self, extra):
         base = [
-            {"身份证姓名": "任显翔", "角色": "一卡剪辑", "项目ID": "10001",
+            {"身份证姓名": "示例剪辑师", "角色": "一卡剪辑", "项目ID": "10001",
              "项目类型": "AI海外真人", "AI项目名称": "《正常A》",
              "开始日期": None, "结束日期": None, "完成明细": "1-45",
              "单项目数/集数": 45, "原始集数": 45, "超时集数": 0,
@@ -58,7 +64,7 @@ class FixedBonusTests(unittest.TestCase):
         code = (
             _recs_literal(self._records([])) + "\n"
             "cd = gc.compute_commission(recs, {})\n"
-            "print('RESULT:' + json.dumps(cd['任显翔'], ensure_ascii=False, default=str))\n"
+            "print('RESULT:' + json.dumps(cd['示例剪辑师'], ensure_ascii=False, default=str))\n"
         )
         d = run_gc(code)
         self.assertEqual(d["total_episodes"], 45)
@@ -68,7 +74,7 @@ class FixedBonusTests(unittest.TestCase):
 
     def test_fixed_commission_replaces_per_episode(self):
         """填了 800：该项目 5 集不进单价池，提成 = 正常45集的100 + 800。"""
-        extra = [{"身份证姓名": "任显翔", "角色": "一卡剪辑", "项目ID": "",
+        extra = [{"身份证姓名": "示例剪辑师", "角色": "一卡剪辑", "项目ID": "",
                   "项目类型": "AI海外真人", "AI项目名称": "《自定义》",
                   "开始日期": None, "结束日期": None, "完成明细": "自定义项目",
                   "单项目数/集数": 5, "原始集数": 5, "超时集数": 0,
@@ -77,7 +83,7 @@ class FixedBonusTests(unittest.TestCase):
         code = (
             _recs_literal(self._records(extra)) + "\n"
             "cd = gc.compute_commission(recs, {})\n"
-            "print('RESULT:' + json.dumps(cd['任显翔'], ensure_ascii=False, default=str))\n"
+            "print('RESULT:' + json.dumps(cd['示例剪辑师'], ensure_ascii=False, default=str))\n"
         )
         d = run_gc(code)
         self.assertEqual(d["total_episodes"], 50, "M 列展示应含全部集数")
@@ -87,7 +93,7 @@ class FixedBonusTests(unittest.TestCase):
 
     def test_only_fixed_no_shortage_penalty(self):
         """只有固定提成项目的人，不能被按缺集扣钱。"""
-        extra = [{"身份证姓名": "任显翔", "角色": "一卡剪辑", "项目ID": "",
+        extra = [{"身份证姓名": "示例剪辑师", "角色": "一卡剪辑", "项目ID": "",
                   "项目类型": "AI海外真人", "AI项目名称": "《自定义》",
                   "开始日期": None, "结束日期": None, "完成明细": "自定义项目",
                   "单项目数/集数": 5, "原始集数": 5, "超时集数": 0,
@@ -96,7 +102,7 @@ class FixedBonusTests(unittest.TestCase):
         code = (
             _recs_literal(extra) + "\n"
             "cd = gc.compute_commission(recs, {})\n"
-            "print('RESULT:' + json.dumps(cd['任显翔'], ensure_ascii=False, default=str))\n"
+            "print('RESULT:' + json.dumps(cd['示例剪辑师'], ensure_ascii=False, default=str))\n"
         )
         d = run_gc(code)
         self.assertEqual(d["shortage_penalty"], 0, "只有固定提成时不该缺集扣款")
@@ -105,17 +111,17 @@ class FixedBonusTests(unittest.TestCase):
     def test_custom_not_in_group_project_count(self):
         """组长部数提成不计自定义项目。"""
         recs = [
-            {"身份证姓名": "张大强", "角色": "剪辑组长", "项目ID": "10001",
+            {"身份证姓名": "示例组长", "角色": "剪辑组长", "项目ID": "10001",
              "项目类型": "AI海外真人", "AI项目名称": "《A》",
              "开始日期": None, "结束日期": None, "完成明细": "",
              "单项目数/集数": 10, "原始集数": 10, "超时集数": 0,
              "超时明细": [], "参与剪辑": True},
-            {"身份证姓名": "任显翔", "角色": "一卡剪辑", "项目ID": "10002",
+            {"身份证姓名": "示例剪辑师", "角色": "一卡剪辑", "项目ID": "10002",
              "项目类型": "AI海外真人", "AI项目名称": "《B》",
              "开始日期": None, "结束日期": None, "完成明细": "",
              "单项目数/集数": 45, "原始集数": 45, "超时集数": 0,
              "超时明细": [], "参与剪辑": True},
-            {"身份证姓名": "任显翔", "角色": "一卡剪辑", "项目ID": "99999",
+            {"身份证姓名": "示例剪辑师", "角色": "一卡剪辑", "项目ID": "99999",
              "项目类型": "AI海外真人", "AI项目名称": "《自定义》",
              "开始日期": None, "结束日期": None, "完成明细": "自定义项目",
              "单项目数/集数": 5, "原始集数": 5, "超时集数": 0,
@@ -124,7 +130,7 @@ class FixedBonusTests(unittest.TestCase):
         code = (
             _recs_literal(recs) + "\n"
             "cd = gc.compute_commission(recs, {})\n"
-            "print('RESULT:' + json.dumps(cd['张大强'], ensure_ascii=False, default=str))\n"
+            "print('RESULT:' + json.dumps(cd['示例组长'], ensure_ascii=False, default=str))\n"
         )
         d = run_gc(code)
         self.assertEqual(d["project_count"], 2, "自定义项目不应计入全组项目数（应为 2 而非 3）")

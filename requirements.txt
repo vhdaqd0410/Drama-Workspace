@@ -7,8 +7,13 @@ Pillow>=8.0
 PyYAML>=6.0
 openpyxl>=3.0
 pystray>=0.19
+# 桌面窗口及分秒帧只读审阅使用 pywebview 随附的 WebView2 组件
+pywebview==6.2.1; sys_platform == "win32"
+
+# 提成表生成
+pandas>=2.0
 
 # 人名条识别插件 (plugins/nameplate) 依赖
 python-docx>=0.8.11      # docx 剧本解析
-pywin32>=305            # 生成含点击复制宏的 .xlsm（可选，缺则回退普通 xlsx）
+pywin32>=305            # Windows 资源管理器复制、剪贴板与 Excel 集成
 tkinterdnd2>=0.3        # GUI 拖拽导入（可选）

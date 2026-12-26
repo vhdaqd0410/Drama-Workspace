@@ -1,30 +1,18 @@
-# 视频工作台 - 配置模板
-# 复制此文件为 config.yaml 并根据实际环境修改
-
+# 视频工作台 · 首次运行示例
+# 只在全新副本中复制为 backend/config.yaml。从仓库根目录启动。
+# 本例仅使用 data/demo 下的本机目录。接入 NAS 时改为实际的绝对路径。
 nas:
-  # 制作部 NAS 根目录（N 盘）
+  # 制作部的素材来源及成片回传位置。左侧路径与 production_roots 保持一致。
   production_roots:
-    - N:\AI漫剧二部中转
-    - N:\AI漫剧一部中转\AI漫剧一部海外
-    - N:\AI漫剧九部中转\海外
-    - N:\AI漫剧六部中转
-  # 部门显示名映射
+    - data/demo/production
   production_labels:
-    N:\AI漫剧二部中转: AI漫剧二部
-    N:\AI漫剧一部中转\AI漫剧一部海外: AI漫剧一部海外
-    N:\AI漫剧九部中转\海外: AI漫剧九部海外
-    N:\AI漫剧六部中转: AI漫剧六部中转
-  # 各制作部源的递归扫描深度（可选）：项目在子文件夹时（如 分类目录 → 项目），
-  # 配置 recursive_depth 让扫描自动递归到子文件夹识别项目（默认3；0=只扫第一层）。
-  # 项目识别依据：名称含项目编号（如 00_10018_xxx）或内含成片结构目录。
+    data/demo/production: 示例一部
   production_roots_config:
-    N:\AI漫剧七部中转: {recursive_depth: 3}
-  # 组内 NAS 根目录（O 盘）
-  group_root: O:\AI漫剧剪辑一组
-  # UNC 路径映射（用于本地/服务器迁移）
-  unc_map:
-    'N:': \\192.168.8.234\ai漫剧中转盘
-    'O:': \\192.168.8.93\ai漫剧后期
+    data/demo/production: {recursive_depth: 3}
+  # 组内剪辑目录，与制作部目录分开。
+  group_root: data/demo/team
+  # 仅在需要映射盘符时填写。示例见 README。
+  unc_map: {}
 
 sync:
   mode: full
@@ -35,13 +23,22 @@ sync:
     - .DS_Store
     - ~$*
 
-# 成片输出目录名（相对每个项目根）
 output_dir_name: 01上映单集版
-# 交付导出目录
-delivery_folder: C:\Users\Admin\Desktop\000交付
+# 模板源目录按部门匹配，最后一项供其他部门使用。
+delivery_folder: data/demo/templates/000交付
+delivery_templates:
+  - departments: ['二部']
+    source: data/demo/templates/二部_交片
+  - departments: []
+    source: data/demo/templates/000交付
+
+fenmiaozhen:
+  exclude_dept_keywords: ['二部']
+  active_statuses: [分集中, 剪辑中, 待提交审核, 审核中, 修改中, 待交付, 待质检, 质检中]
 
 watcher:
-  enabled: true
+  # 初次体验关闭成片监听。确认路径、权限和回传策略后再按需开启。
+  enabled: false
   stable_seconds: 30
   extensions:
     - .mp4
@@ -56,8 +53,8 @@ special_projects: {}
 web:
   host: 127.0.0.1
   port: 8089
+  # 首次启动会自动生成 api_secret，仅在本机的 config.yaml 中保存。
 
-# 数据库路径（相对 main.py 或绝对路径均可）
 database: data/workbench.db
 
 logging:
