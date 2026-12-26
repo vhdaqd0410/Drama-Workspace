@@ -21,8 +21,42 @@
     只在都没有时才按部门模板新建。
 """
 import os
+import re
 
 DEFAULT_DELIVERY_NAME = "000交付"
+
+
+# 仅匹配通用名，保留单独交付的语种、带字幕视频和其他指定版本。
+_SUBTITLE_ALIAS = re.compile(r"(?:\d+[\s.．、_-]*)?(?:字幕(?:文件)?|srt|subtitles?)", re.I)
+
+
+def empty_subtitle_aliases(root, names):
+    """有同级实际 SRT 文件时，返回重复的空字幕目录名。仅供核对，不改磁盘。"""
+    aliases = [n for n in names if _SUBTITLE_ALIAS.fullmatch(n.strip())]
+    if len(aliases) < 2:
+        return set()
+    empty = set()
+    found_srt = False
+    for name in aliases:
+        try:
+            with os.scandir(os.path.join(root, name)) as entries:
+                occupied = False
+                for entry in entries:
+                    if entry.name.casefold() in {"desktop.ini", "thumbs.db", ".ds_store"}:
+                        continue
+                    occupied = True
+                    if found_srt:
+                        break
+                    if (entry.name.lower().endswith(".srt") and entry.is_file(follow_symlinks=False)
+                            and entry.stat(follow_symlinks=False).st_size > 0):
+                        found_srt = True
+                        break
+                if not occupied:
+                    empty.add(name)
+        except OSError:
+            # 无法读取不能当成空目录。原有检查仍须报告缺件或读取失败。
+            continue
+    return empty if found_srt else set()
 
 
 def _folder_name_of(path):

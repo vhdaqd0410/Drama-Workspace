@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import detection
 import episode_number
 from db import db
+from output_dir_util import empty_subtitle_aliases
 
 logger = logging.getLogger("qa_engine")
 
@@ -370,18 +371,15 @@ class QAEngine:
             layout['hardsub_folders'] = ['.']
             layout['all_folders'] = ['.']
 
+        empty_aliases = empty_subtitle_aliases(project_path, subdirs)
         for subdir in subdirs:
+            if subdir in empty_aliases:
+                continue
             subdir_lower = subdir.lower()
-            videos_here = any(
-                f.lower().endswith(VIDEO_EXTS)
-                for f in os.listdir(os.path.join(project_path, subdir))
-                if os.path.isfile(os.path.join(project_path, subdir, f))
-            )
-            has_srt = any(
-                f.lower().endswith(('.srt', '.ass', '.ssa', '.vtt'))
-                for f in os.listdir(os.path.join(project_path, subdir))
-                if os.path.isfile(os.path.join(project_path, subdir, f))
-            )
+            with os.scandir(os.path.join(project_path, subdir)) as files:
+                types = {os.path.splitext(f.name)[1].lower() for f in files if f.is_file()}
+            videos_here = any(ext in types for ext in VIDEO_EXTS)
+            has_srt = any(ext in types for ext in SRT_EXTS)
 
             matched = None
             for tag, keywords in VERSION_KEYWORDS.items():
@@ -410,7 +408,11 @@ class QAEngine:
                 layout['hardsub_folders'].append(subdir)
                 if subdir not in layout['all_folders']:
                     layout['all_folders'].append(subdir)
-            elif matched == '字幕文件' or has_srt:
+            elif videos_here and any(word in subdir for word in ('有字幕', '带字幕', '硬字幕')):
+                # 带硬字幕的视频属于成片版本，不可用作外挂字幕目录。
+                layout['cp_like_folders'].append(subdir)
+                layout['all_folders'].append(subdir)
+            elif has_srt or (matched == '字幕文件' and not videos_here):
                 layout['srt_folders'].append(subdir)
             elif videos_here:
                 layout['other_folders'].append(subdir)

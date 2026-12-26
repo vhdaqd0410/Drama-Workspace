@@ -5,7 +5,8 @@ import re
 import logging
 from datetime import datetime
 from scan import _natural_key
-from deliver import _included, _episode_media, _version_media, next_revision_folder_name
+from output_dir_util import empty_subtitle_aliases
+from deliver import _delivery_counts, _included, _version_media, next_revision_folder_name
 import episode_number
 
 logger = logging.getLogger(__name__)
@@ -276,7 +277,10 @@ class PreviewMixin:
         all_eps = list(range(1, total + 1)) if total > 0 else []
 
         results = []
+        empty_aliases = empty_subtitle_aliases(base, entries)
         for name in entries:
+            if name in empty_aliases:
+                continue
             full = os.path.join(base, name)
             if not os.path.isdir(full):
                 continue
@@ -284,40 +288,11 @@ class PreviewMixin:
             is_screenshot = any(k in name.lower() for k in SCREENSHOT_KEYWORDS)
             expected = SCREENSHOT_EXPECTED if is_screenshot else total
 
-            # 收集该版本目录下实际存在的集号（截图目录不做集号缺失检测）
-            present_eps = set()
-            duplicates = set()
-            file_count = 0
-            kind = _version_media(name)
-            if is_screenshot:
-                try:
-                    file_count = sum(
-                        1 for sn in os.listdir(full)
-                        if os.path.isfile(os.path.join(full, sn))
-                    )
-                except OSError:
-                    file_count = 0
-            else:
-                try:
-                    for sn in os.listdir(full):
-                        fpath = os.path.join(full, sn)
-                        if os.path.isfile(fpath):
-                            n = self._extract_episode_number(sn)
-                            if limit and (_episode_media(sn) != kind or not n or n > limit or not os.path.getsize(fpath)):
-                                continue
-                            file_count += 1
-                            if n is not None:
-                                if limit and n in present_eps:
-                                    duplicates.add(n)
-                                present_eps.add(n)
-                except OSError:
-                    pass
-
-            if limit and not is_screenshot:
-                file_count = len(present_eps)
+            kind = None if is_screenshot else _version_media(name)
+            file_count, present_eps, duplicates = _delivery_counts(full, kind, total, limit)
             ok = file_count >= expected > 0 and not duplicates
 
-            # 缺失集号（仅对成片类版本做逐集检测）
+            # 成片和字幕按集定位，截图只核对文件数。
             missing_episodes = []
             if not is_screenshot and total > 0:
                 for ep in all_eps:
@@ -343,8 +318,7 @@ class PreviewMixin:
             len(results) > 0
             and all(f["ok"] for f in results)
             and any(f["is_screenshot"] for f in results)
-            and (not limit or any(not f["is_screenshot"] and _version_media(f["name"]) == "video"
-                                  for f in results))
+            and any(not f["is_screenshot"] and _version_media(f["name"]) == "video" for f in results)
         )
         return check
 

@@ -13,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 from datetime import datetime
 from scan import _natural_key, _quick_find_file
 from utils import decode_output
+from output_dir_util import empty_subtitle_aliases
 # 集号识别单源模块：集号正则 + 提取逻辑统一在此，deliver/preview 共用（避免漂移）
 import episode_number
 
@@ -89,6 +90,32 @@ def _included(filename, limit, size=None):
     return number is not None and number <= limit and size != 0
 
 
+def _delivery_counts(path, kind, total, limit):
+    """预览和首页共用一次目录枚举。字幕和前 N 集按版本类型过滤并去重。"""
+    count, present, duplicates = 0, set(), set()
+    by_episode = kind == "subtitle" or (limit and kind == "video")
+    try:
+        with os.scandir(path) as files:
+            for entry in files:
+                if not entry.is_file():
+                    continue
+                if by_episode and (_episode_media(entry.name) != kind or not entry.stat().st_size):
+                    continue
+                number = episode_number.extract_episode_number(entry.name) if kind else None
+                if by_episode:
+                    if (limit and not number) or (number and total and number > total):
+                        continue
+                    if number in present:
+                        duplicates.add(number)
+                        continue
+                count += 1
+                if number:
+                    present.add(number)
+    except OSError:
+        return 0, set(), set()
+    return count, present, duplicates
+
+
 class _DeliveryScope:
     """用复制清单记录每个版本的集号。未知集号保留原文件，但不能填补缺集。"""
     def __init__(self, limit, initial=False):
@@ -124,10 +151,14 @@ class _DeliveryScope:
                 present.add(number)
         return True
 
-    def incomplete(self):
+    def incomplete(self, root):
         if not self.limit:
             return ""
+        # 只在最终复核时忽略空占位，复制和内容核验仍覆盖用户选中的全部文件。
+        aliases = empty_subtitle_aliases(root, (v for v, kind in self.versions if kind == "subtitle"))
         for (version, kind), numbers in self.versions.items():
+            if not numbers and version in aliases:
+                continue
             if len(numbers) != self.limit:
                 missing = sorted(set(range(1, self.limit + 1)) - numbers)
                 label = "字幕" if kind == "subtitle" else "视频"
@@ -1239,6 +1270,8 @@ class DeliverMixin:
             task["task_id"] = tid
             task["unit"] = "文件夹"
             self.db.update_project_status(project_name, sync_progress="回传 0/%d 文件夹" % total)
+            aliases = empty_subtitle_aliases(src_parent, folder_names)
+            skipped = set()
             for name in folder_names:
                 src, dst = os.path.join(src_parent, name), os.path.join(dst_parent, name)
                 with self._lock:
@@ -1251,11 +1284,16 @@ class DeliverMixin:
                         with self._lock:
                             task.update(pct=whole,message=message,last_beat=time.time())
                         tr.update(tid,pct=whole,message=message)
-                    ok, msg = self._copy_dir(src, dst, exclude_patterns=None, transfer_progress=transfer,
-                                             include_file=lambda rel, size: _included(rel.name, limit, size))
+                    if name in aliases and not os.listdir(src):
+                        # 仅略过确实无内容的占位。子目录、说明文件等一律照常复制。
+                        skipped.add(name)
+                        ok, msg = True, "重复的空字幕目录，已跳过"
+                    else:
+                        ok, msg = self._copy_dir(src, dst, exclude_patterns=None, transfer_progress=transfer,
+                                                 include_file=lambda rel, size: _included(rel.name, limit, size))
                 except Exception as exc:
                     ok, msg = False, str(exc)
-                results.append(dict(name=name, ok=ok, message=msg))
+                results.append(dict(name=name, ok=ok, message=msg, skipped=name in skipped))
                 size = 0
                 if ok and limit:
                     for root, _, files in os.walk(src):
@@ -1267,8 +1305,9 @@ class DeliverMixin:
                                     pass
                 elif ok:
                     size = self._count_dir_stats(src)[1]
-                self.db.add_delivery_log(project_name, name + "/(整个交付文件夹)",
-                                         src, dst, size, "success" if ok else "error", msg)
+                if name not in skipped:
+                    self.db.add_delivery_log(project_name, name + "/(整个交付文件夹)",
+                                             src, dst, size, "success" if ok else "error", msg)
                 done = sum(r["ok"] for r in results)
                 with self._lock:
                     task.update(current=done, pct=min(99, 100*done//total), results=results.copy())
@@ -1289,21 +1328,32 @@ class DeliverMixin:
                 if limit:
                     scope.expect_versions(folder_names)
                 for name in folder_names:
+                    if name in skipped:
+                        continue
                     if not self._dst_already_complete(os.path.join(src_parent, name),
                                                       os.path.join(dst_parent, name),
                                                       include_file=lambda rel, size, folder=Path(name): scope.include(folder / rel, size)):
                         raise RuntimeError(name + " 最终复核失败")
+                if skipped and (not skipped.issubset(empty_subtitle_aliases(src_parent, folder_names))
+                                or any(os.listdir(os.path.join(src_parent, name)) for name in skipped)):
+                    raise RuntimeError("字幕目录内容已变化，请重新核对")
                 self._checked_delivery_limit(project_name, task)
                 with self._lock:
                     if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                         raise RuntimeError("复核期间任务已中断")
-                incomplete = scope.incomplete()
-                if limit and not incomplete:
+                incomplete = scope.incomplete(src_parent)
+                if skipped and not limit:
+                    total_eps = episode_number.required_total(self.db.get_project(project_name))
+                    if not self._delivery_completeness_check(src_parent, total_eps)["all_ok"]:
+                        incomplete = "交付文件仍未齐套"
+                if (limit or skipped) and not incomplete:
                     # 单选版本只完成本次拷贝，不能连同未选版本自动归档。
                     selected = {name.casefold() for name in folder_names}
                     with os.scandir(src_parent) as siblings:
                         for sibling in siblings:
                             if sibling.is_dir() and sibling.name.casefold() not in selected:
+                                if sibling.name in empty_subtitle_aliases(src_parent, [*folder_names, sibling.name]):
+                                    continue
                                 incomplete = "尚未核对文件夹 " + sibling.name
                                 break
                             if (sibling.is_file() and _episode_media(sibling.name)
@@ -1320,7 +1370,9 @@ class DeliverMixin:
                     raise RuntimeError(msg)
                 self.db.update_project_status(project_name, delivery_status="delivered",
                     last_delivered_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                status, detail = "done", f"批量回传完成，共 {total} 个文件夹"
+                status, detail = "done", f"批量回传完成，共 {total - len(skipped)} 个文件夹"
+                if skipped:
+                    detail += f"，已跳过 {len(skipped)} 个空字幕占位目录"
                 if "移动项目失败" in msg:
                     detail += "，归档待处理"
         except Exception as exc:
@@ -1493,7 +1545,7 @@ class DeliverMixin:
         result = self._copy_dir(src, dst, None, progress=report, transfer_progress=transfer, **copy_options)
         self._checked_delivery_limit(project_name, task)
         if scope.limit and result[0]:
-            task["missing_note"] = scope.incomplete()
+            task["missing_note"] = scope.incomplete(src)
             task["partial"] = bool(task["missing_note"])
         with self._lock:
             if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
@@ -2009,7 +2061,11 @@ class DeliverMixin:
         found_folders = set()
         if os.path.isdir(base):
             try:
-                for name in os.listdir(base):
+                names = os.listdir(base)
+                empty_aliases = empty_subtitle_aliases(base, names)
+                for name in names:
+                    if name in empty_aliases:
+                        continue
                     full = os.path.join(base, name)
                     if not os.path.isdir(full):
                         continue
@@ -2024,28 +2080,19 @@ class DeliverMixin:
                                     break
                             if skip:
                                 continue
-                        if it["key"].lower() in low or (limit and it["key"] == "字幕"
-                                                        and _version_media(name) == "subtitle"):
+                        matches = it["key"].lower() in low
+                        if it["key"] == "字幕":
+                            matches = _version_media(name) == "subtitle"
+                        if matches:
                             matched_idx = idx
                             break
                     if matched_idx >= 0:
                         found_folders.add(name)
                         item = items[matched_idx]
-                        kind = "subtitle" if item["key"] == "字幕" else "video"
-                        cnt, present = 0, set()
-                        try:
-                            for sub in os.listdir(full):
-                                if not os.path.isfile(os.path.join(full, sub)):
-                                    continue
-                                if limit and item["type"] == "episode":
-                                    number = self._extract_episode_number(sub)
-                                    if _episode_media(sub) == kind and number and number <= limit:
-                                        present.add(number)
-                                else:
-                                    cnt += 1
-                        except OSError:
-                            pass
-                        item["current"] = len(present) if limit and item["type"] == "episode" else cnt
+                        kind = "subtitle" if item["key"] == "字幕" else ("video" if limit else None)
+                        if item["type"] == "screenshot":
+                            kind = None
+                        item["current"] = _delivery_counts(full, kind, total_episodes, limit)[0]
             except OSError:
                 pass
 

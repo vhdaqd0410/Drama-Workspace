@@ -320,3 +320,19 @@ def test_registered_production_copy_is_inspection_only_through_http(tmp_path, tm
     status = qa.get_status(NAME)
     assert status['inspection_only'] and status['status']=='done' and status['passed']==2
     assert tmp_db.get_project(NAME)['custom_status']=='待质检'
+
+
+@pytest.mark.parametrize("source, empty", [("4.字幕文件", "SRT"), ("SRT", "4.字幕文件")])
+def test_full_qa_matches_delivery_preview_subtitles(tmp_path, tmp_db, qa, source, empty):
+    tmp_db.set_leader_scope(NAME, 2, 0)
+    tmp_db.set_episodes(NAME, 2, 0)
+    _put(tmp_path, "00成片", "01.mp4", "02.mp4")
+    _put(tmp_path, "3.无音乐有字幕", "01.mp4", "02.mp4")
+    _put(tmp_path, empty)
+    _put(tmp_path, source, "01.srt", "02.SRT")
+    preview = qa_toolkits.auto_detect_folders(str(tmp_path), preview=False)
+    assert preview["srt_folder"] == source
+    _run(qa, tmp_path)
+    report = qa.get_last_result(NAME)["extra_data"]
+    assert report["srt_folder"] == source and report["srt_count"] == 2
+    assert report["file_counts"]["3.无音乐有字幕"] == 2 and report["consistent"]

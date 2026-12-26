@@ -237,3 +237,158 @@ def test_scoped_archive_requires_verified_versions(engine, project, case):
         assert not (dst / "成片" / "EP3.mp4").exists()
     assert engine.db.get_project("demo")["custom_status"] == "剪辑中"
     engine._move_to_completed.assert_not_called()
+
+
+@pytest.mark.parametrize("placeholder", [False, True])
+def test_delivery_preview_subtitle_requirement(engine, project, placeholder):
+    root = project[0] / "000交付"
+    engine.db.set_leader_scope("demo", 3, 0)
+    engine.db.set_episodes("demo", 70, 0)
+    keep = [n for n in range(1, 71) if n < 36 or n > 46]
+    _populate(root / "00成片", [f"{n:02}.mp4" for n in range(1, 71)])
+    _populate(root / "1.有音乐无字幕版本", [f"{n:02}.mp4" for n in range(1, 71) if n < 42 or n > 46])
+    for name in ("2.无音乐无字幕无bgm", "3.无音乐有字幕"):
+        _populate(root / name, [f"{n:02}.mp4" for n in keep])
+    _populate(root / "4.字幕文件", [f"{n:02}.srt" for n in keep])
+    _populate(root / "5.工程截图", [f"{n}.jpg" for n in range(1, 6)])
+    if placeholder:
+        (root / "SRT").mkdir()
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    status = {it["name"]: it["actual"] for it in check["folders"]}
+    assert "SRT" not in status, "同一组字幕不能额外缺 70 集"
+    assert len(status) == 6 and status["4.字幕文件"] == 59 and not check["all_ok"]
+    assert sum(not item["ok"] for item in check["folders"]) == 4
+    assert [row["episode"] for item in check["folders"] if item["name"] == "4.字幕文件"
+            for row in item["missing_episodes"]] == list(range(36, 47))
+
+
+def test_delivery_preview_skips_empty_srt_alias(engine, project):
+    root = project[0] / "000交付"
+    _populate(root / "4.字幕文件", ["01.srt"])
+    (root / "SRT").mkdir()
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    subs = {row["name"]: row["actual"] for row in check["folders"] if row["name"] in ("4.字幕文件", "SRT")}
+    assert subs == {"4.字幕文件": 1}
+
+
+@pytest.mark.parametrize("folder, other, limit", [
+    ("SRT", None, 0),
+    ("4.字幕文件", "SRT", 3),
+    ("04.Srt", "字幕文件", 0),
+])
+def test_preview_and_dashboard_use_the_populated_subtitle_folder(engine, project, folder, other, limit):
+    root = project[0] / "000交付"
+    if not limit:
+        engine.db.set_leader_scope("demo", 3, 0)
+        engine.db.set_episodes("demo", 3, 0)
+    _populate(root / "00成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(root / "5.工程截图", [f"{i}.png" for i in range(5)])
+    _populate(root / folder, ["1.srt", "2.SRT", "3.srt"])
+    if other:
+        _populate(root / other, ["desktop.ini"])
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    assert check["all_ok"] and len(check["folders"]) == 3
+    stats = engine.get_delivery_stats("demo")
+    assert next(item["current"] for item in stats["items"] if item["key"] == "字幕") == 3
+    if other:
+        # 空占位仍可进入查看，核对不能删除目录或改名。
+        folders = engine.list_files_by_mode("demo", "delivery", "000交付")["folders"]
+        assert other in [f["name"] for f in folders]
+        assert (root / other / "desktop.ini").exists()
+
+
+@pytest.mark.parametrize("mode", ["whole", "batch", "selected"])
+def test_scoped_delivery_does_not_require_empty_srt_twice(engine, project, mode):
+    src, dst = (root / "000交付" for root in project)
+    _populate(src / "成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(src / "4.字幕文件", ["1.srt", "2.srt", "3.srt"])
+    (src / "SRT").mkdir()
+    task = dict(status="starting", scope_limit=3, total=6, current=0, pct=0)
+    engine._deliver_tasks["demo"] = task
+    if mode == "whole":
+        engine._run_deliver_to_production("demo", str(src), str(dst))
+    else:
+        chosen = ["成片", "4.字幕文件"] + (["SRT"] if mode == "batch" else [])
+        engine._run_delivery_folders_batch("demo", chosen, str(src), str(dst))
+    assert task["status"] == "done" and not task.get("partial"), task.get("message")
+    assert engine.db.get_project("demo")["custom_status"] == "已完成"
+    engine._move_to_completed.assert_called_once()
+    assert (src / "SRT").is_dir() and not list((src / "SRT").iterdir())
+    assert {p.name for p in (dst / "4.字幕文件").iterdir()} == {"1.srt", "2.srt", "3.srt"}
+
+
+@pytest.mark.parametrize("other, files", [
+    ("SRT", ["02.srt"]),                # 第二份实际交付，不能拼凑
+    ("SRT", ["04.srt"]),                # 只有范围外的字幕也不是空占位
+    ("SRT", ["说明.txt"]),
+    ("英文字幕", []),                     # 独立语种
+    ("3.无音乐有字幕", []),              # 独立视频版本
+])
+def test_separate_deliverables_still_block_completion(engine, project, other, files):
+    root = project[0] / "000交付"
+    _populate(root / "成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(root / "4.字幕文件", ["1.srt", "2.srt", "3.srt"])
+    _populate(root / "截图", [f"{i}.jpg" for i in range(5)])
+    _populate(root / other, files)
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    assert not check["all_ok"]
+    assert not next(row for row in check["folders"] if row["name"] == other)["ok"]
+
+
+def test_single_empty_srt_folder_is_required(engine, project):
+    root = project[0] / "000交付"
+    _populate(root / "成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(root / "截图", [f"{i}.jpg" for i in range(5)])
+    _populate(root / "SRT", [])
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    row = next(row for row in check["folders"] if row["name"] == "SRT")
+    assert not check["all_ok"] and [ep["episode"] for ep in row["missing_episodes"]] == [1, 2, 3]
+
+
+def test_full_delivery_does_not_count_metadata_as_subtitles(engine, project):
+    root = project[0] / "000交付"
+    engine.db.set_leader_scope("demo", 3, 0)
+    engine.db.set_episodes("demo", 3, 0)
+    _populate(root / "成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(root / "截图", [f"{i}.jpg" for i in range(5)])
+    _populate(root / "4.字幕文件", ["01.SRT", "desktop.ini", "3.txt"])
+    (root / "4.字幕文件" / "02.srt").touch()
+    _populate(root / "SRT", ["Thumbs.db"])
+    check = engine.list_files_by_mode("demo", "delivery")["delivery_check"]
+    assert not check["all_ok"]
+    row = next(row for row in check["folders"] if row["name"] == "4.字幕文件")
+    assert row["actual"] == 1 and [ep["episode"] for ep in row["missing_episodes"]] == [2, 3]
+    stats = engine.get_delivery_stats("demo")
+    assert next(item["current"] for item in stats["items"] if item["key"] == "字幕") == 1
+
+
+def test_new_file_in_skipped_alias_prevents_automatic_archive(engine, project, monkeypatch):
+    src, dst = (root / "000交付" for root in project)
+    _populate(src / "成片", ["1.mp4", "2.mp4", "3.mp4"])
+    _populate(src / "字幕文件", ["1.srt", "2.srt", "3.srt"])
+    _populate(src / "SRT", [])
+    task = dict(status="starting", scope_limit=3, total=3)
+    engine._deliver_tasks["demo"] = task
+    copy = engine._copy_dir
+
+    def copy_during_export(*args, **kwargs):
+        result = copy(*args, **kwargs)
+        if not (src / "SRT" / "01.srt").exists():
+            _populate(src / "SRT", ["01.srt"])
+        return result
+
+    monkeypatch.setattr(engine, "_copy_dir", copy_during_export)
+    engine._run_delivery_folders_batch("demo", ["SRT", "成片", "字幕文件"], str(src), str(dst))
+    assert task["status"] == "error" and "字幕目录内容已变化" in task["message"]
+    engine._move_to_completed.assert_not_called()
+    assert (src / "SRT" / "01.srt").exists()
+
+
+def test_empty_srt_alias_never_replaces_required_video(engine, project):
+    root = project[0] / "000交付"
+    engine.db.set_leader_scope("demo", 3, 0)
+    engine.db.set_episodes("demo", 3, 0)
+    _populate(root / "字幕文件", ["01.srt", "02.srt", "03.srt"])
+    _populate(root / "工程截图", [f"{n}.png" for n in range(5)])
+    _populate(root / "SRT", [])
+    assert not engine.list_files_by_mode("demo", "delivery")["delivery_check"]["all_ok"]
