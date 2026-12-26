@@ -794,14 +794,14 @@ function jumpToProject(name, cb){
 const WF_STATUS_OPTIONS = [
   {v:'', label:'未设置', cls:'default'},
   {v:'分集中', label:'分集中', cls:'fenji', group:'制作'},
-  {v:'剪辑中', label:'剪辑中', cls:'jianji'},
-  {v:'待提交审核', label:'待送审', cls:'daijiaofu', group:'送审与修改'},
-  {v:'审核中', label:'审核中', cls:'shenhe'},
-  {v:'修改中', label:'修改中', cls:'xiugai'},
-  {v:'待交付', label:'待交付', cls:'daijiaofu', group:'准备交付'},
-  {v:'待质检', label:'待质检', cls:'zhijian'},
-  {v:'质检中', label:'质检中', cls:'zhijian'},
-  {v:'交付中', label:'待回传', cls:'jiaofu', group:'回传与归档'},
+  {v:'剪辑中', label:'剪辑中', cls:'jianji', group:'制作'},
+  {v:'待提交审核', label:'待送审', cls:'daijiaofu', group:'制作'},
+  {v:'审核中', label:'审核中', cls:'shenhe', group:'审核'},
+  {v:'修改中', label:'修改中', cls:'xiugai', group:'审核'},
+  {v:'待交付', label:'待交付', cls:'daijiaofu', group:'审核'},
+  {v:'待质检', label:'待质检', cls:'zhijian', group:'交付'},
+  {v:'质检中', label:'质检中', cls:'zhijian', group:'交付'},
+  {v:'交付中', label:'待回传', cls:'jiaofu', group:'交付'},
   {v:'已完成', label:'已完成', cls:'completed'},
 ];
 function getBadge(status){
@@ -813,6 +813,93 @@ function getBadge(status){
   if(/^[二三四五六七八九十]审中$/.test(s))return{cls:'shenhe',text:s};
   if(s.includes('完成'))return{cls:'completed',text:s};
   return{cls:'default',text:s};
+}
+function statusPickerHTML(value,label){
+  const repair=label==='质检待修复';
+  const hint=repair?'质检待修复 · 修复后重检':({
+    '分集中':'分集后开始剪辑','剪辑中':'初版齐后送审','待提交审核':'上传后转审核',
+    '审核中':'有意见转修改，通过后待交付','修改中':'修改收齐后再送审','待交付':'备齐版本后转待质检',
+    '待质检':'开始检测后自动更新','质检中':'等待质检结果','交付中':'回传完成后归档'
+  })[value];
+  const option=opt=>{
+    const selected=opt.v===value;
+    const title=opt.v==='已完成'?(selected?'已完成':'完成并归档'):opt.v===''?(selected?'未设置':'清除状态'):
+      repair && selected?'质检退回':opt.label;
+    return `<button type="button" data-choice="${WB.escHtml(opt.v)}" aria-pressed="${selected}" class="sp-opt ${opt.cls}">
+      ${selected?'<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3.2 3.2L13 4.8"/></svg>':
+        opt.group?'<i></i>':opt.v?'<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v3H2zM3 6v7h10V6M6.5 8.5h3"/></svg>':''}
+      ${WB.escHtml(title)}</button>`;
+  };
+  return `<div class="sp-head"><strong>项目状态</strong><span>${WB.escHtml(hint || label)}</span></div>
+    <div class="sp-body">${['制作','审核','交付'].map(group=>`<div class="sp-group" role="group" aria-label="${group}">
+      <b>${group}</b>${WF_STATUS_OPTIONS.filter(opt=>opt.group===group).map(option).join('')}</div>`).join('')}</div>
+    <div class="sp-foot">${option(WF_STATUS_OPTIONS[0])}${option(WF_STATUS_OPTIONS.at(-1))}</div>`;
+}
+let activeStatusPicker=null;
+function toggleStatusPicker(anchor){
+  const same=activeStatusPicker?.anchor===anchor;
+  activeStatusPicker?.close();
+  if(same || anchor.disabled)return;
+  const value=anchor.dataset.prev, name=anchor.dataset.project;
+  const panel=document.createElement('div');
+  panel.className='status-picker';
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label','更改项目状态');
+  panel.innerHTML=statusPickerHTML(value,anchor.querySelector('span').textContent);
+  const events=new AbortController(),opts={capture:true,signal:events.signal};
+  function close(restore=false){
+    if(events.signal.aborted)return;
+    events.abort();
+    panel.remove();
+    anchor.setAttribute('aria-expanded','false');
+    activeStatusPicker=null;
+    if(restore===true && anchor.isConnected)anchor.focus({preventScroll:true});
+  }
+  activeStatusPicker={anchor,close};
+  document.body.append(panel);
+  anchor.setAttribute('aria-expanded','true');
+  const rect=anchor.getBoundingClientRect(), margin=8, gap=6;
+  const above=rect.bottom+gap+panel.offsetHeight>innerHeight-margin && rect.top>innerHeight-rect.bottom;
+  panel.classList.toggle('above',above);
+  panel.style.left=Math.max(margin,Math.min(rect.left,innerWidth-panel.offsetWidth-margin))+'px';
+  const top=above?rect.top-gap-panel.offsetHeight:rect.bottom+gap;
+  panel.style.top=Math.max(margin,Math.min(top,innerHeight-margin-panel.offsetHeight))+'px';
+  const outside=e=>{if(!anchor.contains(e.target)&&!panel.contains(e.target))close();};
+  for(const event of ['focusin','pointerdown','contextmenu'])document.addEventListener(event,outside,opts);
+  window.addEventListener('resize',close,opts);
+  window.addEventListener('blur',close,{signal:events.signal});
+  window.addEventListener('scroll',e=>{if(!panel.contains(e.target))close();},opts);
+  const choices=[...panel.querySelectorAll('[data-choice]')];
+  const current=panel.querySelector('[aria-pressed="true"]') || choices[0];
+  window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);return;}
+    if(e.key==='Tab'){close(true);return;}
+    if(!panel.contains(e.target))return;
+    const i=choices.indexOf(e.target);
+    const to={ArrowUp:i-3,ArrowDown:i+3,ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:choices.length-1}[e.key];
+    if(!Number.isInteger(to))return;
+    e.preventDefault();e.stopPropagation();
+    choices[Math.min(choices.length-1,Math.max(0,to))].focus({preventScroll:true});
+  },opts);
+  panel.addEventListener('click',async e=>{
+    const item=e.target.closest('button[data-choice]');
+    if(!item)return;
+    e.stopPropagation();
+    close(true);
+    if(item.dataset.choice===value || !anchor.isConnected || anchor.dataset.prev!==value)return;
+    anchor.value=item.dataset.choice;
+    anchor.disabled=true;
+    try{await onStatusChange(name,anchor);}
+    finally{
+      anchor.disabled=false;
+      if(anchor.isConnected && anchor.dataset.prev!==value){
+        const text=getBadge(anchor.dataset.prev).text;
+        anchor.querySelector('span').textContent=text;
+        anchor.setAttribute('aria-label','项目状态，'+text);
+      }
+    }
+  });
+  current.focus({preventScroll:true});
 }
 function qaBadgeHTML(qa){
   if(!qa||qa.status===undefined||qa.status===null)return'<span class="qa-badge pending">⚪ 未质检</span>';
@@ -1663,24 +1750,7 @@ function projectCardHTML(p){
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
       <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">查剪辑</button></div>
-      <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" data-total="${Number(p.total_episodes)||0}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧或自定前几集，联动输出、质检、回传及组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}${(() => {
-  const cur = p.custom_status || '';
-  let optsHtml='', grouped=false;
-  for(const opt of WF_STATUS_OPTIONS){
-    if(opt.group){
-      if(grouped)optsHtml+='</optgroup>';
-      grouped=true;
-      optsHtml+='<optgroup label="'+opt.group+'">';
-    }
-    const selected=opt.v===cur;
-    const label=selected?WB.flow.label(p):opt.label;
-    optsHtml+='<option value="'+opt.v+'"'+(selected?' selected':'')+'>'+WB.escHtml(label)+'</option>';
-  }
-  if(grouped)optsHtml+='</optgroup>';
-  if(!WF_STATUS_OPTIONS.some(o=>o.v===cur))optsHtml+='<option selected value="'+WB.escHtml(cur)+'">'+WB.escHtml(cur)+'</option>';
-  return `<select class="badge editable-badge ${badge.cls}" aria-label="项目状态" data-prev="${WB.escHtml(cur)}" onchange="onStatusChange('${jsq(p.name)}', this)" oncontextmenu="return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态；右键按当前状态定位文件">${optsHtml}</select>`
-    ;
-})()}</div>
+      <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" data-total="${Number(p.total_episodes)||0}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧或自定前几集，联动输出、质检、回传及组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}<button type="button" class="badge editable-badge ${badge.cls}" aria-label="项目状态，${WB.escHtml(WB.flow.label(p))}" aria-haspopup="dialog" aria-expanded="false" data-project="${pnameAttr}" value="${WB.escHtml(_st)}" data-prev="${WB.escHtml(_st)}" onclick="toggleStatusPicker(this)" oncontextmenu="activeStatusPicker?.close();return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态，右键定位文件"><span>${WB.escHtml(WB.flow.label(p))}</span><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     </div>
     ${WB.flow.next(p,cached)}
     ${syncProgressHTML}
@@ -2126,6 +2196,7 @@ function hideProjectsSkeleton(){
 
 const sectionState = new Map(), sectionLimits = new Map();
 function renderDashboard(filtersOnly){
+  activeStatusPicker?.close();
   if(filtersOnly!==true){
     updateMonthFilter();
     updateDepartmentFilter();

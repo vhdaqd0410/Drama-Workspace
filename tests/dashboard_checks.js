@@ -11,6 +11,18 @@ const sandbox=()=>{
  return ctx
 };
 (async()=>{
+ await check("状态面板保留所有阶段，质检退回单独提示，完成归档独立",async()=>{
+   const c=sandbox(); c.document.addEventListener=()=>{};c.window.addEventListener=()=>{};
+   vm.runInContext(src('wb-shared'),c); c.WB=c.window.WB;
+   const core=src('core');
+   vm.runInContext(core.slice(core.indexOf("const WF_STATUS_OPTIONS"),core.indexOf("function qaBadgeHTML")),c);
+   const html=c.statusPickerHTML("剪辑中","剪辑中");
+   assert.equal((html.match(/data-choice=/g)||[]).length,11);
+   assert.equal((html.match(/aria-pressed="true"/g)||[]).length,1);
+   assert.match(html,/待送审/);assert.match(html,/待回传/);assert.match(html,/完成并归档/);
+   assert.match(c.statusPickerHTML("修改中","质检待修复"),/质检待修复/);
+   assert.doesNotMatch(c.statusPickerHTML("老状态","<script>"),/<script>/);
+ });
  await check("相同长度的中文剧名使用独立面板",async()=>{
    const c=sandbox();vm.runInContext(src('wb-shared'),c);
    const key=c.window.WB.projectKey;

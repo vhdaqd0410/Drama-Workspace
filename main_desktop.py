@@ -1666,7 +1666,10 @@ _task_win = {"win": None, "canvas": None, "rows": [], "tasks": [], "drag": None,
              "mini": False, "alpha": 0.96, "click_through": False,
              "hover_tip": None, "hover_proj": None, "detail": {}, "mini_pinned": False,
              "width": 400, "started_mini": False, "hint": "", "flyout_pinned": False}
-_task_hidden = [False]     # 用户手动隐藏任务卡
+_task_hidden = [False]     # 隐藏窗口不影响任务快照
+_task_toggle_lock = threading.Lock()
+_task_poll_wake = threading.Event()
+_task_refresh = threading.Event()
 _tb_state = {"obj": None, "failed": False}
 
 
@@ -1855,31 +1858,9 @@ def _compress_ranges(nums):
     return "、".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out)
 
 
-def _fetch_detail_async(project):
-    """后台拉一次项目详情（force），回来后刷新任务卡。"""
-    try:
-        import urllib.request
-        import urllib.parse
-        key = _api_secret()
-        headers = {"X-API-KEY": key} if key else {}
-        url = ("http://127.0.0.1:%d/api/project/%s/episodes_status"
-               % (_SERVER_PORT, urllib.parse.quote(project)))
-        req = urllib.request.Request(url, headers=headers)
-
-        def _go():
-            import json as _j
-            try:
-                with urllib.request.urlopen(req, timeout=60) as r:
-                    d = _j.loads(r.read().decode("utf-8", "replace"))
-                if d and d.get("ok"):
-                    _task_win["detail"][project] = d
-                    _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
-                                       0, "", None, ""))
-            except Exception as e:
-                print(f"[tasks] 详情刷新失败: {e}")
-        threading.Thread(target=_go, daemon=True).start()
-    except Exception as e:
-        print(f"[tasks] 详情请求失败: {e}")
+def _request_task_refresh():
+    _task_refresh.set()
+    _task_poll_wake.set()
 
 
 def _hide_detail_tip():
@@ -1896,148 +1877,6 @@ def _hide_detail_tip():
         except Exception:
             pass
         _task_win["hover_tip"] = None
-
-
-def _show_detail_tip(root, project, item):
-    """悬停：在卡片左侧弹出完整项目名 + 集数详情（自动先刷新一次）。"""
-    import tkinter as tk
-
-    tip = _task_win.get("hover_tip")
-    win = _task_win.get("win")
-    if win is None:
-        return
-    if tip is None:
-        tip = tk.Toplevel(root)
-        tip.overrideredirect(True)
-        tip.attributes("-topmost", True)
-        tip.configure(bg="#0b0d0e")
-        try:
-            tip.attributes("-alpha", 0.97)
-        except Exception:
-            pass
-        # 让浮层不接受鼠标（否则鼠标移到浮层上会被判成离开卡片 → 闪烁）
-        try:
-            import ctypes
-            hwnd = int(tip.winfo_id())
-            parent = ctypes.windll.user32.GetParent(hwnd)
-            if parent:
-                hwnd = parent
-            style = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
-            ctypes.windll.user32.SetWindowLongW(hwnd, -20,
-                                                style | 0x80000 | 0x20)
-        except Exception as e:
-            print(f"[tasks] 浮层穿透设置失败: {e}")
-        _task_win["hover_tip"] = tip
-
-    cv = getattr(tip, "_cv", None)
-    if cv is None:
-        cv = tk.Canvas(tip, bg="#0b0d0e", highlightthickness=0)
-        cv.pack()
-        tip._cv = cv
-
-    # 触发一次强制刷新（同一项目 10 秒内不重复刷），回来后重绘
-    import time as _tm
-    _ts_map = _task_win.setdefault("detail_ts", {})
-    if _tm.time() - _ts_map.get(project, 0) > 10:
-        _ts_map[project] = _tm.time()
-        try:
-            import urllib.request
-            import urllib.parse
-            key = _api_secret()
-            headers = {"X-API-KEY": key} if key else {}
-            url = ("http://127.0.0.1:%d/api/project/%s/episodes_status?force=1"
-                   % (_SERVER_PORT, urllib.parse.quote(project)))
-            req = urllib.request.Request(url, headers=headers)
-
-            def _fetch():
-                import json as _j
-                try:
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        d = _j.loads(r.read().decode("utf-8", "replace"))
-                    if d and d.get("ok"):
-                        _task_win["detail"][project] = d
-                        _bubble_queue.put(("__tasks__", _task_win.get("tasks") or [],
-                                           0, "", None, "", None))
-                except Exception as e:
-                    print(f"[tasks] 悬停刷新失败: {e}")
-            threading.Thread(target=_fetch, daemon=True).start()
-        except Exception:
-            pass
-
-    d = _task_win["detail"].get(project) or {}
-    cur = int(d.get("current_count") or item.get("current") or 0)
-    tot = int(d.get("total") or item.get("total") or 0)
-    missing = d.get("missing") or []
-    pend = int(d.get("pending_count") or 0)
-
-    # 缺集按人分组（和项目卡片一致：人名 + 集数区间）
-    by_ed = {}
-    for x in (d.get("editor_missing") or []):
-        ed = str(x.get("editor") or "").strip() or "未分配"
-        by_ed.setdefault(ed, []).append(x.get("episode"))
-    rows = []
-    for ed, eps in by_ed.items():
-        rows.append((ed, _compress_ranges(eps), len(eps)))
-    rows.sort(key=lambda r: (-r[2], r[0]))
-
-    W = 320
-    PAD = 12
-    n_rows = min(len(rows), 6)
-    H = PAD * 2 + 24 + 22 + 20 + n_rows * 19 + (20 if pend else 0) + 10
-
-    cv.configure(width=W, height=H)
-    cv.delete("all")
-    cv.create_rectangle(0, 0, W, H, fill="#1b1d23", outline="#33363f")
-
-    y = PAD + 10
-    name = str(project)
-    cv.create_text(PAD, y, text=(name if len(name) <= 42 else name[:42] + "…"),
-                   fill="#eef0f4", anchor="w",
-                   font=("Microsoft YaHei UI", 9, "bold"))
-    y += 24
-    cv.create_text(PAD, y, text="已完成 %d / %d 集  ·  %d%%" % (
-        cur, tot, int(cur * 100 / max(1, tot))), fill="#8b90a0", anchor="w",
-                   font=("Microsoft YaHei UI", 8))
-    y += 22
-    if rows:
-        cv.create_text(PAD, y, text="缺集：", fill="#ff9f0a", anchor="w",
-                       font=("Microsoft YaHei UI", 8, "bold"))
-        y += 19
-        for ed, rg, cnt in rows[:6]:
-            line = "%s  %s" % (ed, rg)
-            if len(line) > 40:
-                line = line[:40] + "…"
-            cv.create_text(PAD + 8, y, text=line, fill="#c9ccd4", anchor="w",
-                           font=("Microsoft YaHei UI", 8))
-            y += 19
-        if len(rows) > 6:
-            cv.create_text(PAD + 8, y, text="…共 %d 位剪辑师有缺集" % len(rows),
-                           fill="#6b7280", anchor="w",
-                           font=("Microsoft YaHei UI", 8))
-            y += 19
-    else:
-        cv.create_text(PAD, y, text="✓ 无缺集", fill="#34c759", anchor="w",
-                       font=("Microsoft YaHei UI", 8, "bold"))
-        y += 20
-    if pend:
-        cv.create_text(PAD, y, text="输出中  %d 个文件" % pend, fill="#5f8f85", anchor="w",
-                       font=("Microsoft YaHei UI", 8))
-
-    # 定位：按卡片在屏幕的左右位置自动选方向
-    try:
-        wx, wy = win.winfo_x(), win.winfo_y()
-        ww = win.winfo_width()
-        sw = tip.winfo_screenwidth()
-        if (wx + ww / 2.0) > (sw / 2.0):
-            tx = max(8, wx - W - 10)          # 在右半屏 → 左侧展开
-        else:
-            tx = min(sw - W - 8, wx + ww + 10)  # 在左半屏 → 右侧展开
-        ty = wy
-        tip.geometry("%dx%d+%d+%d" % (W, H, tx, ty))
-        tip.deiconify()
-        tip.lift()
-    except Exception as e:
-        print(f"[tasks] 详情浮层定位失败: {e}")
 
 
 def _expand_from_mini(root, pin=False):
@@ -2098,7 +1937,7 @@ def _show_mini_flyout(root, pin=False):
 
     items = _task_win.get("tasks") or []
     win = _task_win.get("win")
-    if not items or win is None:
+    if win is None or _task_hidden[0]:
         return
     if pin:
         _task_win["flyout_pinned"] = True
@@ -2133,7 +1972,7 @@ def _show_mini_flyout(root, pin=False):
     for _it in items:
         _nm = _it.get("project")
         if _hover and _hover == _nm:
-            _d = (_task_win.get("detail") or {}).get(_nm) or {}
+            _d = _it
             _by = {}
             for _x in (_d.get("editor_missing") or []):
                 _ed = str(_x.get("editor") or "").strip() or "未分配"
@@ -2147,15 +1986,10 @@ def _show_mini_flyout(root, pin=False):
 
     cv.configure(width=W, height=H)
     cv.delete("all")
-    from task_panel import header,task_row
+    from task_panel import header,task_row,hover_summary
     header(cv,W,H,items,full=False)
     def _flyout_refresh(_e):
-        try:
-            for _it in items:
-                _fetch_detail_async(_it.get("project") or "")
-            # 异步详情返回后由任务队列重绘，不能延时重新唤起已收起的浮层。
-        except Exception as e:
-            print(f"[tasks] 列表刷新失败: {e}")
+        _request_task_refresh()
 
     _cur = PAD + 64
     for i,it in enumerate(items):
@@ -2164,9 +1998,8 @@ def _show_mini_flyout(root, pin=False):
         task_row(cv,W,y0,it)
 
         if _hover and _hover == it.get("project"):
-            _d = (_task_win.get("detail") or {}).get(_hover) or {}
-            _cur2 = int(_d.get("current_count") or it.get("current") or 0)
-            _tot2 = int(_d.get("total") or it.get("total") or 0)
+            _d = it
+            summary, note = hover_summary(it)
             _by2 = {}
             for _x in (_d.get("editor_missing") or []):
                 _ed = str(_x.get("editor") or "").strip() or "未分配"
@@ -2180,7 +2013,7 @@ def _show_mini_flyout(root, pin=False):
                                  font=("Microsoft YaHei UI", 9, "bold"))
             _bb = cv.bbox(_ni)
             _yy = (_bb[3] if _bb else _yy + 17) + 4
-            cv.create_text(PAD, _yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
+            cv.create_text(PAD, _yy, text=summary,
                            fill="#64d4ba", anchor="nw",
                            font=("Microsoft YaHei UI", 8))
             _yy += 17
@@ -2191,7 +2024,7 @@ def _show_mini_flyout(root, pin=False):
                                    font=("Microsoft YaHei UI", 8))
                     _yy += 17
             else:
-                cv.create_text(PAD, _yy, text="无缺集", fill="#61748d", anchor="nw",
+                cv.create_text(PAD, _yy, text=note[:36], fill="#61748d", anchor="nw",
                                font=("Microsoft YaHei UI", 8))
 
     # 点击某一行 → 跳转该项目并高亮（与浮窗点击逻辑一致）
@@ -2225,12 +2058,6 @@ def _show_mini_flyout(root, pin=False):
             if _nm == _task_win.get("hover_proj"):
                 return
             _task_win["hover_proj"] = _nm
-            if _nm:
-                import time as _tm2
-                _ts2 = _task_win.setdefault("detail_ts", {})
-                if _tm2.time() - _ts2.get(_nm, 0) > 10:
-                    _ts2[_nm] = _tm2.time()
-                    _fetch_detail_async(_nm)
             _show_mini_flyout(root, pin=True)
         except Exception:
             pass
@@ -2263,12 +2090,15 @@ def _render_mini(root):
     import tkinter as tk
     win = _task_win.get("win")
     cv = _task_win.get("canvas")
-    if win is None or cv is None:
+    if win is None or cv is None or _task_hidden[0]:
         return
     n = len(_task_win.get("tasks") or [])
     W = 56
     try:
-        win.geometry("%dx%d+%d+%d" % (W, W, win.winfo_x(), win.winfo_y()))
+        x, y = win.winfo_x(), win.winfo_y()
+        if x < 0 or y < 0 or x + W > win.winfo_screenwidth() or y + W > win.winfo_screenheight():
+            x, y = win.winfo_screenwidth()-W-24, max(16,win.winfo_screenheight()//2)
+        win.geometry("%dx%d+%d+%d" % (W,W,x,y))
     except Exception:
         pass
     TR = "#0b0d0e"
@@ -2309,11 +2139,23 @@ def _render_mini(root):
 
 
 def _update_task_widget(root, tasks):
-    """刷新悬浮任务卡；无任务时隐藏。"""
+    """Tk 线程只在收到新快照时替换任务。None 表示只切换可见性。"""
     import tkinter as tk
 
-    _task_win["tasks"] = list(tasks)
-    if _task_win.get("mini") and tasks and not _task_win.get("mini_pinned"):
+    if tasks is None:
+        tasks = _task_win.get("tasks") or []
+    else:
+        _task_win["tasks"] = list(tasks)
+    win = _task_win.get("win")
+    if _task_hidden[0]:
+        _hide_detail_tip()
+        if win is not None:
+            win.withdraw()
+        return
+    if not tasks:
+        _hide_detail_tip()
+        _task_win.update(mini=True,mini_pinned=False)
+    if win is not None and _task_win.get("mini") and not _task_win.get("mini_pinned"):
         # 最小化但鼠标悬停时临时展开（离开收回）；mini_pinned=True 表示双击固定展开
         _render_mini(root)
         tip=_task_win.get("hover_tip")
@@ -2323,15 +2165,6 @@ def _update_task_widget(root, tasks):
 
     if _task_win.get("hover_tip") is not None:
         _hide_detail_tip()
-    win = _task_win["win"]
-    if not tasks:
-        if win is not None:
-            try:
-                win.withdraw()
-            except Exception:
-                pass
-        return
-
     W = int(_task_win.get("width") or 400)
     ROW_H = 88
     HEAD_H = 64
@@ -2343,7 +2176,7 @@ def _update_task_widget(root, tasks):
     for _it in tasks:
         _nm = _it.get("project")
         if hover and hover == _nm:
-            _d = (_task_win.get("detail") or {}).get(_nm) or {}
+            _d = _it
             _by = {}
             for _x in (_d.get("editor_missing") or []):
                 _ed = str(_x.get("editor") or "").strip() or "未分配"
@@ -2396,6 +2229,9 @@ def _update_task_widget(root, tasks):
             moved = abs(e.x_root - was_drag[0]) + abs(e.y_root - was_drag[1])
             if moved > 6:
                 return
+            if _task_win.get("mini"):
+                _mini_hover(root,True)
+                return
             # 先判断是否点在标题栏右上角的三个快捷图标上
             try:
                 _ix0 = W - PAD - 24 * 3 - 8
@@ -2404,19 +2240,7 @@ def _update_task_widget(root, tasks):
                     _act = ("refresh", "top", "mini")[_k] if 0 <= _k <= 2 else ""
                     _items = _task_win.get("tasks") or []
                     if _act == "refresh":
-                        _n = 0
-                        for _it in _items:
-                            _fetch_detail_async(_it.get("project") or "")
-                            _n += 1
-                        _task_win["hint"] = "已刷新 %d 个项目" % _n
-                        _bubble_queue.put(("__tasks__", _items, 0, "", None, ""))
-                        try:
-                            root.after(2500, lambda: (_task_win.__setitem__("hint", ""),
-                                                      _bubble_queue.put(("__tasks__",
-                                                                         _task_win.get("tasks") or [],
-                                                                         0, "", None, ""))))
-                        except Exception:
-                            pass
+                        _request_task_refresh()
                     elif _act == "top":
                         try:
                             cur = bool(win.attributes("-topmost"))
@@ -2493,13 +2317,6 @@ def _update_task_widget(root, tasks):
                 if nm == _task_win.get("hover_proj"):
                     return
                 _task_win["hover_proj"] = nm
-                if nm:
-                    # 拉一次该项目详情（10 秒内不重复）
-                    import time as _tm
-                    _ts = _task_win.setdefault("detail_ts", {})
-                    if _tm.time() - _ts.get(nm, 0) > 10:
-                        _ts[nm] = _tm.time()
-                        _fetch_detail_async(nm)
                 _bubble_queue.put(("__tasks__", items, 0, "", None, ""))
             except Exception:
                 pass
@@ -2520,12 +2337,12 @@ def _update_task_widget(root, tasks):
     cv = _task_win["canvas"]
 
     # 首次显示默认用图标形态：先正常渲染建立窗口，随后自动转成图标
-    if not _task_win.get("started_mini"):
+    if not _task_win.get("started_mini") or not tasks:
         _task_win["started_mini"] = True
         if not _task_win.get("mini_pinned"):
             _task_win["mini"] = True
             root.after(400, lambda: _render_mini(root) if _task_win.get("mini")
-                       and _task_win.get("tasks") and not _task_hidden[0] else None)
+                       and not _task_hidden[0] else None)
 
     # ---- 右键菜单（只建一次）----
     if not _task_win.get("menu_ready"):
@@ -2588,18 +2405,7 @@ def _update_task_widget(root, tasks):
                 pass
 
         def _refresh_progress():
-            try:
-                import urllib.request
-                key = _api_secret()
-                headers = {"X-API-KEY": key} if key else {}
-                req = urllib.request.Request(
-                    "http://127.0.0.1:%d/api/monitored/refresh" % _SERVER_PORT,
-                    method="POST", headers=headers)
-                threading.Thread(target=lambda: urllib.request.urlopen(req, timeout=40).read(),
-                                 daemon=True).start()
-                print("[tasks] 已请求刷新项目进度")
-            except Exception as e:
-                print(f"[tasks] 刷新失败: {e}")
+            _request_task_refresh()
 
         def _build_menu():
             try:
@@ -2651,7 +2457,7 @@ def _update_task_widget(root, tasks):
     cv.configure(width=W, height=H)
     cv.delete("all")
 
-    from task_panel import header, task_row
+    from task_panel import header, task_row, hover_summary
     header(cv,W,H,tasks)
     _cursor = HEAD_H + PAD
     prior = _task_win.get("last_pct") or {}
@@ -2675,9 +2481,8 @@ def _update_task_widget(root, tasks):
             ease()
         next_pct[key]=pct
         if hover and hover == it.get("project"):
-            _d = (_task_win.get("detail") or {}).get(hover) or {}
-            _cur2 = int(_d.get("current_count") or it.get("current") or 0)
-            _tot2 = int(_d.get("total") or it.get("total") or 0)
+            _d = it
+            summary, note = hover_summary(it)
             _by2 = {}
             for _x in (_d.get("editor_missing") or []):
                 _ed = str(_x.get("editor") or "").strip() or "未分配"
@@ -2693,7 +2498,7 @@ def _update_task_widget(root, tasks):
                                         font=("Microsoft YaHei UI", 9, "bold"))
             _bb = cv.bbox(_name_item)
             yy = (_bb[3] if _bb else yy + 18) + 6
-            cv.create_text(PAD + 4, yy, text="✓ 已完成 %d / %d 集" % (_cur2, _tot2),
+            cv.create_text(PAD + 4, yy, text=summary,
                            fill="#64d4ba", anchor="w",
                            font=("Microsoft YaHei UI", 8))
             yy += 19
@@ -2704,7 +2509,7 @@ def _update_task_widget(root, tasks):
                                    font=("Microsoft YaHei UI", 8))
                     yy += 18
             else:
-                cv.create_text(PAD + 4, yy, text="无缺集", fill="#6b7280", anchor="w",
+                cv.create_text(PAD + 4, yy, text=note[:36], fill="#6b7280", anchor="w",
                                font=("Microsoft YaHei UI", 8))
 
     try:
@@ -2742,8 +2547,8 @@ def _update_tray_tooltip(tasks):
         else:
             parts = []
             for t in tasks[:2]:
-                _pct = int(t.get("pct") or 0)
-                parts.append("%s %d%%" % (t.get("kind") or "任务", _pct))
+                _pct = t.get("pct")
+                parts.append("%s %s" % (t.get("kind") or "任务", "%d%%" % _pct if _pct is not None else "核对中"))
             tray.title = "%s — %s" % (APP_TITLE, " · ".join(parts))
     except Exception:
         pass
@@ -2759,15 +2564,20 @@ def _demo_on():
 
 def _tasks_poller():
     """每 2 秒拉一次进行中任务，刷新悬浮卡与任务栏进度。"""
-    import time as _t
     _last_sig = [None]
     while True:
         try:
-            d = _http_json_local("/api/_self/tasks/active" + ("?demo=1" if _demo_on() else ""))
-            tasks = (d or {}).get("tasks") or []
+            _task_poll_wake.clear()
+            refresh = _task_refresh.is_set()
+            _task_refresh.clear()
+            suffix = "?demo=1" if _demo_on() else ("?refresh=1" if refresh else "")
+            d = _http_json_local("/api/_self/tasks/active" + suffix)
+            if not d or not d.get("ok"):
+                raise RuntimeError("任务快照不可用")
+            tasks = d.get("tasks") or []
             sig = tuple((t.get("id"),t.get("project"),t.get("pct"),t.get("type"),
-                         t.get("current"),t.get("total"),t.get("detail")) for t in tasks)
-            _show_tasks = [] if _task_hidden[0] else tasks
+                         t.get("current"),t.get("total"),t.get("detail"),t.get("editor_missing")) for t in tasks)
+            _show_tasks = tasks
 
             # 有实时任务（同步/回传/质检/交付）时自动从图标展开，全部结束后缩回
             _live_now = any(
@@ -2804,7 +2614,7 @@ def _tasks_poller():
                 _update_tray_tooltip(tasks)
         except Exception:
             pass
-        _t.sleep(2.0)
+        _task_poll_wake.wait(2.0)
 
 
 def _bubble_worker():
@@ -3831,18 +3641,6 @@ def _save_monitored(lst):
         return False
 
 
-def _parse_pct(text):
-    """从 “45% 复制中...” 这类字符串里抠出百分比。"""
-    import re as _re
-    m = _re.search(r"(\d{1,3})\s*%", str(text or ""))
-    if m:
-        try:
-            return max(0, min(100, int(m.group(1))))
-        except Exception:
-            return 0
-    return 0
-
-
 # ===== 剪辑完成检测（后端主动扫描，不依赖页面是否打开）=====
 _EDIT_WATCH_INTERVAL = 120          # 每 2 分钟扫一次
 _EDIT_WATCH_START_DELAY = 30        # 启动 30 秒后首检
@@ -3970,35 +3768,6 @@ def _start_edit_watch():
         print("[edit-watch] 剪辑完成检测已启动（每 %d 秒）" % _EDIT_WATCH_INTERVAL)
     except Exception as e:
         print(f"[edit-watch] 启动失败: {e}")
-
-
-def _query_live_projects():
-    """从库里取 同步中 / 剪辑中 的项目，返回 {name: {...}}。轻量 SQL，适合秒级轮询。"""
-    out = {}
-    try:
-        import sqlite3
-        db = os.path.join(BASE_DIR, "data", "workbench.db")
-        con = sqlite3.connect(db, timeout=3)
-        try:
-            rows = con.execute(
-                "SELECT name, custom_status, sync_status, sync_progress, "
-                "current_episodes, total_episodes FROM projects "
-                "WHERE custom_status = ? OR sync_status = ?",
-                ("剪辑中", "syncing"),
-            ).fetchall()
-        finally:
-            con.close()
-        for nm, cst, sst, sprog, cur, tot in rows:
-            out[str(nm)] = {
-                "custom_status": str(cst or ""),
-                "sync_status": str(sst or ""),
-                "sync_progress": str(sprog or ""),
-                "current": int(cur or 0),
-                "total": int(tot or 0),
-            }
-    except Exception as e:
-        print(f"[tasks] 项目状态查询失败: {e}")
-    return out
 
 
 def _bubble_popup(title, message, duration_ms=6000, project="", style=None,
@@ -4179,75 +3948,8 @@ def _register_quit_api(flask_app):
                 ]})
 
             from backend.app import sync_engine as _se, qa_engine as _qe
-            from task_status import live_tasks
-            tasks = live_tasks(_se, _qe)
-            running_names = {r["project"] for r in tasks}
-
-            live = _query_live_projects()
-            for _nm, _info in live.items():
-                if _info.get("sync_status") == "syncing" and _nm not in running_names:
-                    running_names.add(_nm)
-                    tasks.append({
-                        "type": "sync", "kind": "同步", "project": _nm,
-                        "detail": _info.get("sync_progress") or "同步中",
-                        "current": 0, "total": 0,
-                        "pct": _parse_pct(_info.get("sync_progress")),
-                        "tab": "dashboard", "live": True,
-                    })
-
-            # ---- 4. 常驻：手工监控项目 + 所有「剪辑中」项目 ----
-            monitored = set(_load_monitored())
-            try:
-                from backend.app import sync_engine as _se_live
-            except Exception:
-                _se_live = None
-            voided = _se_live.db.voided_names() if _se_live else set()
-            monitored -= voided
-            for _nm, _info in live.items():
-                if _nm in voided or _nm in running_names:
-                    continue
-                _is_mon = _nm in monitored
-                _is_edit = _info.get("custom_status") == "剪辑中"
-                if not (_is_mon or _is_edit):
-                    continue
-                _tot = int(_info.get("total") or 0)
-                _cur = int(_info.get("current") or 0)
-                # DB 里的 current 经常没同步（永远是 0），改用实时扫描结果（带 10 分钟缓存）
-                try:
-                    _st = _se_live.get_episode_status(_nm) if _se_live else None
-                    if _st and _st.get("ok"):
-                        _tot = int(_st.get("total") or _tot or 0)
-                        _cur = int(_st.get("current_count") or 0)
-                        if _tot and _st.get("missing"):
-                            _cur = min(_cur, max(0, _tot - len(_st["missing"])))
-                except Exception:
-                    pass
-                tasks.append({
-                    "type": "edit",
-                    "kind": "剪辑中" if _is_edit else "监控",
-                    "project": _nm,
-                    "detail": ("%d/%d 集" % (_cur, _tot)) if _tot else (_info.get("custom_status") or ""),
-                    "current": _cur, "total": _tot,
-                    "pct": int(_cur * 100 / _tot) if _tot else 0,
-                    "tab": "dashboard", "live": False, "pinned": bool(_is_mon),
-                })
-
-            # 手工监控但库里查不到的项目（比如已归档），也给一行
-            for _nm in monitored:
-                if _nm in running_names:
-                    continue
-                if any(x.get("project") == _nm for x in tasks):
-                    continue
-                tasks.append({
-                    "type": "edit", "kind": "监控", "project": _nm,
-                    "detail": "不在当前库", "current": 0, "total": 0, "pct": 0,
-                    "tab": "dashboard", "live": False, "pinned": True,
-                })
-
-            # 运行中的排前面，其次手工监控，最后剪辑中
-            tasks.sort(key=lambda x: (0 if x.get("live") else 1,
-                                      0 if x.get("pinned") else 1,
-                                      x.get("project") or ""))
+            from task_status import desktop_tasks
+            tasks = desktop_tasks(_se, _qe, set(_load_monitored()), refresh=_rq.args.get("refresh") == "1")
             return jsonify({"ok": True, "tasks": tasks, "count": len(tasks)})
         except Exception as e:
             return jsonify({"ok": False, "message": str(e), "tasks": []}), 200
@@ -4257,17 +3959,14 @@ def _register_quit_api(flask_app):
     def _api_toggle_taskcard():
         try:
             from flask import jsonify
-            _task_hidden[0] = not _task_hidden[0]
-            # 恢复显示时要用上一次缓存的任务列表（传 None 会被当成“无任务”又隐藏）
-            try:
-                _cached = list(_task_win.get("tasks") or [])
-                _now = [] if _task_hidden[0] else _cached
-                print(f"[tasks] toggle hidden={_task_hidden[0]} 缓存={len(_cached)} 投递={len(_now)}")
-                _bubble_queue.put(("__tasks__", _now, 0, "", None, "", None))
-            except Exception as _pe:
-                print(f"[tasks] 投递失败: {_pe}")
-            print(f"[tasks] 浮窗{'隐藏' if _task_hidden[0] else '显示'}")
-            return jsonify({"ok": True, "hidden": _task_hidden[0]})
+            with _task_toggle_lock:
+                hidden = not _task_hidden[0]
+                _task_hidden[0] = hidden
+                _bubble_queue.put(("__tasks__", None, 0, "", None, "", None))
+                if not hidden:
+                    _task_poll_wake.set()
+            print(f"[tasks] 浮窗{'隐藏' if hidden else '显示'}")
+            return jsonify(ok=True, hidden=hidden)
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 200
 

@@ -17,9 +17,11 @@ def header(cv,width,height,tasks,*,full=True):
     rounded(cv,0,0,width,height,18,fill=BG,outline="#354155")
     live=sum(bool(t.get("live")) for t in tasks)
     cv.create_rectangle(16,19,19,39,fill="#77b8ff",outline="")
-    cv.create_text(29,27,text="实时任务 · %d"%live if live else "剪辑进度 · %d"%len(tasks),
+    cv.create_text(29,27,text="实时任务 · %d"%live if live else ("剪辑进度 · %d"%len(tasks) if tasks else "视频工作台"),
                    fill=INK,anchor="w",font=("Microsoft YaHei UI",12,"bold"))
     subtitle=("%d 项剪辑监控"% (len(tasks)-live)) if len(tasks)>live else "正在处理，请稍候"
+    if not tasks:
+        subtitle = "暂无进行中的任务"
     cv.create_text(29,49,text=subtitle,fill=MUTED,anchor="w",font=("Microsoft YaHei UI",8))
     if full:
         start=width-14-24*3-8
@@ -30,6 +32,18 @@ def header(cv,width,height,tasks,*,full=True):
     else:
         cv.create_text(width-24,31,text="↻",fill="#b6c7dd",font=("Segoe UI Symbol",13))
     cv.create_line(16,65,width-16,65,fill="#2a3547")
+
+
+def hover_summary(task):
+    """核对中或目录不可用时，不把暂时没有明细解释成收齐。"""
+    if task.get("live"):
+        return task.get("kind") or "任务进度", task.get("detail") or "正在处理"
+    if task.get("pct") is None:
+        return "剪辑进度", task.get("detail") or "正在核对成片"
+    current,total = int(task.get("current") or 0),int(task.get("total") or 0)
+    ready = total > 0 and current >= total and not task.get("pending_count")
+    return ("已输出 %d / %d 集" % (current,total),
+            "无缺集" if ready else task.get("detail") or "正在核对缺集")
 
 
 def task_row(cv,width,y,task):
@@ -43,6 +57,8 @@ def task_row(cv,width,y,task):
     total,current=int(task.get("total") or 0),int(task.get("current") or 0)
     unit=task.get("unit") or ("视频" if task.get("type")=="qa" else "文件")
     count="%d/%d %s"%(current,total,unit) if live and total else "%d/%d 集"%(current,total) if total else "准备中"
+    if task.get("pct") is None:
+        count = "共 %d 集" % total if total else ""
     cv.create_text(left+58,y+14,text=count,fill=MUTED,anchor="w",font=("Microsoft YaHei UI",8))
     project=str(task.get("project") or "未命名项目")
     max_chars=max(8,int((width-122)/14))
@@ -56,7 +72,7 @@ def task_row(cv,width,y,task):
     cv.create_oval(cx-24,cy-24,cx+24,cy+24,outline="#344256",width=3)
     ring=cv.create_arc(cx-24,cy-24,cx+24,cy+24,start=90,extent=-max(.1,pct*3.6),
                        style="arc",outline=color,width=3)
-    cv.create_text(cx,cy,text="%d%%"%pct,fill=color,font=("Segoe UI",11,"bold"))
+    cv.create_text(cx,cy,text="…" if task.get("pct") is None else "%d%%"%pct,fill=color,font=("Segoe UI",11,"bold"))
     x0,x1=left+12,width-99
     cv.create_line(x0,y+72,x1,y+72,fill="#354155",width=3,capstyle="round")
     bar=cv.create_line(x0,y+72,x0+max(1,(x1-x0)*pct/100),y+72,fill=color,width=3,capstyle="round")

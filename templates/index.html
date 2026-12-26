@@ -1801,8 +1801,38 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 #projectGrid .card-stripe.jianji{background:#4085d8}
 #projectGrid .card-stripe.xiugai{background:#e29a37}
 #projectGrid .card-stripe.jiaofu{background:#22a980}
-#projectGrid .card-meta-line select.editable-badge{padding:4px 5px;font-weight:600;font-size:12px;order:-1;min-width:77px;width:auto;max-width:113px;appearance:auto;cursor:pointer}
-#projectGrid .card-meta-line option,#projectGrid .card-meta-line optgroup{color:var(--text);background:var(--card);font-weight:400}
+#projectGrid .card-meta-line button.editable-badge{padding:4px 5px;font-weight:600;font-size:12px;order:-1;min-width:77px;width:auto;max-width:113px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;line-height:17px;height:25px;border:0;white-space:nowrap}
+#projectGrid .editable-badge span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#projectGrid .editable-badge svg{flex:none;transition:transform .16s}
+#projectGrid .editable-badge[aria-expanded=true] svg{transform:rotate(180deg)}
+#projectGrid .editable-badge[aria-expanded=true]{box-shadow:0 0 0 2px color-mix(in srgb,currentColor 23%,transparent)}
+.status-picker{position:fixed;z-index:1290;width:min(336px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;color:var(--text);background:var(--card);border:1px solid var(--border);box-shadow:0 8px 28px #14223e24,0 2px 6px #14223e0b;border-radius:15px;transform-origin:20% 0}
+.status-picker.above{transform-origin:20% 100%}
+@media (prefers-reduced-motion:no-preference){
+  :root:not([data-wb-motion="quiet"]) .status-picker{animation:enterPicker .14s ease-out}
+  @keyframes enterPicker{from{opacity:.2;transform:scale(.975)}}
+}
+.sp-head,.sp-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sp-head{padding:14px 15px 6px}
+.sp-head strong{color:var(--text);font-size:14px;font-weight:650}
+.sp-head span,.sp-group b{font-size:11.5px;color:var(--text-sec);font-weight:500}
+.sp-body{padding:5px 11px 12px;display:grid;gap:5px}
+.sp-group{display:grid;grid-template-columns:38px repeat(3,minmax(0,1fr));align-items:center;gap:4px}
+.sp-group b{padding-left:4px}
+.sp-opt{border:1px solid transparent;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;color:var(--text);background:transparent;cursor:pointer;font-weight:500;white-space:nowrap;line-height:18px;height:32px;padding:0 5px;transition:background .14s,color .14s}
+.sp-opt i{width:6px;height:6px;border-radius:100%;background:#6688d8}
+.sp-opt.jianji i{background:#e3973e}.sp-opt.daijiaofu i{background:#42acb8}.sp-opt.shenhe i{background:#9568d6}.sp-opt.xiugai i{background:#e96b86}.sp-opt.zhijian i{background:#d39a32}.sp-opt.jiaofu i{background:#32a685}
+.sp-opt svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sp-opt:hover,.sp-opt:focus-visible{background:var(--wb-soft,#f2f5f9)}
+.sp-opt:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.sp-opt[aria-pressed=true]{color:var(--blue);font-weight:650;background:var(--blue-light);border-color:color-mix(in srgb,var(--blue) 17%,transparent)}
+.sp-opt[aria-pressed=true] svg{stroke-width:2}
+.sp-foot{border-top:1px solid var(--border);padding:7px 10px}
+.sp-foot .sp-opt{color:var(--text-sec);font-size:12px;height:29px;padding:0 8px}
+.sp-foot .completed{color:var(--wb-mint,#14785d)}
+.sp-foot .completed:hover{background:var(--wb-mint-bg,#e7f7ee)}
+:root[data-wb-theme="dark"] .status-picker{box-shadow:0 12px 34px #0007;border-color:#455265}
+
 #projectGrid .card-meta-line .leader-flag{padding:3px 6px;font-size:11.5px}
 #projectGrid .card-meta-line .dept-badge{font-size:11px;padding:2px 5px}
 #projectGrid .card-plan-tools{display:grid;gap:3px;flex:none}
@@ -1818,7 +1848,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
  #projectGrid .card-head .card-meta-line{gap:4px}
  #projectGrid .card-head .card-meta-line .dept-badge{padding-inline:4px;max-width:27%}
  #projectGrid .card-head .card-meta-line .leader-flag{font-size:11px;gap:4px}
- #projectGrid .card-head .card-meta-line select.editable-badge{font-size:11.5px;min-width:71px}
+ #projectGrid .card-head .card-meta-line button.editable-badge{font-size:11.5px;min-width:71px}
 }
 #projectGrid .card-assignment{display:flex;align-items:center;gap:6px;margin-top:auto;padding-top:6px}
 #projectGrid .assign-summary{flex:1;min-width:0;margin:0;padding:5px 8px;line-height:1.55;overflow-wrap:anywhere}
@@ -2746,7 +2776,7 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/workflow.js?v=20261226review1"></script>
 <script src="/static/js/fm-review.js?v=20261226review1"></script>
-<script src="/static/js/core.js?v=20261226review1"></script>
+<script src="/static/js/core.js?v=20261226phase2"></script>
 <script src="/static/js/project.js?v=20261226review1"></script>
 <script src="/static/js/tabs.js?v=20261224list"></script>
 <script src="/static/js/person-export.js?v=20261226review1"></script>

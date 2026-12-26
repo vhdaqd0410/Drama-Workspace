@@ -1697,6 +1697,23 @@ class DeliverMixin:
             return []
         return settled if settled_only else settled + writing
 
+    def cached_episode_status(self, project_name, proj):
+        """立即返回范围相符的有效快照。这里不访问 NAS。"""
+        item = (getattr(self, "_episode_status_cache", None) or {}).get(project_name)
+        if not item:
+            return None
+        ts, result = item
+        limit = episode_number.scope_limit(proj)
+        ttl = getattr(self, "_episode_status_ttl", 600.0)
+        if result.get("pending_count"):
+            ttl = min(ttl, 30)
+        elif limit or proj.get("custom_status") == "剪辑中" or not result.get("output_found", True):
+            ttl = min(ttl, 60)
+        if (time.time()-ts < ttl and result.get("scope_limit", 0) == limit
+                and result.get("source_total", episode_number.required_total(proj)) == int(proj.get("total_episodes") or 0)):
+            return result
+        return None
+
     def get_episode_status(self, project_name, force=False):
         """返回项目剪辑进度详情，供前端渲染：
         {
@@ -1718,23 +1735,10 @@ class DeliverMixin:
             return {"ok": False, "message": "项目不存在"}
         limit = episode_number.scope_limit(proj)
         total = episode_number.required_total(proj)
-        # 短 TTL 缓存：episodes_status 每次实时扫 NAS（_episode_files），
-        # 批量面板刷新频繁调用会把 waitress 线程池占满导致"掉线"。
-        # force=True（手动刷新） 时跳过缓存，必须拿磁盘最新状态。
-        try:
-            _cached = getattr(self, "_episode_status_cache", None)
-            if not force and _cached is not None and project_name in _cached:
-                _ts, _res = _cached[project_name]
-                ttl = getattr(self, "_episode_status_ttl", 600.0)
-                if _res.get("pending_count"):
-                    ttl = min(ttl, 30)
-                elif limit or proj.get("custom_status") == "剪辑中" or not _res.get("output_found", True):
-                    ttl = min(ttl, 60)
-                if (time.time() - _ts < ttl and _res.get("scope_limit", 0) == limit
-                        and _res.get("source_total", total) == int(proj.get("total_episodes") or 0)):
-                    return _res
-        except Exception:
-            pass
+        if not force:
+            cached = self.cached_episode_status(project_name, proj)
+            if cached is not None:
+                return cached
 
         # 手动刷新（force）：同时清掉目录缓存，让新出现的成片目录也能被重新发现
         if force:

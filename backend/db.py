@@ -562,6 +562,22 @@ class Database:
                 WHERE custom_status IN ('修改中','审核中') OR custom_status GLOB '?审中'""")
             return self._with_stage_reason(conn, rows)
 
+    def desktop_projects(self, monitored):
+        """浮窗只查正在剪辑、同步及用户指定的项目，返回当前应剪范围。"""
+        with self.get_conn() as conn:
+            rows = conn.execute("""SELECT id, name, custom_status, sync_status, sync_progress,
+                          total_episodes, leader_partial_episodes
+                       FROM projects WHERE custom_status='剪辑中' OR sync_status='syncing'""")
+            projects = {row["name"]: dict(row) for row in rows}
+            other = list(set(monitored).difference(projects))
+            for start in range(0,len(other),500):
+                chunk = other[start:start+500]
+                rows = conn.execute("""SELECT id, name, custom_status, sync_status, sync_progress,
+                          total_episodes, leader_partial_episodes FROM projects
+                          WHERE name IN (""" + ",".join("?" for _ in chunk) + ")", chunk)
+                projects.update({row["name"]:dict(row) for row in rows})
+            return projects
+
     def editing_project_departments(self):
         """后台剪辑检测只关心在剪项目和通知所属部门。"""
         with self.get_conn() as conn:

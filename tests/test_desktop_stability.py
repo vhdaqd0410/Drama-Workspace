@@ -271,3 +271,123 @@ def test_shortcut_cannot_steal_a_starting_instance(mode):
         assert handle is None
         assert kernel.CloseHandle.call_count == kernel.CreateMutexW.call_count
     assert show.call_count == int(mode == "starting")
+
+
+def test_slow_output_directory_never_blocks_live_desktop_tasks(engine, monkeypatch):
+    import threading
+    from task_status import desktop_tasks
+    engine.db.upsert_project("A", "", "")
+    engine.db.update_project_status("A", custom_status="剪辑中", current_episodes=79,total_episodes=80)
+    engine.db.set_leader_scope("A",0,2)
+    engine.db.upsert_project('sync', '', '')
+    engine.db.update_project_status("sync", sync_status="syncing",sync_progress="37%")
+    started,release=threading.Event(),threading.Event()
+    calls=[]
+    def read(name,force=False):
+        calls.append((name,force))
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError()
+        engine._episode_status_cache={'A':(time.time(),dict(ok=True,total=2,source_total=80,scope_limit=2,
+            current_count=1,present=[2],missing=[1],editor_missing=[{'episode':1,'editor':'乙'}]))}
+        return engine._episode_status_cache[name][1]
+    monkeypatch.setattr(engine,'get_episode_status',read)
+    snapshot=lambda **kw: desktop_tasks(engine,None,set(),**kw)
+    try:
+        t=time.monotonic()
+        items=snapshot()
+        assert time.monotonic()-t < .8
+        assert items[0]['type']=='sync' and items[0]['pct']==37
+        assert items[-1]['total']==2 and items[-1]['pct'] is None and '核对' in items[-1]['detail']
+        assert started.wait(1)
+        for i in range(8):
+            assert snapshot(refresh=bool(i%2))[-1]['pct'] is None
+        assert calls==[('A',False)]
+    finally:
+        release.set()
+    end=time.monotonic()+3
+    while time.monotonic()<end:
+        task=snapshot()[-1]
+        if task['pct'] is not None:break
+        time.sleep(.01)
+    assert task['pct']==50 and task['editor_missing']==[{'episode':1,'editor':'乙'}]
+    assert len(calls)==1
+    snapshot(refresh=True)
+    while time.monotonic()<end and len(calls)<2:time.sleep(.01)
+    assert calls[-1]==('A',True)
+
+
+def test_desktop_status_other_monitored_and_failed_probe(engine, monkeypatch):
+    from task_status import desktop_tasks
+    for name in ['已分配','不显示']:
+        engine.db.upsert_project(name,'','')
+        engine.db.update_project_status(name,custom_status='审核中',total_episodes=60)
+    engine.db.set_project_void('不显示')
+    fetch=Mock(side_effect=OSError('offline'))
+    monkeypatch.setattr(engine,'get_episode_status',fetch)
+    read=lambda: desktop_tasks(engine,None,{'已分配','不显示','已移出'})
+    items=read()
+    end=time.monotonic()+2
+    while time.monotonic()<end and '重试' not in next(x['detail'] for x in items if x['project']=='已分配'):
+        time.sleep(.01)
+        items=read()
+    assert {x['project'] for x in items}=={'已分配','已移出'}
+    pinned=next(x for x in items if x['project']=='已分配')
+    assert pinned['pinned'] and pinned['pct'] is None and '重试' in pinned['detail']
+    for _ in range(6): read()
+    assert fetch.call_count==1
+    engine._episode_status_cache={'已分配':(time.time(),dict(ok=True,scope_limit=0,source_total=60,total=60,
+                                   current_count=60,missing=[],editor_missing=[],pending_count=1))}
+    pinned=next(x for x in read() if x['project']=='已分配')
+    assert pinned['pct']!=100 and '写入' in pinned['detail']
+
+
+def test_task_panel_unknown_progress_is_never_reported_as_zero_or_complete():
+    from task_panel import task_row,hover_summary
+    cv=Mock()
+    task=dict(type='edit',kind='剪辑中',live=False,project='P',pct=None,total=73,detail='正在核对成片')
+    task_row(cv,400,0,task)
+    labels=[c.kwargs['text'] for c in cv.create_text.call_args_list]
+    assert '0%' not in labels and '0/73 集' not in labels and '正在核对成片' in labels
+    assert '无缺集' not in hover_summary(task)[1]
+    assert '无缺集' not in hover_summary(dict(type='qa',live=True,current=3,total=8,unit='视频'))[1]
+    assert '无缺集' not in hover_summary(dict(task,pct=30,current=22))[1]
+
+
+def test_toggle_visibility_keeps_latest_snapshot_without_needing_fresh_progress():
+    import queue, threading
+    from flask import Flask
+    hidden=[False]
+    existing=[dict(type='edit',project=str(i),current=3,total=8,pct=37,live=False) for i in range(4)]
+    state=dict(tasks=existing,mini=True,mini_pinned=False,win=Mock(),hover_tip=None)
+    render=Mock()
+    q=queue.Queue()
+    ns=desktop('_register_quit_api','_update_task_widget','_hide_detail_tip',
+               _bubble_queue=q,_task_hidden=hidden,_task_win=state,_render_mini=render,
+               _task_poll_wake=threading.Event(),_task_toggle_lock=threading.Lock())
+    app=Flask(__name__)
+    ns['_register_quit_api'](app)
+    client=app.test_client()
+    toggle=lambda:client.post('/api/_self/toggle_taskcard').json['hidden']
+    def draw():
+        record=q.get_nowait()
+        assert record[0]=='__tasks__'
+        ns['_update_task_widget'](None,record[1])
+    for i in range(3):
+        assert toggle()
+        draw()
+        assert state['tasks']==existing
+        state['win'].withdraw.assert_called()
+        render.assert_not_called()
+        if i==1:
+            existing=[dict(type='edit',project='新进度',live=False,pct=10)]
+            ns['_update_task_widget'](None,existing)
+            render.assert_not_called()
+        assert not toggle()
+        draw()
+        render.assert_called_once()
+        assert state['tasks']==existing
+        render.reset_mock()
+    ns['_update_task_widget'](None,[])
+    render.assert_called_once()
+    assert not state['tasks']
