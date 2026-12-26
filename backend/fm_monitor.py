@@ -13,6 +13,10 @@ from fm_review import snapshot
 log = logging.getLogger("fm-review")
 
 
+class CheckInProgress(ValueError):
+    """请求缺件清单时目录仍在读取，不返回旧清单。"""
+
+
 class ReviewMonitor:
     def __init__(self, rounds):
         self.rounds = rounds
@@ -23,6 +27,7 @@ class ReviewMonitor:
         self._checks = set()
         self._disk = {}
         self._watcher = None
+        self._watch_lock = threading.Lock()
 
     def info(self, project, row):
         name = project["name"]
@@ -129,14 +134,16 @@ class ReviewMonitor:
         with self.rounds.lock(name):
             project, row = self.rounds._require(name, token, revising=True)
             if read_job is None and self.info(project, row)[0]["busy"]:
-                return self.rounds.describe(project, row)
+                raise CheckInProgress("正在核对本轮批注，完成后请重试")
             snap = row.get("snapshot")
             if not snap or row.get("error"):
                 raise ValueError("请先刷新本轮批注")
             if not row["folder"]:
                 raise ValueError("请先选择本轮修改文件夹")
             stamp = self._stamp(row, project)
-            if stamp in self._checks or (automatic and not row["auto"]):
+            if stamp in self._checks:
+                raise CheckInProgress("正在检查本轮文件夹，请稍后重试")
+            if automatic and not row["auto"]:
                 return self.rounds.describe(project, row)
             self._checks.add(stamp)
         try:
@@ -177,9 +184,7 @@ class ReviewMonitor:
 
     def poll(self):
         """只查活跃项目。未绑定或未手动读取时不访问组盘，永不轮询分享网站。"""
-        candidates = {name: r["token"] for name, r in self.rounds._records.items()
-                      if r["status"] == "修改中" and r.get("auto") and r.get("folder")
-                      and not r.get("error") and (r.get("snapshot") or {}).get("pending")}
+        candidates = self.rounds.auto_candidates()
         if not candidates:
             return
         with self.engine.db.get_conn() as conn:
@@ -202,7 +207,7 @@ class ReviewMonitor:
                 except Exception as exc:
                     log.warning("修改目录监控异常：%s", type(exc).__name__)
 
-        with self.rounds._guard:
+        with self._watch_lock:
             if not self._watcher or not self._watcher.is_alive():
                 self._watcher = threading.Thread(target=watch, name="fm-folders", daemon=True)
                 self._watcher.start()

@@ -451,6 +451,7 @@ class QAEngine:
         断点续检 / checkpoint / extra_data（报告需要）逻辑完全照搬独立工具 process_thread。
         """
         run_id = None
+        claimed_stage = None
         cancel_token = self._cancel_tokens.get(project_name)
         progress_q = self._progress_queues.get(project_name)
         t_start = time.perf_counter()
@@ -470,8 +471,11 @@ class QAEngine:
                 # 启动和收尾在同一条线程顺序执行，避免续检瞬间完成后状态被覆盖。
                 if (mark_running and project and project.get('custom_status') != "质检中"
                         and not (cancel_token and cancel_token.cancelled)):
-                    db.update_project_status(project_name, custom_status="质检中",
-                                             sync_progress="质检进行中...")
+                    stamp = _now()
+                    if not db.apply_qa_stage(project, "质检中", "质检进行中...", stamp):
+                        raise RuntimeError("项目阶段或剪辑范围已变化，请重新核对")
+                    claimed_stage = dict(project, custom_status="质检中", status_changed_at=stamp,
+                                         sync_progress="质检进行中...")
             cp_folder = folder_layout['cp_folder']
             # 兜底：即使 layout 里 hardsub_folders 为空/缺失，也至少保证有成片目录，
             # 避免后续遍历空列表导致 "for f in None" 类崩溃
@@ -529,6 +533,9 @@ class QAEngine:
             logger.info("qa_run 创建成功: id=%d project=%s", run_id, project_name)
 
             progress_data = {
+                'run_id': run_id,
+                'inspection_only': bool(merged_opts.get('inspection_only')),
+                'project_path': project_path,
                 'project_name': project_name,
                 'episode_limit': limit,
                 'cp_folder': cp_folder,
@@ -758,6 +765,13 @@ class QAEngine:
                 logger.warning("发送质检异常通知失败: %s", err)
 
         finally:
+            # 正常完成已离开质检中。取消、异常、解码中断或无有效结果才需要撤回临时阶段。
+            if claimed_stage:
+                try:
+                    db.apply_qa_stage(claimed_stage, project.get("custom_status"), project.get("sync_progress"),
+                                      project.get("status_changed_at"), restore=True)
+                except Exception as err:
+                    logger.warning("恢复质检前阶段失败: %s", err)
             with self._status_lock:
                 self._threads.pop(project_name, None)
                 self._cancel_tokens.pop(project_name, None)
@@ -893,7 +907,8 @@ class QAEngine:
         # 仅正常完成时流转（取消/异常不改变状态）
         if run_status == 'done':
             # 解码进程中断不能判定内容质量，保留用户项目状态，仍报告具体失败集号。
-            if results and not any("DECODE_ERROR" in (r.get("issues") or []) for r in results):
+            if (results and not progress_data.get("inspection_only")
+                    and not any("DECODE_ERROR" in (r.get("issues") or []) for r in results)):
                 try:
                     if episode_number.scope_limit(db.get_project(project_name)) == limit:
                         self._auto_advance_workflow(project_name, passed, failed)
@@ -942,9 +957,9 @@ class QAEngine:
             if cur not in ("质检中", "待质检"):
                 return
             target = "交付中" if failed == 0 else "修改中"
-            db.update_project_status(
-                project_name, custom_status=target,
-                sync_progress="质检%s，自动流转到%s" % ("通过" if failed == 0 else "未通过", target))
+            progress = "质检%s，自动流转到%s" % ("通过" if failed == 0 else "未通过", target)
+            if not db.apply_qa_stage(proj, target, progress, _now()):
+                return
             try:
                 db.add_sync_log(
                     project_name, "质检完成自动流转", "qa",

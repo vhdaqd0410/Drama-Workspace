@@ -101,7 +101,7 @@ class ReviewRounds:
             return False
         if project["custom_status"] == "修改中":
             # 质检未通过也会回到“修改中”，它与制作部的审阅轮次无关。
-            return not str(project.get("sync_progress") or "").startswith(("质检未通过，", "质检未通过,"))
+            return not project.get("qa_rework") and not str(project.get("sync_progress") or "").startswith(("质检未通过，", "质检未通过,"))
         return self.reviewing(project["custom_status"])
 
     def _current(self, project):
@@ -251,30 +251,30 @@ class ReviewRounds:
             return self.describe(project, row)
 
 
+    def auto_candidates(self):
+        """给周期检查器返回可用轮次标识，不共享可变记录。"""
+        with self._guard:
+            return {name: r["token"] for name, r in self._records.items()
+                    if r["status"] == "修改中" and r.get("auto") and r.get("folder")
+                    and not r.get("error") and (r.get("snapshot") or {}).get("pending")}
+
+    def card(self, project):
+        """首页与后台进度轮询只接收摘要，不返回审阅地址、文件路径和人员明细。"""
+        if not self.active(project):
+            return None
+        row = self.describe(project, self._current(project))
+        result = row["result"] or {}
+        return {
+            "status": row["status"], "number": row["number"], "linked": bool(row["link"]),
+            "busy": row["busy"], "error": bool(self.damaged or row["error"] or row["folder_error"]),
+            "checked": bool(row["checked_at"]), "scanned": bool(result), "bound": bool(row["folder"]),
+            "ready": bool(result.get("ready")), "total": result.get("total", 0),
+            "count": len(result.get("received", [])), "auto": row["auto"],
+            "uncertain": bool(result.get("uncertain") or result.get("outside")),
+        }
+
     def cards(self):
-        """全看板只查一条轻量 SQL。不收集审阅网址、文件路径或剪辑师名单。"""
-        cards = {}
-        with self.engine.db.get_conn() as conn:
-            projects = conn.execute("""
-                SELECT id,name,department,custom_status,sync_progress,status_changed_at,total_episodes,
-                       leader_partial_episodes,group_path
-                FROM projects WHERE custom_status IN ('修改中','审核中') OR custom_status GLOB '?审中'
-            """).fetchall()
-        for record in projects:
-            project = dict(record)
-            if not self.active(project):
-                continue
-            row = self.describe(project, self._current(project))
-            result = row["result"] or {}
-            cards[project["name"]] = {
-                "number": row["number"], "linked": bool(row["link"]), "busy": row["busy"],
-                "error": bool(self.damaged or row["error"] or row["folder_error"]),
-                "checked": bool(row["checked_at"]), "scanned": bool(result), "bound": bool(row["folder"]),
-                "ready": bool(result.get("ready")), "total": result.get("total", 0),
-                "count": len(result.get("received", [])), "auto": row["auto"],
-                "uncertain": bool(result.get("uncertain") or result.get("outside")),
-            }
-        return cards
+        return {p["name"]: data for p in self.engine.db.review_candidates() if (data := self.card(p))}
 
     def open_folder(self, name, token, upload=False, previous_path=None):
         from fm_files import checked_folder

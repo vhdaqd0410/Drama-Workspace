@@ -261,3 +261,62 @@ def test_decoder_resolves_version_paths_by_episode_number(tmp_path, monkeypatch)
     result = detection.process_single_video(str(tmp_path), "EP01.mp4", info, cache)
     assert checked == ["EP01.mp4", "第1集.mov"]
     assert result["fps_check"] == {"成片": 25, "无字幕版": 25}
+
+
+@pytest.mark.parametrize("mode", ["error", "cancel", "decoder", "newer", "inspection"])
+def test_interrupted_or_inspection_does_not_advance_project(tmp_path, tmp_db, qa, monkeypatch, mode):
+    _put(tmp_path, "成片", "EP01.mp4", "EP02.mp4")
+    tmp_db.update_project_status(NAME, custom_status="待质检", sync_progress="模板完成",
+                                 status_changed_at="2026-11-01 08:00:00")
+    before = tmp_db.get_project(NAME)
+    original = tmp_db.create_qa_run
+
+    def begin(*args, **kwargs):
+        if mode == 'newer':
+            tmp_db.update_project_status(NAME, custom_status='待交付',sync_progress='手动改回')
+        if mode in ('error','newer'):
+            raise OSError('临时目录不可用')
+        if mode == 'cancel':
+            qa.cancel(NAME)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tmp_db, 'create_qa_run', begin)
+    if mode == "decoder":
+        monkeypatch.setattr(detection, "_isolated_video", lambda base, video, info, token:
+                            dict(video=Path(video).stem,status="fail",issues=["DECODE_ERROR"],details="中断"))
+    assert qa.run(str(tmp_path), NAME, workers=1, mark_running=mode!='inspection',
+                  opts={'inspection_only':mode=='inspection'})
+    thread = qa._threads.get(NAME)
+    if thread:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    status = qa.get_status(NAME)
+    assert status['status'] == dict(error='error',newer='error',cancel='cancelled').get(mode,'done')
+    project = tmp_db.get_project(NAME)
+    if mode=='newer':
+        assert (project['custom_status'],project['sync_progress']) == ('待交付','手动改回')
+    else:
+        for field in ('custom_status','status_changed_at','sync_progress'):
+            assert project[field] == before[field]
+
+
+def test_registered_production_copy_is_inspection_only_through_http(tmp_path, tmp_db, qa):
+    from flask import Flask
+    from enhanced_routes import _register_enhanced_routes
+    group,prod = tmp_path/'group',tmp_path/'prod'
+    group.mkdir()
+    _put(prod/'000交付','成片','EP01.mp4','EP02.mp4')
+    tmp_db.upsert_project(NAME,str(prod),str(group))
+    tmp_db.update_project_status(NAME, custom_status='待质检')
+    app = Flask(__name__)
+    _register_enhanced_routes(app,tmp_db,qa_engine=qa)
+    web = app.test_client()
+    result = web.post(f'/api/project/{NAME}/qa_start',json={'project_path':str(prod/'000交付'),'workers':1})
+    assert result.json['ok'] and result.json['inspection_only']
+    thread = qa._threads.get(NAME)
+    if thread:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    status = qa.get_status(NAME)
+    assert status['inspection_only'] and status['status']=='done' and status['passed']==2
+    assert tmp_db.get_project(NAME)['custom_status']=='待质检'

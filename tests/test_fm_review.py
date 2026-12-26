@@ -607,3 +607,53 @@ def test_bad_transition_request_does_not_clear_project_status(client, output, en
         r = client.post("/api/project/demo/custom_status", json=payload)
         assert r.status_code == 400
         assert engine.db.get_project("demo")["custom_status"] == "剪辑中"
+
+
+def test_numbered_title_or_trailer_must_not_fill_a_gap(engine, output, monkeypatch):
+    from episode_number import review_episode
+    monkeypatch.setattr(engine, "_find_output_dirs", lambda *a: [str(output)])
+    for name in ("01-片头.mp4", "片尾_02.mp4", "EP03_预告.mp4", "第04集-花絮.mp4"):
+        put(output, name)
+        assert review_episode(name) is None
+    put(output, "05.mp4")
+    d = engine.get_episode_status("demo")
+    assert d["present"] == [5] and d["missing"][:4] == [1, 2, 3, 4]
+    assert len(d["unnamed"]) == 4
+
+
+def test_background_updates_return_only_card_summary(client, monitor):
+    read_now(monitor)
+    summary = client.get(PATH + "?summary=1")
+    assert summary.status_code == 200
+    assert set(summary.json) == {"ok", "card"}
+    assert summary.json["card"] == monitor.rounds.cards()["demo"]
+    assert summary.json["card"]["status"] == "修改中"
+    for value in ("token", "link", "groups", "folder", "progress"):
+        assert value not in summary.json["card"]
+    assert SHORT not in summary.get_data(as_text=True)
+
+
+def test_busy_auto_check_does_not_return_a_stale_missing_list(client, monitor, output, monkeypatch):
+    import threading
+    import fm_monitor
+    from fm_files import check_files
+    row = read_now(monitor)
+    assert row["result"]["missing"] == [1, 2]
+    running, release = threading.Event(), threading.Event()
+    def delayed(*args):
+        running.set()
+        assert release.wait(4)
+        return check_files(*args)
+    monkeypatch.setattr(fm_monitor, "check_files", delayed)
+    put(output / "1226修改", "01.mp4")
+    thread = threading.Thread(target=monitor.poll)
+    thread.start()
+    try:
+        assert running.wait(3)
+        result = client.post(PATH, json={"action":"check","token":row["token"]})
+        assert result.status_code == 409
+        assert "review" not in result.json and "检查" in result.json["message"]
+    finally:
+        release.set()
+        thread.join(6)
+    assert monitor.rounds.view("demo")["result"]["missing"] == [2]

@@ -60,6 +60,18 @@ const sandbox=()=>{
      assert.equal(c.initialMissingText('A',{...d,...extra}),'');
    }
  });
+ await check("分集保存返回看板，阶段跟随新数据，保留月份、搜索与部门",async()=>{
+    const c=sandbox(); c.document.addEventListener=()=>{};
+    vm.runInContext(src('wb-shared'),c);vm.runInContext(src('workflow'),c);
+    c.projects=[{name:'A',custom_status:'分集中'}];
+    c.window._lastStatusChanged='A';
+    const controls={filterStatus:{value:'分集中'},filterMonth:{value:'2026-12'},filterDept:{value:'一部'},globalSearch:{value:'A'}};
+    c.$=id=>controls[id];
+    c.api=async()=>({ok:true,sections:[{key:'group_active',projects:[{name:'A',custom_status:'剪辑中'}]}]});
+    assert.equal(await c.loadProjects(),true);
+    assert.deepEqual(Object.values(controls).map(it=>it.value),['剪辑中','2026-12','一部','A']);
+    assert.equal(c.window.WB.flow.stage({custom_status:'修改中',qa_rework:true,sync_progress:''}),'@qa');
+ });
  await check("慢盘分集同步只在原项目载入且仍在分集页时执行",async()=>{
    for(const [name,active,ready,count] of [['A',true,true,1],['B',true,true,0],['A',false,true,0],['A',true,false,0]]){
      const c=sandbox(),core=src('core');let finish, synced=0;

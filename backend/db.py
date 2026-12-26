@@ -522,12 +522,45 @@ class Database:
         _notify_projects_changed()
 
 
+    @staticmethod
+    def _with_stage_reason(conn, rows):
+        """只对修改中项目补充质检退回原因。按阶段时间与最后一次切换区分同秒内复审。"""
+        items = [dict(row) for row in rows]
+        changes = {p["name"]: p for p in items if p.get("custom_status") == "修改中"}
+        if not changes:
+            return items
+        markers = conn.execute("""SELECT p.name FROM projects p
+            JOIN audit_logs a ON a.id=(
+                SELECT id FROM audit_logs WHERE project_name=p.name AND created_at=p.status_changed_at
+                AND action IN ('质检退回','状态变更') ORDER BY id DESC LIMIT 1)
+            WHERE p.custom_status='修改中' AND a.action='质检退回' AND a.created_at>=p.created_at""")
+        for row in markers:
+            if row[0] in changes:
+                changes[row[0]]["qa_rework"] = True
+        return items
+
+    @staticmethod
+    def _record_repair(conn, name):
+        conn.execute("""INSERT INTO audit_logs(project_name,action,detail,created_at)
+            SELECT p.name, '质检退回', '质检未通过，修复后重新质检', p.status_changed_at FROM projects p
+            WHERE p.name=? AND p.custom_status='修改中' AND p.status_changed_at<>''
+              AND (p.sync_progress LIKE '质检未通过，%' OR p.sync_progress LIKE '质检未通过,%')
+              AND NOT EXISTS (
+                  SELECT 1 FROM audit_logs WHERE project_name=p.name AND created_at=p.status_changed_at
+                  AND action='质检退回')""", (name,))
+
     def get_project(self, name):
         with self.get_conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM projects WHERE name=?", (name,)
-            ).fetchone()
-            return dict(row) if row else None
+            rows = conn.execute("SELECT * FROM projects WHERE name=?", (name,))
+            items = self._with_stage_reason(conn, rows)
+            return items[0] if items else None
+
+    def review_candidates(self):
+        with self.get_conn() as conn:
+            rows = conn.execute("""SELECT id,name,department,custom_status,sync_progress,status_changed_at,
+                total_episodes,leader_partial_episodes,group_path FROM projects
+                WHERE custom_status IN ('修改中','审核中') OR custom_status GLOB '?审中'""")
+            return self._with_stage_reason(conn, rows)
 
     def editing_project_departments(self):
         """后台剪辑检测只关心在剪项目和通知所属部门。"""
@@ -543,7 +576,7 @@ class Database:
             rows = conn.execute("""SELECT name, department, source_root, custom_status, sync_progress,
                 production_path, group_path, current_episodes, total_episodes, project_month
                 FROM projects WHERE source_root <> '' AND custom_status NOT IN ('', '待同步')""")
-            return [dict(r) for r in rows]
+            return self._with_stage_reason(conn, rows)
 
     def delivery_reminder_projects(self):
         """通知面板只用交期和判断初审/归档所需的字段。"""
@@ -578,7 +611,7 @@ class Database:
             rows = conn.execute(
                 "SELECT * FROM projects ORDER BY created_at DESC"
             ).fetchall()
-            return [dict(r) for r in rows]
+            return self._with_stage_reason(conn, rows)
 
     def list_projects(self):
         return self.get_all_projects()
@@ -615,7 +648,7 @@ class Database:
 
     # 不覆盖 Excel 交期。保留首次送审证据，支持回退、复审和旧版的状态日志。
     _REVIEW_EVENT = """(action='初版交付' OR
-        (action='状态变更' AND REPLACE(detail,' ','')='剪辑中->审核中'))"""
+        (action='状态变更' AND REPLACE(detail,' ','') IN ('剪辑中->审核中','待提交审核->审核中')))"""
 
     def record_first_review(self, conn, names):
         """与状态 UPDATE 在同一事务中执行，从剪辑或待送审首次进入审核中时插入。"""
@@ -639,6 +672,23 @@ class Database:
                 GROUP BY e.project_name""").fetchall()
         return dict(rows)
 
+    def apply_qa_stage(self, previous, status, progress, stamp, *, restore=False):
+        """质检只改动本次取得的阶段。结束或取消时不能覆盖用户的新选择。"""
+        with self.get_conn() as conn:
+            result = conn.execute("""UPDATE projects SET custom_status=?, status_changed_at=?,
+                       sync_progress=CASE WHEN sync_progress IS ? THEN ? ELSE sync_progress END
+                     WHERE id=? AND name=? AND custom_status IS ? AND status_changed_at IS ?
+                       AND (? OR (group_path IS ? AND leader_partial_episodes IS ?))""",
+                (status, stamp, previous.get('sync_progress'), progress,
+                 previous['id'], previous['name'], previous.get('custom_status'), previous.get('status_changed_at'),
+                 int(restore), previous.get('group_path'), previous.get('leader_partial_episodes')))
+            if result.rowcount and progress and progress.startswith("质检未通过，"):
+                self._record_repair(conn, previous['name'])
+        if result.rowcount:
+            _notify_projects_changed()
+            return True
+        return False
+
     def update_project_status(self, name, **kwargs):
         if not kwargs:
             return
@@ -660,11 +710,16 @@ class Database:
         fields = ", ".join(f"{k}=?" for k in kwargs)
         values = list(kwargs.values()) + [name]
         with self.get_conn() as conn:
+            # 兼容升级前仅在同步进度中保留退回原因的项目，在开始新同步前保留证据。
+            if kwargs.get("sync_status") == "syncing":
+                self._record_repair(conn, name)
             if kwargs.get("custom_status") == "审核中":
                 self.record_first_review(conn, [name])
             conn.execute(
                 f"UPDATE projects SET {fields} WHERE name=?", values
             )
+            if str(kwargs.get("sync_progress") or "").startswith(("质检未通过，", "质检未通过,")):
+                self._record_repair(conn, name)
         _notify_projects_changed()
 
     def set_leader_scope(self, name, expected, limit):
@@ -1343,7 +1398,7 @@ class Database:
             with self.get_conn() as conn:
                 for t in tables:
                     try:
-                        keep = {"audit_logs": self._REVIEW_EVENT,
+                        keep = {"audit_logs": self._REVIEW_EVENT + " OR action='质检退回'",
                                 "sync_logs": "(action='初版交付完成' AND status='success')"}.get(t)
                         condition = " AND NOT COALESCE(" + keep + ",0)" if keep else ""
                         cur = conn.execute(

@@ -579,6 +579,8 @@ class ScanMixin:
                     entry["last_delivered_at"] = db_proj.get("last_delivered_at") or ""
                     entry["sync_status"] = db_proj.get("sync_status", "pending")
                     entry["last_synced_at"] = db_proj.get("last_synced_at") or ""
+                    if db_proj.get("qa_rework"):
+                        entry["qa_rework"] = True
                     entry["sync_progress"] = db_proj.get("sync_progress") or ""
                     entry["is_special"] = db_proj.get("is_special", 0)
                     entry["custom_status"] = db_proj.get("custom_status", "") or ""

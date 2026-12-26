@@ -29,7 +29,7 @@ console.log('PASS 多段、全角标点、重复、倒序、越界和粘贴校�
 el.fjProject.value='A';el.fjTotal.value='10';el.fjPersonTplSelect.value='T';
 const copyResult=c.fjCopyResult;
 let resets=0;
-Object.assign(c,{fjRenderTable(){c.fjUpdateValidation()},fjRenderChips(){},fjSaveSession(){},fjMaybeSaveHist(){},fjLoadTemplates:async()=>{},fjCopyResult(){},loadProjects:async()=>{},jumpToProject(){},fjResetAfterSync(){resets++}});
+Object.assign(c,{fjRenderTable(){c.fjUpdateValidation()},fjRenderChips(){},fjSaveSession(){},fjMaybeSaveHist(){},fjLoadTemplates:async()=>{},fjCopyResult(){},loadProjects:async()=>{},jumpToProject(){throw Error('保存分集不应清除筛选')},switchTab(name){assert.equal(name,'dashboard')},fjResetAfterSync(){resets++}});
 run("fjSelected=['甲','乙'];fjRanges={甲:'1-2',乙:'4-5'};fjPicker='甲'");
 c.fjPickEpisode(3,false);
 c.confirm=()=>{throw Error('转交不应弹窗')};

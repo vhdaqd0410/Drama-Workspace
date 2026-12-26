@@ -24,6 +24,10 @@ EP_PATTERNS = [
 ]
 
 
+# 明确标注的物料不能仅凭文件名中的序号算作某一集成片。
+_AUXILIARY = re.compile(r"(?:^|[\s._\-【(])(?:片头|片尾|预告(?:片)?|花絮|先导片)(?:$|[\s._\-】)])")
+
+
 def extract_episode_number(filename):
     """从单个文件名里提取集号，失败返回 None。
 
@@ -31,6 +35,8 @@ def extract_episode_number(filename):
     避免一个文件名里出现多个独立数字时误判。
     """
     base = os.path.splitext(filename)[0]
+    if _AUXILIARY.search(base):
+        return None
     hits = []
     for idx, pat in enumerate(EP_PATTERNS):
         for m in pat.finditer(base):
@@ -95,6 +101,8 @@ def review_episode(filename):
     if not filename or len(filename) > 1024:
         return None
     name = REVIEW_VIDEO.sub("", unicodedata.normalize("NFKC", filename.strip())).strip()
+    if _AUXILIARY.search(name):
+        return None
     labels = list(_REVIEW_LABEL.finditer(name))
     if labels:
         match = labels[0]

@@ -81,11 +81,14 @@ function qa2BrowseDir() {
     qa2LoadBrowseDirs('group');
 }
 
+var qa2BrowseSeq=0;
 function qa2LoadBrowseDirs(rootType) {
+    const seq=++qa2BrowseSeq;
     var list = $('qa2BrowseList');
     if (!list) return;
     list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-sec)">加载中...</div>';
-    api('GET', '/api/qa/browse_dirs?root=' + (rootType || 'group')).then(function (resp) {
+    api('GET', '/api/qa/browse_dirs?lazy=1&root=' + (rootType || 'group')).then(function (resp) {
+        if(seq!==qa2BrowseSeq)return;
         if (!resp || !resp.ok || !resp.dirs) {
             list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-sec)">无可用目录</div>';
             return;
@@ -98,21 +101,37 @@ function qa2LoadBrowseDirs(rootType) {
         resp.dirs.forEach(function (d) {
             var item = document.createElement('div');
             item.className = 'qa-browse-item';
-            var badge = d.has_delivery ? '<span style="color:var(--green);font-size:12px;margin-left:6px">📦 000交付</span>' : '';
-            item.innerHTML = '<span class="qa-browse-name">' + escHtml(d.name) + '</span>' + badge +
+            item.innerHTML = '<span class="qa-browse-name">' + escHtml(d.name) + '</span>' +
                 '<span class="qa-browse-path">' + escHtml(d.path) + '</span>';
-            item.addEventListener('click', function () {
-                qa2CloseBrowse();
-                qa2SetDir(d.path);
-            });
+            item.addEventListener('click', () => qa2PickBrowse(d,item));
             list.appendChild(item);
         });
     }).catch(function (e) {
+        if(seq!==qa2BrowseSeq)return;
         list.innerHTML = '<div style="text-align:center;padding:20px;color:var(--red)">加载失败: ' + escHtml(e.message) + '</div>';
     });
 }
 
+async function qa2PickBrowse(d,item) {
+    if(qa2State.running || qa2State.starting)return toast('请等待当前质检结束','info');
+    const seq=++qa2BrowseSeq, scan=qa2ScanSeq;
+    const path=item?.querySelector('.qa-browse-path');
+    if(path)path.textContent='正在定位交付目录…';
+    try {
+        const target=await api('GET','/api/qa/project_dir?name='+encodeURIComponent(d.name)+'&selected='+encodeURIComponent(d.path));
+        if(seq!==qa2BrowseSeq || scan!==qa2ScanSeq || qa2State.running || qa2State.starting)return;
+        if(!target?.ok || !target.project_path)throw Error(target?.message || '请重新选择目录');
+        qa2CloseBrowse();
+        qa2SetDir(target.project_path,d.name);
+    } catch(e) {
+        if(seq===qa2BrowseSeq)toast(e.message,'warning');
+    } finally {
+        if(path)path.textContent=d.path;
+    }
+}
+
 function qa2CloseBrowse() {
+    ++qa2BrowseSeq;
     var modal = $('qa2BrowseModal');
     if (modal) modal.classList.remove('active');
 }
@@ -630,7 +649,7 @@ function qa2SameTarget() {
         $('qa2Dir').value.trim()===qa2State.tmpProjectPath;
 }
 function qa2Passed(result) {
-    return !!(result && result.status==='done' && !result.is_running &&
+    return !!(result && result.status==='done' && !result.is_running && !result.inspection_only &&
         Number(result.total)>0 && Number(result.done)===Number(result.total) &&
         result.failed===0 && !result.results?.some(item=>item.status==='fail'));
 }
@@ -739,6 +758,7 @@ function qa2Start(onlyFiles) {
         qa2State.running = true;
         qa2State.startTime = Date.now();
         qa2UpdateButtons();
+        if(resp.inspection_only)toast('本次只核对制作部文件，项目阶段保持不变','info');
         qa2Log('✓ 质检已启动，线程数=' + workers);
         qa2StartPolling();
     }).catch(function (e) {
@@ -1123,9 +1143,14 @@ function qa2ExportJson() {
 }
 
 // ---------- 质检通过 → 跳转交付回传 ----------
+function qa2DirectoryKey(path) {
+    return String(path || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 async function qa2PassToDelivery() {
     const projectName = qa2State.tmpProjectName;
     const report = qa2State.lastResult;
+    const directory=qa2DirectoryKey(qa2State.tmpProjectPath);
     const current=()=>qa2SameTarget() && qa2State.tmpProjectName===projectName &&
         qa2State.lastResult===report && !qa2State.running && !qa2State.starting;
     if(qa2State.openingDelivery)return;
@@ -1135,7 +1160,9 @@ async function qa2PassToDelivery() {
     button.disabled=true;
     try {
         const latest=await api('GET','/api/project/'+encodeURIComponent(projectName)+'/qa_status');
-        if(!current() || !qa2Passed(latest) || latest.episode_limit!==report.episode_limit ||
+        if(!current() || !qa2Passed(latest) || !report.run_id || report.run_id!==latest.run_id ||
+            !directory || directory!==qa2DirectoryKey(report.project_path) ||
+            directory!==qa2DirectoryKey(latest.project_path) || latest.episode_limit!==report.episode_limit ||
             latest.qa_result_file!==report.qa_result_file || latest.report_html!==report.report_html ||
             latest.total!==report.total) {
             toast('质检记录已变化，请重新核对报告','warning');
@@ -1145,6 +1172,11 @@ async function qa2PassToDelivery() {
         const state=_deliverablesState;
         if(!session || session!==state.session || !current() || state.projectName!==projectName ||
            state.mode!=='delivery' || state.subpath || !state.folders?.length) return;
+        if(state.folders.length!==1 || qa2DirectoryKey(state.folders[0].abs_path)!==directory){
+            closeDeliverablesModal();
+            toast('质检目录与项目交付目录不同，请先质检实际交付目录','warning',6500);
+            return;
+        }
         if(!state.deliveryCheck?.all_ok){
             toast('交付目录尚未核对齐全，请在预览中确认版本和缺件','warning');
             return;
@@ -1152,7 +1184,7 @@ async function qa2PassToDelivery() {
         state.selectedFolders=Object.fromEntries(state.folders.map(f=>[f.name,true]));
         renderDeliverablesModal();
         // 仍由整目录回传入口展示最终确认，并由后端校验文件。
-        return await deliverFolders();
+        return await deliverFolders(report.run_id);
     } catch(e) {
         toast(e.message || '未能打开交付预览','error');
     } finally {

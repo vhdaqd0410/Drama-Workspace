@@ -17,7 +17,7 @@
 
   function compact(row) {
     const r = row.result;
-    return { number:row.number, linked:!!row.link, bound:!!row.folder, scanned:!!r, checked:!!row.checked_at,
+    return { status:row.status, number:row.number, linked:!!row.link, bound:!!row.folder, scanned:!!r, checked:!!row.checked_at,
       busy:row.busy, error:!!(row.error || row.folder_error), ready:r?.ready, auto:row.auto,
       count:r?.received.length || 0, total:r?.total || 0, uncertain:!!(r?.uncertain.length || r?.outside.length) };
   }
@@ -87,7 +87,11 @@
   }
 
   function updateCard(name, row) {
-    if (row) cards.set(name, compact(row));
+    applyCard(name, row && compact(row));
+  }
+
+  function applyCard(name, row) {
+    if (row) cards.set(name, row);
     else cards.delete(name);
     document.querySelectorAll('.fmr-strip[data-fmr-project],.fmr-link[data-fmr-project]').forEach(node => {
       if (node.dataset.fmrProject !== name) return;
@@ -99,15 +103,19 @@
 
   function observe(name, delay = 1200) {
     clearTimeout(pending.get(name));
-    pending.set(name, setTimeout(async () => {
-      pending.delete(name);
+    const timer = setTimeout(async () => {
       const s = current;
+      const detail = s?.name === name && s.mode === 'detail' && s.dialog.open && !s.acting;
+      const before = cards.get(name);
       try {
-        const {review} = await api('GET', endpoint(name));
-        if (pending.has(name)) return;
-        updateCard(name, review);
-        if (review?.busy) observe(name);
-        if (!s || s !== current || s.name !== name || s.acting || s.mode !== 'detail') return;
+        const data = await api('GET', endpoint(name) + (detail ? '' : '?summary=1'));
+        if (pending.get(name) !== timer) return;
+        if (cards.get(name) !== before) { observe(name, 200); return; }
+        const review = data.review;
+        const summary = detail ? review && compact(review) : data.card;
+        applyCard(name, summary);
+        if (summary?.busy) observe(name);
+        if (!detail || s !== current || !s.dialog.open || s.acting || s.mode !== 'detail') return;
         if (!review || review.token !== s.row.token) {
           s.dialog.close();
           toast('项目状态已更新，请重新打开本轮明细', 'info');
@@ -122,10 +130,14 @@
           render(s);
         }
       } catch (e) {
-        if (s && s === current && s.name === name) hint(s, '核对进度暂不可用，正在重试', true);
+        if (pending.get(name) !== timer) return;
+        if (s && s === current && s.name === name) hint(s, '核对进度暂不可用，请检查连接', true);
         if (cards.get(name)?.busy) observe(name, 5000);
+      } finally {
+        if (pending.get(name) === timer) pending.delete(name);
       }
-    }, delay));
+    }, delay);
+    pending.set(name, timer);
   }
 
   function changed(event) {

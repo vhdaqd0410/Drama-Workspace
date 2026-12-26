@@ -509,7 +509,18 @@ def api_deliver_folder(project_name):
     if not isinstance(folder_names, list) or not all(isinstance(n, str) for n in folder_names):
         return jsonify(ok=False, message="文件夹列表无效"), 400
     if mode == "delivery":
-        rows = sync_engine.deliver_delivery_folders_batch(project_name, folder_names)
+        expected = None
+        if "qa_run_id" in data:
+            # 只允许本次通过的质检任务回传它实际检查的目录，不能复用同名项目的旧报告。
+            latest = qa_engine.get_status(project_name) or {}
+            expected = latest.get("project_path")
+            if (type(data["qa_run_id"]) is not int or data["qa_run_id"] != latest.get("run_id")
+                    or latest.get("status") != "done" or latest.get("is_running") or latest.get("inspection_only")
+                    or not latest.get("total") or latest.get("total") != latest.get("done")
+                    or latest.get("failed") != 0 or latest.get("project_name") != project_name
+                    or not isinstance(expected, str) or not os.path.isabs(expected)):
+                return jsonify(ok=False, message="质检任务或范围已变更，请重新核对报告"), 409
+        rows = sync_engine.deliver_delivery_folders_batch(project_name, folder_names, expected_source=expected)
         return jsonify(ok=all(r["ok"] for r in rows), message=rows[0]["message"],
                        total=len(rows), results=rows, batch_id=rows[0].get("batch_id"))
     if mode != "revising":

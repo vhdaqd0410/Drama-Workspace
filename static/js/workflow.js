@@ -10,7 +10,7 @@
   const order = new Map(stages.map(([key], i) => [key, i]));
   order.set('已完成', stages.length);
   const erbu = p => String(p.source_department || p.department || '').includes('二部');
-  const rework = p => p.custom_status === '修改中' && /^质检未通过[，,]/.test(p.sync_progress || '');
+  const rework = p => p.custom_status === '修改中' && (p.qa_rework === true || /^质检未通过[，,]/.test(p.sync_progress || ''));
   const needSync = p => !!p.production_path && p.custom_status !== '已完成' && !p.is_completed &&
     (p.on_group === false || (p.sync_status === 'pending' && /失败|中断/.test(p.sync_progress || '')));
 

@@ -2,6 +2,7 @@
 from flask import jsonify, request
 
 from fm_review import extract_links
+from fm_monitor import CheckInProgress
 from fm_rounds import STALE
 
 
@@ -25,6 +26,8 @@ def register(app, engine):
         service = engine().reviews
         try:
             if request.method == "GET":
+                if request.args.get("summary") == "1":
+                    return jsonify(ok=True, card=service.card(service.engine.db.get_project(name)))
                 return jsonify(ok=True, review=service.view(name))
             body = request.get_json(silent=True)
             if not isinstance(body, dict):
@@ -53,6 +56,6 @@ def register(app, engine):
                 return jsonify(ok=False, message="不支持的审核操作"), 400
             return jsonify(ok=True, review=row)
         except ValueError as exc:
-            return jsonify(ok=False, message=str(exc)), 409 if str(exc) == STALE else 400
+            return jsonify(ok=False, message=str(exc)), 409 if isinstance(exc, CheckInProgress) or str(exc) == STALE else 400
         except OSError:
             return jsonify(ok=False, message="无法读写本轮记录或修改文件夹，请检查组盘连接和权限"), 503

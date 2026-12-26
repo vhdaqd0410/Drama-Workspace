@@ -52,7 +52,7 @@ function openBothDirs(){
 }
 
 // ===== 文件夹批量回传 =====
-async function deliverFolders(){
+async function deliverFolders(qaRunId){
   const session=_deliverablesState.session;
   var name = _deliverablesState.projectName;
   var sel = Object.keys(_deliverablesState.selectedFolders||{}).filter(function(k){ return _deliverablesState.selectedFolders[k]; });
@@ -65,7 +65,7 @@ async function deliverFolders(){
 
   // 高危操作二次确认：整目录交付会把整个 000交付 复制到制作部
   if(isDeliveryRoot){
-    if(!confirm('⚠️ 确认执行【整目录交付】？\n\n将把项目「' + name + '」的 000交付 整个文件夹复制到制作部NAS对应项目。\n仅补齐缺少的文件，同名冲突时保留原件。全部校验通过后项目自动归档。\n\n确认继续？')) return;
+    if(!confirm('⚠️ 确认执行【整目录交付】？\n\n将把项目「' + name + '」的「' + sel[0] + '」整个文件夹复制到制作部NAS对应项目。\n仅补齐缺少的文件，同名冲突时保留原件。全部校验通过后项目自动归档。\n\n确认继续？')) return;
   }
 
   // 在模态框顶部插入进度条
@@ -85,7 +85,9 @@ async function deliverFolders(){
 
   toast('正在提交文件夹回传任务…', 'info');
   try{
-    var r = await api('POST', '/api/deliver_folder/' + encodeURIComponent(name), { folder_names: sel, mode: mode });
+    const payload={folder_names:sel, mode:mode};
+    if(qaRunId!==undefined)payload.qa_run_id=qaRunId;
+    var r = await api('POST', '/api/deliver_folder/' + encodeURIComponent(name), payload);
     // 关键：以前不判断 ok，连「已有任务在进行中」也 toast 成功
     if(session!==_deliverablesState.session)return;
     if(!r || r.ok === false || !r.batch_id){

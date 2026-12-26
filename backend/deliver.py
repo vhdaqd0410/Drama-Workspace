@@ -1083,7 +1083,14 @@ class DeliverMixin:
                     message="shutil: %s | robocopy: %s" % (e1, e2))
                 return False, "复制失败: shutil=%s, robocopy=%s" % (e1, e2)
 
-    def deliver_to_production(self, project_name, batch_id=None):
+    @staticmethod
+    def _matches_checked_source(source, expected):
+        # 仅对从质检直接发起的整目录操作额外限定其来源。
+        return expected is None or (os.path.isabs(expected) and
+                                    os.path.normcase(os.path.normpath(source)) ==
+                                    os.path.normcase(os.path.normpath(expected)))
+
+    def deliver_to_production(self, project_name, batch_id=None, *, expected_source=None):
         """一键交付：把组内NAS项目下的 000交付 整个复制到制作部NAS对应项目的 000交付 目录。
         异步执行，进度通过 get_deliver_status 查询。
         """
@@ -1102,6 +1109,8 @@ class DeliverMixin:
         if not group_path or not self._delivery_leaf(folder_name):
             return False, "组内路径或交付目录无效"
         src = os.path.join(group_path, folder_name)
+        if not self._matches_checked_source(src, expected_source):
+            return False, "交付目录已变更，请重新核对质检目录"
         dst = os.path.join(prod_path, folder_name)
         logger.info("[DELIV] deliver_to_production 准备: project=%s src=%s dst=%s", project_name, src, dst)
 
@@ -1176,7 +1185,7 @@ class DeliverMixin:
         result = self.deliver_delivery_folders_batch(project_name, [folder_name])
         return result[0]["ok"], result[0]["message"]
 
-    def deliver_delivery_folders_batch(self, project_name, folder_names):
+    def deliver_delivery_folders_batch(self, project_name, folder_names, *, expected_source=None):
         """原子登记任务。保留全部选项，缺失的子目录同样计入失败。"""
         def fail(message):
             return [dict(name="", ok=False, message=message)]
@@ -1189,10 +1198,13 @@ class DeliverMixin:
             return fail("交付目录名无效")
         batch_id = uuid4().hex
         names = list(dict.fromkeys(folder_names))
+        if expected_source is not None and (names != [root] or
+                not self._matches_checked_source(os.path.join(proj["group_path"], root), expected_source)):
+            return fail("质检目录与交付目录不同，请核对报告和项目")
         if root in names:
             if len(names) != 1:
                 return fail("请单独选择整目录交付或子文件夹")
-            ok, msg = self.deliver_to_production(project_name, batch_id=batch_id)
+            ok, msg = self.deliver_to_production(project_name, batch_id=batch_id, expected_source=expected_source)
             return [dict(name=root, ok=ok, message=msg, batch_id=batch_id)]
         src = os.path.join(proj["group_path"], root)
         dst = os.path.join(proj["production_path"], root)

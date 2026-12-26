@@ -62,6 +62,20 @@
 
 ## 4. 关键路由清单
 
+### 项目阶段及逐轮审阅
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/projects?board=1` | 首页按 `sections` 和 `board_indices` 还原项目顺序，`reviews` 仅含卡片摘要。 |
+| POST | `/api/bulk/import_episodes` | 同步分集时 `start_editing=true` 只推进初始阶段。 |
+| POST | `/api/project/<name>/custom_status` | 兼容旧状态。`expected_status` 和 `expected_review` 防止过期操作。`prompt_review` 表示进入新审核轮次。 |
+| POST | `/api/fm-review/parse` | 从 `text` 提取本轮审阅链接，仅解析，不访问外站。 |
+| GET | `/api/project/<name>/fm-review` | `?summary=1` 返回 `card`。打开面板才取含链接和人员的 `review`。 |
+| POST | `/api/project/<name>/fm-review` | 当前轮 `token` 配合 `action`。`link`、`refresh` 保存链接和读取批注。`folders`、`bind`、`create`、`check`、`auto` 管理目录。`open`、`upload` 打开目录或上传页。旧预览入口用 `preview_upload` 核对目录。 |
+| GET | `/api/qa/browse_dirs?lazy=1`、`/api/qa/project_dir` | 先列项目，选定后用 `name` 和可选的 `selected` 定位实际模板目录。 |
+| POST | `/api/deliver_folder/<name>` | 从质检结果发起回传时传 `qa_run_id`，核对最新报告和实际交付目录。 |
+
+审阅接口遵循原有鉴权，响应设置 `Cache-Control: no-store`。制作部副本单独检查时标注 `inspection_only`。取消、解码中断、无有效结果或异常时只撤回本轮临时质检阶段。`audit_logs` 保留本次“质检退回”原因，重同步后继续归类为质检待修复。
+
 ### 数据洞察 / 交付日历（`backend/features.py`）
 | 方法 | 路径 | 说明 |
 |---|---|---|

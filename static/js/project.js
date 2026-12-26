@@ -84,6 +84,15 @@ async function readProjectBoard(force=false){
         if(!prev || (!hasProjectActivity(prev) && hasProjectActivity(p))) byName.set(p.name,p);
       }
     }
+    // 以服务端实际阶段为准。同步分集和手动改状态返回看板时都保留原查询上下文。
+    const target=window._lastStatusChanged;
+    const filter=$('filterStatus');
+    if(target && filter?.value && window.WB?.flow){
+      const previous=projects.find(p=>p.name===target);
+      const updated=byName.get(target);
+      if(previous && updated && previous.custom_status!==updated.custom_status)
+        filter.value=window.WB.flow.follow(filter.value,previous,updated.custom_status || '');
+    }
     projects=Array.from(byName.values());
     allSections=d.sections;
     const rows = d.sections.flatMap(section => section.projects || []);
@@ -168,7 +177,7 @@ async function onStatusChange(pname, sel){
       sel.setAttribute('data-prev',newStatus);
       const newCls = getBadge(newStatus).cls;
       sel.className = 'badge editable-badge ' + newCls;
-      await refreshAfterStatus(pname,newStatus,_oldStatus);
+      await refreshAfterStatus(pname,newStatus);
     }else{
       toast('❌ 更新失败: ' + (r.message||''), 'error');
       sel.value = _oldStatus;
@@ -181,13 +190,7 @@ async function onStatusChange(pname, sel){
     sel.title = '左键改状态，右键定位文件';
   }
 }
-async function refreshAfterStatus(pname,newStatus,oldStatus){
-  const filter=$('filterStatus');
-  if(filter?.value && window.WB?.flow){
-    const project=projects.find(p=>p.name===pname);
-    const previous={...project, custom_status:oldStatus};
-    filter.value=window.WB.flow.follow(filter.value,previous,newStatus);
-  }
+async function refreshAfterStatus(pname,newStatus){
   window._lastStatusChanged=pname;
   // 新项目表会自动渲染。若组盘离线则保留本地卡片，并明确提示数据未刷新。
   const loaded=await loadProjects();
@@ -218,7 +221,7 @@ async function updateStatus(name,status,reviewToken){
     const r=await api('POST','/api/project/'+encodeURIComponent(name)+'/custom_status',body);
     if(!r?.ok)throw new Error(r?.message || '保存未完成');
     showStatusResult(r,status,name);
-    await refreshAfterStatus(name,status,body.expected_status);
+    await refreshAfterStatus(name,status);
     return true;
   }catch(e){toast('更新失败: '+e.message,'error');return false}
 }
@@ -415,7 +418,7 @@ async function qaStartFor(name){
   const busy=()=>typeof qa2State!=='undefined' && (qa2State.running || qa2State.starting);
   if(busy()){toast('正在质检，已保留当前任务','info');return;}
   const scan=typeof qa2ScanSeq!=='undefined' ? qa2ScanSeq : null;
-  // 调用后端获取项目目录（优先 000交付 文件夹）
+  // 调用后端获取项目目录（按本项目交付模板定位）
   try {
     var d = await api('GET', '/api/qa/project_dir?name=' + encodeURIComponent(name));
     if (seq!==qaLocateSeq || busy() || (scan!==null && qa2ScanSeq!==scan)) return;
@@ -425,7 +428,7 @@ async function qaStartFor(name){
       // 项目名称自动填
       if (d.project_name) $('qa2ProjectName').value = d.project_name;
       if (d.source === 'delivery') {
-        toast('已自动定位到 000交付 文件夹', 'success');
+        toast('已定位到项目交付目录', 'success');
       }
     } else {
       toast(d && d.message ? d.message : '未找到项目目录，请手动选择', 'warning');

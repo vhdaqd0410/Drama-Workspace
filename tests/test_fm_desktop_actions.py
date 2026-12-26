@@ -20,12 +20,13 @@ def desktop(tmp_path):
     return scope
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
 @pytest.mark.parametrize("upload", [True, False])
-def test_only_open_the_bound_folder_and_keep_upload_url(tmp_path, upload):
+def test_only_open_the_bound_folder_and_keep_upload_url(tmp_path, upload, encoding):
     env = desktop(tmp_path)
     saved = tmp_path / "data" / "fenmiaozhen_links.json"
     url = "https://app.mediatrack.cn/projects/test"
-    saved.write_text(json.dumps({"demo": url}), encoding="utf-8")
+    saved.write_text(json.dumps({"demo": url}), encoding=encoding)
     folder = tmp_path / "1226二次修改"
     folder.mkdir()
     env["_open_review_folder"]("demo", str(folder), upload)
@@ -36,4 +37,4 @@ def test_only_open_the_bound_folder_and_keep_upload_url(tmp_path, upload):
     else:
         env["_set_clipboard"].assert_not_called()
         env["_open_fm_window"].assert_not_called()
-    assert json.loads(saved.read_text(encoding="utf-8")) == {"demo": url}
+    assert json.loads(saved.read_text(encoding=encoding)) == {"demo": url}

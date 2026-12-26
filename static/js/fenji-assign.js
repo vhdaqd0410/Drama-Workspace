@@ -1006,12 +1006,12 @@ async function syncAssign(){
   finally{fjSyncBusy=false;}
   // 同步后把分集页恢初始（用户要求：不同保留上一轮内容）
   fjResetAfterSync();
-  // 问题2：跳转项目看板 + 高亮当前项目
-  try{
-    if(typeof jumpToProject === 'function') jumpToProject(project);
-    else switchTab('dashboard');
-  }catch(_){}
+  fjReturnToBoard(project);
   await loadProjects();
+}
+function fjReturnToBoard(project){
+  window._lastStatusChanged=project;
+  switchTab('dashboard');
 }
 async function openFenjiFor(name){
   // 防抖：同一项目 600ms 内只执行一次，避免轮询/多路径重复跳转导致反复弹窗
@@ -1209,8 +1209,7 @@ async function fjSyncToWorkbench(){
       fjMaybeSaveHist(true);
       fjCopyResult();
       fjResetAfterSync();
-      if(typeof jumpToProject==='function') jumpToProject(project);
-      else switchTab('dashboard');
+      fjReturnToBoard(project);
     }
     await loadProjects();
   }catch(e){ toast((appended?'Excel 已写入，':'')+'同步未完成，请核对项目分集。'+e.message,'error'); }

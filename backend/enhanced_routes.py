@@ -337,107 +337,67 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
     # 新版 QA 路由（完全照搬独立视频质检工具的功能）
     # ============================================================
 
+    def _qa_project_directory(name, selected=""):
+        """卡片、单项质检和批量质检必须与回传使用同一交付目录。"""
+        from deliver import DeliverMixin
+        if not DeliverMixin._delivery_leaf(name):
+            return None
+        project = db.get_project(name) or {}
+        group, prod = project.get("group_path") or "", project.get("production_path") or ""
+        roots = [(group, "group"), (prod, "production")]
+        if selected or not (group or prod):
+            roots.extend((_os.path.join(root, name), "group" if key == "group_path" else "production")
+                         for root, key in _nas_search_roots())
+        resolve = getattr(sync_engine, "get_delivery_folder_name", None)
+        folder = resolve(name) if callable(resolve) else project.get("delivery_folder") or "000交付"
+        if not DeliverMixin._delivery_leaf(folder):
+            return None
+        key = lambda path: _os.path.normcase(_os.path.normpath(path))
+        for base, source in roots:
+            if not base or (selected and key(selected) != key(base)) or not _os.path.isdir(base):
+                continue
+            delivery = _os.path.join(base, folder)
+            found = _os.path.isdir(delivery)
+            return dict(ok=True, project_path=delivery if found else base, project_name=name,
+                        source="delivery" if found else source, group_path=group, production_path=prod,
+                        inspection_only=source == "production" and bool(group))
+        return None
+
     @app.route("/api/qa/project_dir", methods=["GET"])
     def api_qa_project_dir():
-        """根据项目名返回质检目录（优先 000交付 文件夹路径）。
-
-        Query: name=项目名
-        返回: {ok, project_path, project_name, source}
-            - project_path: 质检目录绝对路径（000交付 的父目录或项目根目录）
-            - source: "delivery" | "group" | "production" | "not_found"
-        """
+        """按项目和可选的已点选根目录定位，禁止切换到另一个同名项目。"""
         name = request.args.get("name", "").strip()
         if not name:
-            return jsonify({"ok": False, "message": "项目名不能为空"}), 400
-
-        # 1. 先从 DB 查项目记录
-        proj = None
-        try:
-            proj = db.get_project(name)
-        except Exception:
-            pass
-
-        group_path = ""
-        production_path = ""
-        if proj:
-            group_path = proj.get("group_path", "") or ""
-            production_path = proj.get("production_path", "") or ""
-
-        # 2. 如果 DB 没有，从 NAS 搜索根目录查找
-        if not group_path and not production_path:
-            for root, path_key in _nas_search_roots():
-                candidate = _os.path.join(root, name)
-                if _os.path.isdir(candidate):
-                    if path_key == "group_path":
-                        group_path = candidate
-                    else:
-                        production_path = candidate
-                    break
-
-        # 3. 优先查找 000交付 文件夹
-        for base in [group_path, production_path]:
-            if not base:
-                continue
-            delivery = _os.path.join(base, "000交付")
-            if _os.path.isdir(delivery):
-                return jsonify({
-                    "ok": True,
-                    "project_path": delivery,
-                    "project_name": name,
-                    "source": "delivery",
-                    "group_path": group_path,
-                    "production_path": production_path,
-                })
-
-        # 4. 没有 000交付，回退到项目根目录
-        for base in [group_path, production_path]:
-            if base and _os.path.isdir(base):
-                return jsonify({
-                    "ok": True,
-                    "project_path": base,
-                    "project_name": name,
-                    "source": "group" if base == group_path else "production",
-                    "group_path": group_path,
-                    "production_path": production_path,
-                })
-
-        return jsonify({"ok": False, "message": "未找到项目目录"}), 404
+            return jsonify(ok=False, message="项目名不能为空"), 400
+        result = _qa_project_directory(name, request.args.get("selected", ""))
+        if result:
+            return jsonify(result)
+        return jsonify(ok=False, message="未找到项目目录，请重新选择"), 404
 
     @app.route("/api/qa/browse_dirs", methods=["GET"])
     def api_qa_browse_dirs():
-        """返回 NAS 根目录下的项目文件夹列表，供前端浏览选择。
-
-        Query: root=group|production (默认 group)
-        返回: {ok, dirs: [{name, path, has_delivery}]}
-        """
-        root_type = request.args.get("root", "group")
+        """新版浏览器只列目录，用户点选后再检查模板，避免逐项访问 NAS。"""
+        group = request.args.get("root", "group") == "group"
+        lazy = request.args.get("lazy") == "1"
         dirs = []
-        if root_type == "group":
-            group_root = _yaml_get("nas.group_root", "")
-            if group_root and _os.path.isdir(group_root):
-                try:
-                    for name in sorted(_os.listdir(group_root)):
-                        full = _os.path.join(group_root, name)
-                        if not _os.path.isdir(full):
+        for root, key in _nas_search_roots():
+            if group != (key == "group_path"):
+                continue
+            try:
+                with _os.scandir(root) as entries:
+                    for entry in entries:
+                        if not entry.is_dir() or (group and entry.name == "00已完成"):
                             continue
-                        has_delivery = _os.path.isdir(_os.path.join(full, "000交付"))
-                        dirs.append({"name": name, "path": full, "has_delivery": has_delivery})
-                except OSError:
-                    pass
-        else:
-            for prod_root in (_yaml_get("nas.production_roots", []) or []):
-                if not prod_root or not _os.path.isdir(prod_root):
-                    continue
-                try:
-                    for name in sorted(_os.listdir(prod_root)):
-                        full = _os.path.join(prod_root, name)
-                        if not _os.path.isdir(full):
-                            continue
-                        has_delivery = _os.path.isdir(_os.path.join(full, "000交付"))
-                        dirs.append({"name": name, "path": full, "has_delivery": has_delivery})
-                except OSError:
-                    pass
-        return jsonify({"ok": True, "dirs": dirs})
+                        item = dict(name=entry.name, path=entry.path)
+                        if not lazy:
+                            target = _qa_project_directory(entry.name, entry.path)
+                            item["has_delivery"] = bool(target and target["source"] == "delivery")
+                        dirs.append(item)
+            except OSError:
+                continue
+            if group:
+                break
+        return jsonify(ok=True, dirs=sorted(dirs, key=lambda d: d["name"]))
 
     @app.route("/api/qa/scan_dir", methods=["POST"])
     def api_qa_scan_dir():
@@ -497,18 +457,28 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         """
         data = request.get_json(silent=True) or {}
         project_path = data.get("project_path") or ""
+        project = db.get_project(project_name) or {}
+        expected = _qa_project_directory(project_name) if project or not project_path else None
+        if not project_path and expected:
+            project_path = expected["project_path"]
         if not project_path or not _os.path.isdir(project_path):
-            for root, _pk in _nas_search_roots():
-                candidate = _os.path.join(root, project_name)
-                if _os.path.isdir(candidate):
-                    project_path = candidate
-                    break
-        if not project_path or not _os.path.isdir(project_path):
-            return jsonify({"ok": False, "message": "找不到项目路径"}), 404
+            return jsonify(ok=False, message="找不到选择的目录，请重新扫描"), 404
+        inspection = False
+        if project.get("group_path") or project.get("production_path"):
+            norm = lambda path: _os.path.normcase(_os.path.abspath(path))
+            if not expected or norm(project_path) != norm(expected["project_path"]):
+                prod = project.get("production_path")
+                alternate = _qa_project_directory(project_name, prod) if prod else None
+                if not alternate or norm(project_path) != norm(alternate["project_path"]):
+                    return jsonify(ok=False, message="目录与项目不匹配，请从项目卡进入质检，或另填名称单独检测"), 409
+                inspection = True
+            else:
+                inspection = expected["inspection_only"]
         if qa_engine is None:
             return jsonify({"ok": False, "message": "QA引擎未初始化"}), 500
 
         opts = {
+            'inspection_only': inspection,
             'cp_folder': data.get('cp_folder'),
             # 成片性质版本（成片 + 无码版等）：期望有硬字幕
             'cp_like_folders': data.get('cp_like_folders') or [],
@@ -533,8 +503,8 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         ok = qa_engine.run(project_path, project_name,
                            workers=opts['workers'],
                            opts=opts, folder_layout=folder_layout,
-                           only_files=only_files, mark_running=True)
-        return jsonify({"ok": ok})
+                           only_files=only_files, mark_running=not inspection)
+        return jsonify(ok=ok, inspection_only=inspection)
 
     @app.route("/api/project/<path:project_name>/qa_cancel", methods=["POST"])
     def api_qa_cancel(project_name):
@@ -706,27 +676,15 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             name = str(name or "").strip()
             if not name:
                 continue
-            # 定位项目目录（组内优先，其次制作部）
-            path = ""
-            proj = db.get_project(name)
-            if proj:
-                gp = proj.get("group_path") or ""
-                if gp and _os.path.isdir(gp):
-                    path = gp
-                else:
-                    pp = proj.get("production_path") or ""
-                    if pp and _os.path.isdir(pp):
-                        path = pp
-            if not path:
-                for root, _pk in _nas_search_roots():
-                    candidate = _os.path.join(root, name)
-                    if _os.path.isdir(candidate):
-                        path = candidate
-                        break
-            if not path or not _os.path.isdir(path):
-                skipped.append({"name": name, "reason": "找不到项目目录"})
-                continue
             try:
+                target = _qa_project_directory(name)
+                if not target:
+                    skipped.append({"name": name, "reason": "找不到项目目录"})
+                    continue
+                path = target["project_path"]
+                if target["inspection_only"]:
+                    skipped.append({"name": name, "reason": "组内目录不可用，请单独核对"})
+                    continue
                 ok = qa_engine.run(path, name, workers=workers, mark_running=True)
                 if ok:
                     started.append(name)

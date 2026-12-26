@@ -379,7 +379,7 @@ def _fm_notify_upload_done(summary):
 _fm_project_ref = [""]
 
 
-# 分秒帧链接文件（项目名 -> 审片页 URL），用于把分秒帧项目ID 反查回本地项目
+# 分秒帧链接文件（项目名 -> 上传项目页 URL），用于把分秒帧项目ID 反查回本地项目
 _FM_LINKS_FILE = os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")
 
 
@@ -390,8 +390,8 @@ def _fm_links_index():
     所以按当前页 URL 里的 /projects/<id> 反查本地项目更准。
     """
     try:
-        with open(_FM_LINKS_FILE, "r", encoding="utf-8") as f:
-            d = json.load(f) or {}
+        from backend.fm_store import UploadLinks
+        d = UploadLinks(_FM_LINKS_FILE).load()
     except Exception:
         return {}
     idx = {}
@@ -405,8 +405,8 @@ def _fm_links_index():
 def _fm_links_rev(project_name):
     """本地项目名 -> 分秒帧项目ID（反查，用于回显）。"""
     try:
-        with open(_FM_LINKS_FILE, "r", encoding="utf-8") as f:
-            d = json.load(f) or {}
+        from backend.fm_store import UploadLinks
+        d = UploadLinks(_FM_LINKS_FILE).load()
     except Exception:
         return ""
     url = str(d.get(project_name) or "")
@@ -3245,16 +3245,11 @@ def _open_review_folder(project, path, upload):
     if not upload:
         subprocess.Popen(["explorer", path])
         return "已打开本轮修改文件夹"
-    import json
-    link = "https://app.mediatrack.cn/"
-    config = os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")
+    from backend.fm_store import UploadLinks, UploadStorageError
     try:
-        with open(config, encoding="utf-8") as stream:
-            link = (json.load(stream).get(project) or "").strip() or link
-    except FileNotFoundError:
-        pass
-    except (OSError, AttributeError, ValueError):
-        raise ValueError("分秒帧项目页地址读取失败，请检查原上传链接")
+        link = UploadLinks(os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")).target(project)
+    except UploadStorageError as exc:
+        raise ValueError(str(exc)) from exc
     ok, message = _open_fm_window(link, "分秒帧 - " + project, project)
     if not ok:
         raise ValueError(message or "分秒帧窗口未能打开")
@@ -4398,19 +4393,12 @@ def _register_quit_api(flask_app):
             except Exception as _e:
                 print(f"[fm] 解析成片目录失败: {_e}")
 
-            # 2) 分秒帧链接
-            fm_url = ""
+            # 2) 只打开该项目的上传页。审阅分享由独立读取器处理。
+            from backend.fm_store import UploadLinks, UploadStorageError
             try:
-                import json as _j
-                lp = os.path.join(BASE_DIR, "data", "fenmiaozhen_links.json")
-                if os.path.isfile(lp):
-                    with open(lp, "r", encoding="utf-8") as _f:
-                        _d = _j.load(_f) or {}
-                    fm_url = (_d.get(project) or "").strip()
-            except Exception:
-                fm_url = ""
-            if not fm_url:
-                fm_url = "https://app.mediatrack.cn/"
+                fm_url = UploadLinks(_FM_LINKS_FILE).target(project)
+            except UploadStorageError as exc:
+                return jsonify(ok=False, message=str(exc)), 409
 
             # 3) 开窗 + 复制路径 + 开资源管理器
             copied = False

@@ -54,6 +54,12 @@ class UploadLinks:
                 raise UploadStorageError("上传地址记录无法读取，已保留原文件，请检查本地备份") from exc
             return doc
 
+    def target(self, name):
+        url = (self.load().get(name) or "").strip() or "https://app.mediatrack.cn/"
+        if not is_upload_url(url):
+            raise UploadStorageError("请先在分秒帧清单中检查上传项目页地址")
+        return url
+
     def update(self, name, url):
         with self._lock:
             links = self.load()

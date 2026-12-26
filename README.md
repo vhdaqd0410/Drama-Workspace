@@ -125,6 +125,8 @@ app.py ─┬── scan.py      (ScanMixin)      — get_projects_enriched, 自
         └── preview.py   (PreviewMixin)   — 视频路径解析 + 流式预览路由
 
 enhanced_routes.py   — 扩展路由（团队、分集、Excel同步、质检、设置、分集导出）
+fm_api.py / fm_review.py / fm_rounds.py / fm_store.py — 审阅接口、链接、人员和轮次记录
+fm_reader.py / fm_scan.js / fm_monitor.py / fm_files.py — 分秒帧只读采集与组内目录核对
 bulk_api.py          — 批量操作 + 任务中心 + 月度报告 + 数据看板
 features.py          — 融合路由（待办/时间轴/数据洞察/交付日历/项目档案导出）
 fenji.py / fenji_exporter.py / fenji_parser.py — 分集分配 + Excel 导出 + 分集解析(统一口径)
@@ -149,6 +151,8 @@ templates/index.html ── 骨架 HTML + 内联样式（1484 行）
 static/js/
 ├── wb-shared.js         (77 行)   — 全局共享工具 + window.WB 命名空间（最先加载，含统一转义 escHtml）
 ├── core.js              (1670 行) — Dashboard 渲染 / 数据看板 / 快捷键 / 剪辑提醒
+├── workflow.js          — 阶段导航、筛选与卡片下一步
+├── fm-review.js         — 本轮链接、批注分组与修改进度
 ├── project.js           (263 行)  — 项目加载 / 月份 merge / 名称去重
 ├── episode.js           (868 行)  — 分集详情 / 缺集扫描 / setProjectMonth
 ├── fenji-core.js        (67 行)   — 公共分集工具 FenjiCore（分集解析/去重）
@@ -231,6 +235,9 @@ Drama-Workspace/
 ├── 🐍 backend/                    # ═══════ Python 后端 ═══════
 │   ├── __init__.py                # 包初始化：导出 create_app / db
 │   ├── app.py                     # Flask 主入口 + 核心路由（1213 行）
+│   ├── fm_api.py / fm_review.py / fm_rounds.py / fm_store.py  # 审阅与记录
+│   ├── fm_reader.py / fm_scan.js    # 独立 WebView2 只读采集
+│   ├── fm_monitor.py / fm_files.py  # 修改文件检查和通知
 │   ├── enhanced_routes.py         # 扩展路由：团队/分集/Excel同步/质检/设置（1245 行）
 │   ├── features.py                # 融合路由：待办/洞察/交付日历/项目档案导出（1106 行）
 │   ├── bulk_api.py                # 批量操作/任务中心/月度报告/数据看板（406 行）
@@ -271,6 +278,8 @@ Drama-Workspace/
 ├── 🧩 static/js/                  # ═══════ 前端模块化 ═══════
 │   ├── wb-shared.js               # 全局共享工具 + window.WB 命名空间（最先加载，统一转义）
 │   ├── core.js                    # Dashboard / 数据看板 / 快捷键 / 剪辑提醒
+│   ├── workflow.js                # 看板阶段导航与操作
+│   ├── fm-review.js               # 本轮批注、修改进度、复审
 │   ├── project.js                 # 项目加载 / 名称去重 / localStorage merge
 │   ├── episode.js                 # 缺集扫描 / setProjectMonth 下拉框
 │   ├── fenji-core.js              # 公共分集工具 FenjiCore（解析/去重）
@@ -439,6 +448,9 @@ start.vbs            # 后台静默启动（无 CMD 窗口）
 | 方法 | 路径 | 说明 |
 |:---:|:---|:---|
 | `GET` | `/api/projects` | 分 section 的完整项目列表（名称去重） |
+| `GET` | `/api/projects?board=1` | 首页紧凑列表与本轮摘要 |
+| `POST` | `/api/fm-review/parse` | 解析审阅分享文字 |
+| `GET/POST` | `/api/project/<name>/fm-review` | 逐轮审阅、目录和核对，详见 [审核说明](docs/fm-review.md) |
 | `GET` | `/api/project_months` | **专门接口** — 返回 `{项目名: 'YYYY-MM'}` 月份映射（绕开 scan.py dict 缺失） |
 | `POST` | `/api/project/<name>/update_month` | **设置月份**（传空字符串=清空不统计） |
 | `POST` | `/api/scan` | 重新扫描磁盘 |
