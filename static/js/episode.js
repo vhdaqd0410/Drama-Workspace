@@ -585,11 +585,12 @@ function _epDetailBlocksHtml(present, missing, plan, unnamed, projectName) {
   }
 
 function episodeActions(name,status,tip=''){
-  const actions=[['ep-refresh','🔄 刷新进度'],['ep-deliverables','🎬 成片']];
-  if(status==='修改中')actions.push(['ep-revising','📝 修改预览']);
-  if(status==='已完成')actions.push(['ep-delivery','📦 交付预览']);
+  const actions=[['ep-refresh','刷新进度'],['ep-deliverables','成片']];
+  if(status==='修改中')actions.push(['ep-revising','修改预览']);
+  if(status==='已完成')actions.push(['ep-delivery','交付预览']);
+  const glyph={'ep-refresh':'refresh','ep-deliverables':'play','ep-revising':'edit','ep-delivery':'box'};
   return '<div class="episode-actions">'+actions.map(([id,label])=>
-    `<button class="ep-detail-btn ${id==='ep-refresh'?'':'ep-deliv-btn'}" data-action="${id}" data-project="${htm(name)}" title="${htm(id==='ep-deliverables' && tip || label)}">${label}</button>`
+    `<button class="ep-detail-btn ${id==='ep-refresh'?'':'ep-deliv-btn'}" data-action="${id}" data-project="${htm(name)}" title="${htm(id==='ep-deliverables' && tip || label)}">${window.WB?.icon?.(glyph[id])||''}${label}</button>`
   ).join('')+(window.WB?.fmReview?.linkButton(name,status)||'')+'</div>';
 }
 

@@ -1230,29 +1230,28 @@ async function loadQASummary() {
     const warnCount = (bs.warn || []).length;
     const failCount = (bs.fail || []).length;
     const runCount = (bs.running || []).length;
-    const rate = s.pass_rate || 0;
-
-    const rateColor = rate >= 90 ? '#2E7D32' : (rate >= 70 ? '#b8860b' : '#c5221f');
-    const failHtml = (bs.fail || []).map(function(p){
-      return `<span style="color:#c5221f;font-weight:600" title="${p.project_name}">${p.project_name.length>12?p.project_name.slice(0,12)+'…':p.project_name}(${p.last_fail}失败)</span>`;
-    }).join(', ');
-
-    bar.innerHTML = `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:linear-gradient(90deg,#f8fafc,#eef4ff);border:1px solid #dbe4f0;border-radius:10px;padding:12px 18px;font-size:13px">
-      <span style="font-weight:700">🔍 质检概览</span>
-      <span>质检 <b>${s.total_run||0}</b> 次 · 视频 <b>${s.total_videos||0}</b> 个</span>
-      <span>通过率 <b style="color:${rateColor};font-size:16px">${rate}%</b></span>
-      <span>🟢 通过 <b>${s.total_pass||0}</b></span>
-      <span>🟡 警告 <b>${s.total_warn||0}</b></span>
-      <span>🔴 失败 <b>${s.total_fail||0}</b></span>
-      <span style="flex:1"></span>
-      <span title="通过 ${passCount} · 警告 ${warnCount} · 失败 ${failCount} · 运行 ${runCount}">
-        项目: <b style="color:#2E7D32">${passCount}通过</b> · <b style="color:#b8860b">${warnCount}警告</b> · <b style="color:#c5221f">${failCount}失败</b>
-        ${runCount ? ' · ⏳运行中 <b style="color:#0071e3">'+runCount+'</b>' : ''}
-      </span>
-      <button class="btn btn-sm" onclick="qaDownloadBatchReport()" title="下载跨项目质检汇总报告">📥 批量报告</button>
-      <button class="btn btn-sm qa-btn qa-btn-accent" onclick="qaShowBatchStart()" title="对多个进行中项目批量启动质检">⚡ 批量质检</button>
-    </div>
-    ${failHtml ? `<div style="margin-top:6px;font-size:12px;color:#c5221f;padding:0 4px">⚠️ 未通过质检的项目: ${failHtml}</div>` : ''}`;
+    const videos=Number(s.total_videos)||0;
+    const rate=Number(s.pass_rate)||0;
+    const rateClass=!videos?'':rate>=90?'qa-good':rate>=70?'qa-warn':'qa-bad';
+    const names=(bs.fail||[]).map(p=>{
+      const name=String(p.project_name||'未命名项目');
+      return `<span title="${WB.escHtml(name)}">${WB.escHtml(name.length>12?name.slice(0,12)+'…':name)}（${Number(p.last_fail)||0} 项失败）</span>`;
+    });
+    bar.innerHTML=`<div class="qa-overview">
+      <strong>${WB.icon('qa')}质检概览</strong>
+      <span>质检 <b>${Number(s.total_run)||0}</b> 次 · 视频 <b>${videos}</b> 个</span>
+      <span>通过率 <b class="${rateClass}">${videos?rate+'%':'—'}</b></span>
+      <div class="qa-outcomes">
+        <span class="qa-good">通过 <b>${Number(s.total_pass)||0}</b></span>
+        <span class="qa-warn">警告 <b>${Number(s.total_warn)||0}</b></span>
+        <span class="qa-bad">失败 <b>${Number(s.total_fail)||0}</b></span>
+      </div>
+      <span class="qa-project-count">项目　<b class="qa-good">${passCount} 通过</b> · <b class="qa-warn">${warnCount} 警告</b> · <b class="qa-bad">${failCount} 失败</b>${runCount?' · '+runCount+' 运行中':''}</span>
+      <div class="qa-batch-actions">
+        <button class="btn btn-sm" onclick="qaDownloadBatchReport()" title="下载跨项目质检汇总报告">${WB.icon('download')}批量报告</button>
+        <button class="btn btn-sm qa-btn qa-btn-accent" onclick="qaShowBatchStart()" title="对多个进行中项目批量启动质检">${WB.icon('bolt')}批量质检</button>
+      </div>
+    </div>${names.length?`<div class="qa-failed-projects">${WB.icon('warning')}<strong>未通过质检</strong>${names.join('')}</div>`:''}`;
   } catch (e) {
     if(request!==qaOverviewRequest)return;
     bar.innerHTML = '<div class="wb-muted">未能加载质检概览 <button class="btn btn-sm" onclick="loadQASummary()">重试</button></div>';

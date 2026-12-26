@@ -84,24 +84,63 @@
     });
   }
 
-  // 轻提示（兼容既有 toast() 全局）
-  function toast(msg, type){
-    type = type || 'info';
-    var container = document.getElementById('toastContainer');
-    if(!container) return;
-    var icons = { success:'✅', error:'❌', warning:'⚠️', info:'ℹ️' };
-    var t = document.createElement('div');
-    t.className = 'toast ' + type;
-    t.innerHTML = '<span class="toast-icon">' + (icons[type]||'ℹ️') + '</span>'
-      + '<span class="toast-msg"></span>';
-    t.querySelector('.toast-msg').textContent = msg;
-    var c = document.createElement('span');
-    c.className = 'toast-close';
-    c.textContent = '×';
-    c.onclick = function(){ t.remove(); };
-    t.appendChild(c);
+  // 小图标使用模板内同一份 SVG，状态提示只解释为文字。
+  WB.icon = function(name){
+    if(typeof name!=='string' || !/^[a-z][a-z0-9-]{0,30}$/.test(name))return '';
+    return '<svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-'+name+'"/></svg>';
+  };
+  function toast(msg,type='info',duration=3500){
+    const container=document.getElementById('toastContainer');
+    if(!container)return;
+    if(!['success','error','info','warning'].includes(type))type='info';
+    const t=document.createElement('div');
+    t.className='toast '+type;
+    t.setAttribute('role',type==='error'?'alert':'status');
+    const icon=document.createElement('span');
+    icon.className='toast-icon';
+    icon.innerHTML=WB.icon(type);
+    const message=document.createElement('span');
+    message.className='toast-msg';
+    message.textContent=String(msg??'');
+    const close=document.createElement('button');
+    close.className='toast-close';
+    close.type='button';
+    close.setAttribute('aria-label','关闭提示');
+    close.innerHTML=WB.icon('close');
+    for(const el of [icon,message,close])t.appendChild(el);
+    let timer=null, hovered=false, focused=false, leaving=false;
+    let remaining=Math.max(1200,Math.min(20000,Number(duration)||3500)), started=0;
+    const dismiss=()=>{
+      if(leaving)return;
+      leaving=true;
+      clearTimeout(timer);
+      if(document.documentElement.dataset.wbMotion==='quiet' ||
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+        t.remove();return;
+      }
+      t.classList.add('is-leaving');
+      setTimeout(()=>t.remove(),170);
+    };
+    const wait=()=>{
+      if(leaving)return;
+      if(hovered||focused){
+        if(timer!==null){
+          clearTimeout(timer);
+          timer=null;
+          remaining=Math.max(350,remaining-(Date.now()-started));
+        }
+      }else if(timer===null){
+        started=Date.now();
+        timer=setTimeout(dismiss,remaining);
+      }
+    };
+    t.onmouseenter=()=>{hovered=true;wait()};
+    t.onmouseleave=()=>{hovered=false;wait()};
+    t.onfocusin=()=>{focused=true;wait()};
+    t.onfocusout=()=>{focused=false;wait()};
+    close.onclick=dismiss;
     container.appendChild(t);
-    setTimeout(function(){ t.style.opacity='0'; t.style.transition='all .3s'; setTimeout(function(){ t.remove(); },300); }, 3500);
+    wait();
   }
 
   WB.copyText = async function(text,dlg){

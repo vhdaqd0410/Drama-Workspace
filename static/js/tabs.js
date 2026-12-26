@@ -139,7 +139,7 @@ async function loadReportTab(){
   const previous=$('reportMonth')?.value;
   const html = `
   <div style="display:flex;gap:10px;margin-bottom:16px;align-items:center;flex-wrap:wrap">
-    <label style="color:var(--text-sec)">📅 选择月份</label>
+    <label for="reportMonth" style="color:var(--text-sec)">${WB.icon("calendar")} 选择月份</label>
     <select id="reportMonth" onchange="reportChangeMonth()" style="padding:8px;border:1px solid #e5e5ea;border-radius:8px">
       ${_monthOptions()}
     </select>
@@ -152,8 +152,8 @@ async function loadReportTab(){
     <button class="btn btn-sm" onclick="openInsightsDialog()" title="跨月统计和交付日历">数据洞察</button>
     <button class="btn btn-sm" onclick="_downloadExcel()">下载 Excel</button>
     <div class="month-actions wb-tools">
-    <button class="btn btn-sm" onclick="exportCommissionReport()" style="background:#ff9500;color:#fff" title="按分集数据生成月度最终提成表（Excel）">📊 生成提成表</button>
-    <button class="btn btn-sm" onclick="openCustomProjects()" style="background:#5e5ce6;color:#fff" title="给剪辑补录不在工作台的项目（只算个人提成，不计组长部数）">➕ 自定义项目</button>
+    <button class="btn btn-sm" onclick="exportCommissionReport()" title="按分集数据生成月度最终提成表（Excel）">${WB.icon("table")}生成提成表</button>
+    <button class="btn btn-sm" onclick="openCustomProjects()" title="给剪辑补录不在工作台的项目（只算个人提成，不计组长部数）">${WB.icon("plus")}自定义项目</button>
     <label style="display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-sec);cursor:pointer" title="仅当月卡前（一卡剪辑）规则有变动时勾选，勾选后卡前提成构成整格标黄">
       <input type="checkbox" id="chkCardRuleChanged" style="width:15px;height:15px"> 本月卡前规则变动（标黄）
     </label>
@@ -583,11 +583,11 @@ function _renderReportHTML(d){
     <div><span>项目总集数</span><b>${total} 集</b><small>${projects.filter(p=>!Number(p.total_episodes)).length} 部未填总集数</small></div>
   </div>`;
   if(!summary.length){
-    html += '<div style="text-align:center;padding:60px;color:#86868b">📭 ' + d.month + ' 没有设置月份的项目</div>';
+    html += '<div class="wb-empty">'+WB.icon('calendar')+' '+WB.escHtml(d.month||'本月')+' 暂无归属项目</div>';
     return html;
   }
 
-  html += `<h3 style="margin:16px 0 8px">🏢 按部门汇总</h3>
+  html += `<h3 style="margin:16px 0 8px">${WB.icon("team")} 按部门汇总</h3>
   <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:20px">
     <thead><tr style="background:#f5f5f7;border-bottom:2px solid #e5e5ea">
       <th style="padding:10px;text-align:left">部门</th>

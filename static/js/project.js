@@ -6,7 +6,8 @@ async function batchRefreshSection(sectionKey, btn){
   const names = [...new Set((sec.projects || []).map(p => p.name))];
   if (names.length === 0) { toast('没有可刷新的项目', 'warning'); return; }
 
-  const oldText = btn.textContent;
+  const label=btn.querySelector?.('span')||btn;
+  const oldText = label.textContent;
   btn.disabled = true;
   const CONCURRENCY = 6;
   let done = 0;
@@ -14,7 +15,7 @@ async function batchRefreshSection(sectionKey, btn){
   let success = 0;
 
   function updateBtn(){
-    btn.textContent = `⏳ ${done}/${names.length}`;
+    label.textContent = `核对中 ${done}/${names.length}`;
   }
   updateBtn();
 
@@ -34,8 +35,8 @@ async function batchRefreshSection(sectionKey, btn){
   await Promise.all(Array.from({length: Math.min(CONCURRENCY, names.length)}, worker));
 
   btn.disabled = false;
-  btn.textContent = oldText;
-  toast(`✅ 批量刷新完成：${success}/${names.length} 个项目成功`, success === names.length ? 'success' : 'info');
+  label.textContent = oldText;
+  toast(`批量刷新完成：${success}/${names.length} 个项目成功`, success === names.length ? 'success' : 'info');
 }
 
 let _projectsLoading = false, _projectReloadRequested = false;
@@ -62,7 +63,7 @@ async function loadProjects(force=false){
 }
 async function readProjectBoard(force=false){
   // 冷启动时 /api/projects 要全量扫盘（几秒），先出骨架屏+扫光，避免空白转圈。
-  // 只在首次加载（还没有数据）时显示；延迟 200ms 触发，避免快加载时闪一下。
+  // 只在首次加载（还没有数据）时显示；延迟 120ms 触发，避免快加载时闪一下。
   try{
     if(!projects || !projects.length){
       if(window._skTimer){ clearTimeout(window._skTimer); }

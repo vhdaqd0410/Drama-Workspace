@@ -25,12 +25,8 @@ function jsq(s){
 // 统一 HTML 内容转义（各文件已有的 escHtml/htm 行为不一致，这里给一个兜底别名）
 window.jsq = jsq;
 
-function toast(msg,type='info'){
-  const container=$('toastContainer');
-  const icons={success:'✅',error:'❌',warning:'⚠️',info:'ℹ️'};
-  const t=el('div',`toast ${type}`,`<span class="toast-icon">${icons[type]||'ℹ️'}</span><span class="toast-msg">${msg}</span>`);
-  const c=el('span','toast-close','×');c.onclick=()=>t.remove();t.appendChild(c);container.appendChild(t);
-  setTimeout(()=>{t.style.opacity='0';t.style.transition='all .3s';setTimeout(()=>t.remove(),300)},3500);
+function toast(msg,type='info',duration){
+  return WB.toast(msg,type,duration);
 }
 
 /* ============ 提示音 + 质检完成全局弹窗 ============ */
@@ -742,7 +738,13 @@ function jumpToProject(name, cb){
 
   function switchTab(name){
   if(!document.getElementById('tab-'+name)) name='dashboard';
-  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===name));
+  document.querySelectorAll('.tab').forEach(t=>{
+    const on=t.dataset.tab===name;
+    t.classList.toggle('active',on);
+    t.setAttribute('aria-selected',String(on));
+    t.tabIndex=on?0:-1;
+  });
+  window.WB?.moveTabIndicator?.();
   document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('active',p.id==='tab-'+name));
   // 离开 QA 页时停止质检进度轮询，避免切走后仍在后台每 1.5s 打请求
   if(name!=='qa' && typeof qa2StopPolling==='function') qa2StopPolling();
@@ -1160,12 +1162,21 @@ function renderStats(){
     ['active','本月制作中',os.producing,'orange','🎬',''],
     ['left','上月遗留未交',os.last_month_left,'','⏳','background:#fbe9e7;color:#c62828']
   ];
-  $('statsRow').innerHTML=metrics.map(([key,label,num,cls,icon,style])=>
-    `<div class="stat-card" role="button" tabindex="0" style="cursor:pointer"
+  const row=$('statsRow');
+  const old=Array.from(row.querySelectorAll('.stat-num'),n=>n.textContent);
+  const html=metrics.map(([key,label,num,cls,icon,style])=>
+    `<div class="stat-card" data-metric="${key}" role="button" tabindex="0" style="cursor:pointer"
         onclick="selectMetric('${key}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}">
       <div class="stat-icon ${cls}" style="${style}">${icon}</div>
       <div><div class="stat-num">${num??'—'}</div><div class="stat-label">${label}</div></div>
      </div>`).join('');
+  if(row._markup!==html || !row.firstElementChild?.dataset.metric){
+    row.innerHTML=html;
+    row._markup=html;
+    if(old.length)row.querySelectorAll('.stat-num').forEach((n,i)=>{
+      if(n.textContent!==old[i])n.classList.add('wb-number-change');
+    });
+  }
   renderOverviewCharts();
 }
 
@@ -1680,7 +1691,7 @@ function projectCardHTML(p){
   const progressId = 'prog-' + WB.projectKey(p.name);
   const progressHTML = total && ['','剪辑中'].includes(_st) ?
     `<div class="card-progress" id="${progressId}">
-      <div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>
+      <div class="card-progress-bar"><div class="card-progress-fill${pct<100?' missing':''}" style="width:${pct}%"></div></div>
       <div class="card-progress-text"><span>${cached?'输出进度':awaiting?'待核对':'上次记录'}</span><span>${awaiting?'—':current} / ${total} 集${awaiting?'':' · '+pct+'%'}</span></div>
     </div>` : '';
 
@@ -1707,8 +1718,8 @@ function projectCardHTML(p){
   const _s = String(p.custom_status||'').trim(), _d = String(p.delivery_status||'').trim(), _t = Number(p.total_episodes||0);
   const _isShell = (!_s || _s==='待同步') && (!_d || _d==='pending') && _t===0;
   const month = (!_isShell && p.project_month)
-    ? `<span class="dept-badge" onclick="setProjectMonth('${pname}')" style="background:#fff3cd;color:#856404;border:1px solid #ffe08a;cursor:pointer" title="点击修改月份">📅 ${WB.escHtml(p.project_month)}</span>`
-    : (_isShell ? '' : `<span class="dept-badge" onclick="setProjectMonth('${pname}')" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="点击设置月份">📅 未设月份</span>`);
+    ? `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" title="点击修改月份">${WB.icon('calendar')}${WB.escHtml(p.project_month)}</span>`
+    : (_isShell ? '' : `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" title="点击设置月份">${WB.icon('calendar')}未设月份</span>`);
   let openBtns = '';
   const isGroup = p.project_type === 'group' || p.source_path;
   const hasGroup = !!p.group_path;
@@ -1749,7 +1760,7 @@ function projectCardHTML(p){
   return`<div class="card" data-phase="${WB.escHtml(WB.flow.stage(p))}">
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
-      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" style="flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6" onmouseover="this.style.opacity=1;this.style.background='#e8f0fe';this.style.color='#0071e3'" onmouseout="this.style.opacity=.6;this.style.background='#f5f5f7';this.style.color='#6e6e73'" title="复制项目名">📋</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">✅ 国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">查剪辑</button></div>
+      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button type="button" class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" title="复制项目名" aria-label="复制项目名">${WB.icon('copy')}</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">查剪辑</button></div>
       <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" data-total="${Number(p.total_episodes)||0}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧或自定前几集，联动输出、质检、回传及组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}<button type="button" class="badge editable-badge ${badge.cls}" aria-label="项目状态，${WB.escHtml(WB.flow.label(p))}" aria-haspopup="dialog" aria-expanded="false" data-project="${pnameAttr}" value="${WB.escHtml(_st)}" data-prev="${WB.escHtml(_st)}" onclick="toggleStatusPicker(this)" oncontextmenu="activeStatusPicker?.close();return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态，右键定位文件"><span>${WB.escHtml(WB.flow.label(p))}</span><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     </div>
     ${WB.flow.next(p,cached)}
@@ -2079,7 +2090,7 @@ function updateDepartmentFilter(){
 
 // ==== 首屏骨架屏（加载中显示整页框架轮廓 + 扫光动画）====
 // 工作台冷启动时 /api/projects 要扫盘，先出完整骨架不让界面空白或只转 spinner。
-// 覆盖：统计卡片行 / 图表区 / 筛选栏 / 项目分区块，加载完一次性揭开显示真实数据。
+// 覆盖统计卡片行、阶段筛选、已展开的图表、筛选栏和项目分区，加载完一次性揭开显示真实数据。
 
 function _skProjectBlocks(blocks, perBlock){
   let h = '';
@@ -2119,7 +2130,7 @@ function showProjectsSkeleton(){
   if(!sk){
     // 没有遮罩容器时回退：至少给项目区填骨架
     const container = $('projectGrid');
-    if(container) container.innerHTML = '<div class="sk-wrap">' + _skProjectBlocks(3, 6) + '</div>';
+    if(container) container.innerHTML = '<div class="sk-wrap">' + _skProjectBlocks(1, 8) + '</div>';
     window._skeletonShown = true;
     return;
   }
@@ -2135,15 +2146,19 @@ function showProjectsSkeleton(){
        + '</div>';
   }
   h += '</div>';
-  // 2) 图表区（两张大卡）
-  h += '<div class="dash-sk-charts">';
-  for(let i=0;i<2;i++){
-    h += '<div class="dash-sk-chart">'
-       +   '<div class="sk-bar sk-line" style="width:34%"></div>'
-       +   '<div class="sk-bar dash-sk-area"></div>'
-       + '</div>';
+  // 2) 和看板一致，默认只展示阶段筛选。图表展开时才保留图表高度。
+  h += '<div class="dash-sk-flow">' + '<i class="sk-stage sk-bar"></i>'.repeat(8)
+    + '<i class="sk-chart-switch sk-bar"></i></div>';
+  if($('overviewCharts')?.hidden===false){
+    h += '<div class="dash-sk-charts">';
+    for(let i=0;i<2;i++){
+      h += '<div class="dash-sk-chart">'
+         +   '<div class="sk-bar sk-line" style="width:34%"></div>'
+         +   '<div class="sk-bar dash-sk-area"></div>'
+         + '</div>';
+    }
+    h += '</div>';
   }
-  h += '</div>';
   // 3) 筛选栏
   h += '<div class="dash-sk-filter">';
   for(let i=0;i<4;i++){
@@ -2151,7 +2166,7 @@ function showProjectsSkeleton(){
   }
   h += '</div>';
   // 4) 项目分区块
-  h += '<div class="sk-wrap">' + _skProjectBlocks(3, 6) + '</div>';
+  h += '<div class="sk-wrap">' + _skProjectBlocks(1, 8) + '</div>';
 
   sk.innerHTML = h;
   sk.classList.add('on');
@@ -2184,7 +2199,7 @@ function hideProjectsSkeleton(){
   if(!window._skeletonShown) return;
 
   // 保持一个最短展示时长：扫光动画需要时间跑完一程，否则一闪而过看不见效果
-  const MIN_SHOW = 420;
+  const MIN_SHOW = document.documentElement.dataset.wbMotion==='quiet'?0:420;
   const shown = window._skShownAt || 0;
   const elapsed = shown ? (Date.now() - shown) : MIN_SHOW;
   if(elapsed < MIN_SHOW){
@@ -2290,11 +2305,8 @@ function renderDashboard(filtersOnly){
 
     // 组内NAS section 高亮（本部门进行中，最常看）
     const isGroupActive = sec.key === 'group_active';
-    const sectionHeaderStyle = isGroupActive
-      ? 'background:linear-gradient(135deg,#f0f7ff,#e3eefb);'
-      : '';
-    const titlePrefix = isGroupActive ? '🎯 ' : (sec.type==='completed' ? '✅ ' : '');
-
+    const sectionIcon = isGroupActive ? 'server' : (sec.type==='completed'?'done':'folder');
+    const sectionTitle=String(sec.name||'').replace(/^(?:🟢|✅|🏢|📁|📂)\s*/u,'');
     const limit=sectionLimits.get(sec.key) || (isGroupActive ? 36 : _LAZY_BATCH);
     if(where>=limit){
       const [located]=projs.splice(where,1);
@@ -2308,16 +2320,16 @@ function renderDashboard(filtersOnly){
     const batchRefreshBtn = (sec.key === 'group_active' && projs.length > 0)
       ? `<button class="btn btn-sm section-refresh-btn"
                  onclick="event.stopPropagation(); batchRefreshSection('${sec.key}', this)"
-                 title="批量扫描目录，刷新本组所有项目的输出进度">🔄 一键刷新进度</button>`
+                 title="批量扫描目录，刷新本组所有项目的输出进度">${WB.icon('refresh')}<span>一键刷新进度</span></button>`
       : '';
     const moreBtn = hasMore
       ? `<div style="text-align:center;padding:12px"><button class="btn btn-sm" onclick="expandSectionLazy('${sec.key}', this)">加载更多 · 还剩 ${projs.length - renderCount} 个项目</button></div>`
       : '';
     return `
     <div class="section-block ${collapsed}" data-section-key="${sec.key}" data-filtered="${filtered}">
-      <div class="section-header" onclick="toggleSection('${sec.key}')" style="${sectionHeaderStyle}">
+      <div class="section-header" onclick="toggleSection('${sec.key}')">
         <span class="section-arrow">${arrow}</span>
-        <span class="section-title">${titlePrefix}${WB.escHtml(sec.name)}</span>
+        <span class="section-title">${WB.icon(sectionIcon)}${WB.escHtml(sectionTitle)}</span>
         ${batchRefreshBtn}
         <span class="section-count">${projs.length} 个项目${hasMore?' (首次显示 '+renderCount+')':''}</span>
       </div>

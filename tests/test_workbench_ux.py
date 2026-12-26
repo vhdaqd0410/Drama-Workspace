@@ -17,7 +17,8 @@ def test_dynamic_ui_checks():
 
 def test_new_nav_and_local_preference():
     page = (ROOT / 'templates/index.html').read_text('utf-8')
-    header = page.split('<div class="header">')[1].split('<div class="tabs">')[0]
+    header = page[page.index('<div class="header">'):page.index('<div class="tabs"')]
+    assert 'class="tabs" role="tablist"' in page and 'id="wb-tab-dashboard" role="tab"' in page
     assert 'id="wbTheme"' in header and 'wbDesktopTheme' in page
     for name in ['openDataCenter', 'openInsightsDialog', 'openCommandPalette']:
         assert name not in header

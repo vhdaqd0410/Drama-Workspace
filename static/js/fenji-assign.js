@@ -334,7 +334,7 @@ function fjRenderTable(){
   if(names.length === 0){
     body.innerHTML = ''; fjUpdateValidation();
     empty.style.display = '';
-    $('fjPreview').innerHTML = '<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>';
+    $('fjPreview').textContent='完成分配后将在此显示预览';
     $('fjStats').innerHTML = '';
     return;
   }
@@ -615,39 +615,29 @@ function fjResultRows(ranges=fjRanges){
   return rows.sort((a,b)=>a.start-b.start);
 }
 
+// 预览按集号排序，颜色按左侧人员位置。红色留给重复分配。
+function fjPersonColors(people=fjDisplayList()){
+  const hues=[215,165,268,34,192,302,92,239,146,55,180,313,204,251,125,42,285,72];
+  return new Map(people.map((person,i)=>[person,hues[i%hues.length]]));
+}
 function fjRenderPreview(){
   const rows=fjResultRows();
+  const preview=$('fjPreview'), stats=$('fjStats');
   if(!rows.length){
-    $('fjPreview').innerHTML='<div style="color:var(--text-sec);text-align:center;padding:40px">完成分配后将在此显示预览</div>';
-    $('fjStats').innerHTML='';
+    preview.textContent='完成分配后将在此显示预览';
+    stats.innerHTML='';
     return;
   }
-
-  let html = '<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;padding:8px;background:#f5f5f7;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:6px">';
-  html += '<div>剪辑师</div><div>集数</div><div>数量</div></div>';
-
-  const total = fjEffectiveTotal();
-  const colors = ['#0071e3','#34c759','#ff9f0a','#af52de','#ff2d55','#5ac8fa','#ffcc00','#ff3b30'];
-
-  rows.forEach(({person:name,segments,count},idx)=>{
-    const color = colors[idx % colors.length];
-
-    html += `<div style="display:grid;grid-template-columns:100px 1fr 60px;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid #f0f0f0;font-size:13px">`;
-    html += `<div style="font-weight:600;color:${color}">${escHtml(name)}</div>`;
-    html += `<div style="font-family:Menlo,Consolas,monospace;color:var(--text-sec)">${segments.join(', ')}</div>`;
-    html += `<div style="text-align:right;font-weight:600">${count}</div></div>`;
-  });
-
-  $('fjPreview').innerHTML = html;
-
-  // Stats bars
-  let stats = '<div style="font-size:12px;font-weight:600;color:var(--text-sec);margin-bottom:6px">📊 工作量分布</div>';
-  rows.forEach(({person:name,count:n},idx)=>{
-    const pct = total > 0 ? n / total * 100 : 0;
-    const color = colors[idx % colors.length];
-    stats += `<div class="fj-stat-bar"><div class="bar-label">${escHtml(name)}</div><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div><div class="bar-count">${n}集</div></div>`;
-  });
-  $('fjStats').innerHTML = stats;
+  const total=fjEffectiveTotal(),colors=fjPersonColors();
+  let html='<div class="fj-preview-row fj-preview-header"><span>剪辑师</span><span>集数</span><span>数量</span></div>';
+  let bars='<div class="fj-distribution">'+(window.WB?.icon?.('report')||'')+'工作量分布</div>';
+  for(const {person:name,segments,count} of rows){
+    const hue=colors.get(name), pct=total>0?Math.min(100,count/total*100):0;
+    html+=`<div class="fj-preview-row" style="--h:${hue}"><strong>${escHtml(name)}</strong><span>${escHtml(segments.join(', '))}</span><b>${count}</b></div>`;
+    bars+=`<div class="fj-stat-bar" style="--h:${hue}"><div class="bar-label">${escHtml(name)}</div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><div class="bar-count">${count}集</div></div>`;
+  }
+  preview.innerHTML=html;
+  stats.innerHTML=bars;
 }
 
 // 过滤项目下拉（按名称/编号搜索）
@@ -1265,6 +1255,7 @@ function fjUpdateTplBadge(){
   if(!b) return;
   const t = fjExportState.selectedTemplate || '';
   b.textContent = t ? t : '未选';
+  b.title=t||'选择导出模板';
 }
 
 // ===== 从 Excel 分集表同步到项目（双向同步） =====
@@ -1847,7 +1838,7 @@ function fjDrawMap(check,total){
     box.textContent=people.length?'请填写有效总集数':'先在上方选择剪辑师或套用人员模板';
     return;
   }
-  const hue=i=>(211+i*137)%360;
+  const colors=fjPersonColors(people);
   const start=Math.min(fjPage,Math.floor((total-1)/200)*200);
   fjPage=start;
   const tiles=[];
@@ -1855,14 +1846,14 @@ function fjDrawMap(check,total){
     const owner=check.assign[n], conflict=check.conflicts.get(n);
     const label=conflict?'重复':owner||'空缺';
     const cls=conflict?'bad':owner===fjPicker?'mine':owner?'taken':'';
-    tiles.push('<button class="'+cls+'" style="--h:'+hue(people.indexOf(owner))+'" data-ep="'+n+'" title="'+
+    tiles.push('<button class="'+cls+'" style="--h:'+(colors.get(owner)??215)+'" data-ep="'+n+'" title="'+
       escHtml(conflict?[...conflict].join('、'):label)+'"><b>'+n+'</b><small>'+escHtml(label)+'</small></button>');
   }
   const pos=box.querySelector('.fj-tiles')?.scrollTop||0;
   const left=box.querySelector('.fj-team')?.scrollTop||0;
-  box.innerHTML='<div class="fj-guide">选择左侧人员，点击集号分配或取消 · Shift 连选 · 红色为重复</div>'+
+  box.innerHTML='<div class="fj-guide">选择左侧人员，点击集号分配或取消 · Shift 连选 · 红色标记重复集数</div>'+
     '<div class="fj-map-body"><div class="fj-team">'+people.map((p,i)=>
-    '<button data-who="'+i+'" style="--h:'+hue(i)+'" aria-pressed="'+(fjPicker===p)+'"><span>'+escHtml(p)+'</span><b>'+new Set(fjParseRange(fjRanges[p])).size+'</b></button>').join('')+
+    '<button data-who="'+i+'" style="--h:'+colors.get(p)+'" aria-pressed="'+(fjPicker===p)+'"><span>'+escHtml(p)+'</span><b>'+new Set(fjParseRange(fjRanges[p])).size+'</b></button>').join('')+
     '</div><div class="fj-tiles">'+tiles.join('')+'</div></div>'+
     (total>200?'<button class="btn btn-sm" data-page="-200">上一页</button> '+(start+1)+'–'+Math.min(total,start+200)+' <button class="btn btn-sm" data-page="200">下一页</button>':'');
   box.querySelector('.fj-tiles').scrollTop=pos;

@@ -94,3 +94,63 @@ document.querySelectorAll('#tab-settings .settings-group-title').forEach(title=>
   };
   document.getElementById('wbSettingsGroups').appendChild(btn);
 });
+
+// 只在切页和尺寸变化时读取导航尺寸，不在后台数据刷新时重复布局。
+(function initWorkspaceTabs(WB) {
+  const bar=document.querySelector('.tabs[role=tablist]');
+  if(!bar || !WB)return;
+  const tabs=Array.from(bar.querySelectorAll('[role=tab]'));
+  const header=document.querySelector('.header');
+  const indicator=document.createElement('i');
+  indicator.className='tab-indicator';
+  indicator.setAttribute('aria-hidden','true');
+  bar.appendChild(indicator);
+  function move(){
+    const active=bar.querySelector('.tab.active');
+    if(!active || !active.offsetWidth)return;
+    const x=active.offsetLeft+10, width=active.offsetWidth-20;
+    indicator.style.transform=`translateX(${x}px) scaleX(${Math.max(1,width)})`;
+    if(!bar.classList.contains('has-indicator')){
+      bar.classList.add('has-indicator');
+      requestAnimationFrame(()=>bar.classList.add('ready'));
+    }
+  }
+  function layout(){
+    if(header){
+      const h=header.offsetHeight;
+      document.documentElement.style.setProperty('--header-height',h+'px');
+      document.documentElement.style.setProperty('--wb-content-top',(h+bar.offsetHeight)+'px');
+    }
+    move();
+  }
+  WB.moveTabIndicator=move;
+  layout();
+  if(window.ResizeObserver){
+    const observer=new ResizeObserver(layout);
+    for(const el of [bar,header,...tabs])if(el)observer.observe(el);
+  }else window.addEventListener('resize',layout);
+  // 方向键只移动焦点，回车或空格才打开页面，避免掠过时加载多个工作区。
+  bar.addEventListener('keydown',e=>{
+    if(e.altKey || e.ctrlKey || e.metaKey)return;
+    const index=tabs.indexOf(e.target);
+    if(index<0)return;
+    if(e.key==='Enter' || e.key===' '){
+      e.preventDefault();
+      if(!e.repeat)e.target.click();
+      return;
+    }
+    const next={ArrowRight:index+1,ArrowLeft:index-1,Home:0,End:tabs.length-1}[e.key];
+    if(typeof next!=='number')return;
+    e.preventDefault();
+    tabs[(next+tabs.length)%tabs.length].focus();
+  });
+  // DOM 重绘后再给刚选中的阶段做一次反馈，定时刷新不重复播放。
+  document.getElementById('flowQueue')?.addEventListener('click',e=>{
+    if(!e.target.closest('button[data-stage]') || document.documentElement.dataset.wbMotion==='quiet' ||
+       window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    requestAnimationFrame(()=>{
+      const badge=bar.ownerDocument.querySelector('#flowQueue [aria-pressed=true] b');
+      badge?.animate?.([{transform:'scale(.86)'},{transform:'scale(1.08)'},{transform:'scale(1)'}],{duration:230,easing:'ease-out'});
+    });
+  });
+})(window.WB);

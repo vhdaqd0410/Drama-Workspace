@@ -305,10 +305,10 @@ a{color:var(--blue);text-decoration:none}
 .fj-tiles{grid-template-columns:repeat(auto-fill,minmax(58px,1fr))}
 #fjMap button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border);border-radius:9px;padding:6px;cursor:pointer}
 #fjMap button:hover{outline:2px solid #528aea;outline-offset:-2px}
-#fjMap .fj-team button{display:flex;align-items:center;justify-content:space-between;border-left:4px solid hsl(var(--h) 63% 55%);padding:10px;font-size:13px}
-#fjMap .taken{background:hsla(var(--h),70%,55%,.13);border-bottom:3px solid hsl(var(--h) 63% 55%)}
-#fjMap .mine,#fjMap [aria-pressed=true]{background:hsl(var(--h) 66% 39%);color:white}
-#fjMap .bad{background:#bd3646;color:white}
+#fjMap .fj-team button{display:flex;align-items:center;justify-content:space-between;border-left:4px solid hsl(var(--h) 58% 48%);padding:10px;font-size:13px}
+#fjMap .taken{background:hsla(var(--h),60%,54%,.12);border-bottom:3px solid hsl(var(--h) 58% 48%)}
+#fjMap .mine,#fjMap [aria-pressed=true]{background:hsl(var(--h) 62% 31%);color:white}
+#fjMap .bad{background:#b72f46;color:white;border-color:transparent}
 .fj-tiles small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:11px;opacity:.84}
 .fj-tiles button{min-width:0;font-variant-numeric:tabular-nums}
 .fj-tiles button[class=""]{opacity:.68;border-style:dashed!important}
@@ -372,10 +372,21 @@ a{color:var(--blue);text-decoration:none}
 .fj-hist-item .hi-time{color:var(--text-sec);font-size:11px;white-space:nowrap}
 .fj-hist-item .hi-name{font-weight:500;flex:1}
 .fj-hist-item .hi-del{color:var(--wb-rose,#c5221f);font-size:11px;padding:4px 8px}
-.fj-stat-bar{display:flex;gap:10px;align-items:center;margin:4px 0;font-size:12px}
-.fj-stat-bar .bar-track{flex:1;height:18px;background:var(--wb-soft,#f0f1f3);border-radius:9px;overflow:hidden;position:relative}
-.fj-stat-bar .bar-fill{height:100%;background:linear-gradient(90deg,var(--blue),#5ac8fa);border-radius:9px;transition:width .3s;min-width:2px}
-.fj-stat-bar .bar-label{font-weight:600;color:var(--text);min-width:80px}
+#fjPreview{background:var(--wb-layer,var(--wb-soft));color:var(--text-sec);text-align:center;padding:34px 10px;border:1px dashed var(--border);border-radius:10px}
+#fjPreview:has(.fj-preview-row){text-align:left;padding:0;background:var(--card);border-style:solid;overflow:hidden}
+.fj-preview-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 36px;align-items:center;gap:9px;padding:10px 12px;font-size:13px;overflow-wrap:anywhere}
+.fj-preview-row+.fj-preview-row{border-top:1px solid var(--wb-line)}
+.fj-preview-header{color:var(--text-sec);background:var(--wb-panel);font-size:12px;font-weight:550}
+.fj-preview-row strong,.fj-preview-row b{color:var(--text);font-weight:600}
+.fj-preview-row strong{display:flex;align-items:center;gap:7px}
+.fj-preview-row strong::before{content:"";width:8px;height:8px;border-radius:50%;background:hsl(var(--h) 58% 48%);flex:none}
+.fj-preview-row>*:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fj-distribution{display:flex;align-items:center;gap:6px;color:var(--text-sec);font-size:12px;font-weight:600;margin-bottom:10px}
+.fj-distribution svg{color:var(--wb-sky)}
+.fj-stat-bar{display:flex;gap:10px;align-items:center;margin:8px 0;font-size:12px}
+.fj-stat-bar .bar-track{flex:1;height:9px;background:var(--wb-soft,#f0f1f3);border-radius:9px;overflow:hidden;position:relative}
+.fj-stat-bar .bar-fill{height:100%;background:hsl(var(--h) 58% 48%);border-radius:9px;transition:width .3s;min-width:2px}
+.fj-stat-bar .bar-label{font-weight:550;color:var(--text);width:25%;min-width:58px;overflow-wrap:anywhere}
 .fj-stat-bar .bar-count{color:var(--text-sec);min-width:40px;text-align:right}
 .panel{background:var(--card);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:20px}
 .panel h3{font-size:15px;margin-bottom:14px}
@@ -1899,6 +1910,337 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
  #filterBar .filter-spacer{display:none}
 }
 </style>
+<style id="wb-finish">
+/* 共用轮廓和文字层级。桌面各面板沿用同一套状态、焦点和动效。 */
+.wb-icon{width:16px;height:16px;display:inline-block;vertical-align:-.18em;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+:root{--wb-float:cubic-bezier(.18,.83,.23,1);--wb-press:cubic-bezier(.27,.02,.22,1);--wb-accent:#2163cf}
+@media(min-width:769px){
+:root:not([data-wb-theme=dark]){
+  --bg:#f5f5f7;--card:#fff;--text:#182337;--text-sec:#627187;--blue:#225fc6;--blue-hover:#1c50aa;--blue-light:#eaf2ff;
+  --green:#12835e;--red:#c9384e;--orange:#b96705;--border:#e2e7ef;--wb-line:#e8ecf2;--wb-panel:#f5f7fb;
+  --wb-border:#dfe5ee;--wb-soft:#f5f7fb;--wb-track:#e9edf4;--wb-muted:#66768a;--wb-mint:#087b59;
+  --wb-rose:#bd304a;--wb-gold:#995912;--wb-sky:#215eb8;--wb-violet:#7548bd;
+  --wb-mint-bg:#e6f7f0;--wb-rose-bg:#ffedf0;--wb-gold-bg:#fff3de;--wb-sky-bg:#e9f2ff;--wb-violet-bg:#f0ebfd;
+  --shadow:0 1px 3px #21365309,0 0 0 1px #21365309;--shadow-lg:0 12px 34px #21365318,0 2px 7px #2136530d;
+  --wb-layer:#f9fafc;--wb-surface:#fff;--wb-dim:#748298;--wb-key:#174eb6;
+}
+:root[data-wb-theme=dark]{
+  --bg:#10141c;--card:#19212e;--text:#e9eef8;--text-sec:#a9b7cb;--border:#303d50;--wb-line:#303b4a;
+  --wb-layer:#161e2b;--wb-dim:#96a8c2;--wb-key:#96c3ff;--wb-panel:#212c3d;--wb-soft:#222d3e;
+  --shadow:0 1px 4px #0002,0 0 0 1px #34405499;--shadow-lg:0 14px 36px #0005,0 0 0 1px #42526c;
+}
+body:not(.mobile-mode){font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
+body:not(.mobile-mode) :is(button,[role=button],.tab,summary,input,select,textarea):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.header{box-shadow:none;border-color:var(--wb-line);padding-block:12px;z-index:101}
+.logo{gap:10px;font-weight:650;letter-spacing:.01em}
+.logo-icon-img{margin:0;width:27px;height:27px}
+.header-right{gap:8px}
+.header .btn-icon,#wbRefresh{height:34px;border-radius:10px}
+.header .btn-icon{width:34px;border:1px solid transparent;color:var(--text-sec)}
+.header .btn-icon .wb-icon{width:18px;height:18px}
+.header .btn-icon:hover{background:var(--wb-soft);border-color:var(--border);color:var(--blue);box-shadow:none}
+.header .btn-icon:hover svg{transform:translateY(-1px)}
+.header .btn-icon svg{transition:transform .2s var(--wb-float)}
+.header #wbRefresh{margin:0 6px 0 2px;min-width:82px}
+.header .h-search input{width:clamp(185px,18vw,268px);height:34px;border-radius:10px;background:var(--wb-soft);border-color:transparent}
+.header .h-search input:focus{outline:none;background:var(--card);border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 12%,transparent)}
+.header .h-search svg{color:var(--text-sec)}
+#notifBadge:not([style*="display:none"]){box-shadow:0 0 0 2px var(--card)}
+.tabs{top:var(--header-height,57px);isolation:isolate;padding-block:0;gap:5px;z-index:99;scrollbar-width:none;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+.tabs .tab{flex:none;gap:8px;padding:14px clamp(10px,1.15vw,18px) 13px;outline-offset:-4px;position:relative;border-radius:8px 8px 0 0}
+.tabs .tab .wb-icon{width:17px;height:17px}
+.tabs .tab:not(.active):hover{background:linear-gradient(transparent,var(--wb-panel));color:var(--text)}
+:root .tabs .tab.active{font-weight:600;color:var(--blue)}
+.tabs.has-indicator .tab.active{border-bottom-color:transparent}
+.tabs.has-indicator .tab::after{display:none}
+.tab-indicator{position:absolute;left:0;bottom:0;height:3px;width:1px;border-radius:6px 6px 0 0;background:var(--blue);transform-origin:left center;pointer-events:none}
+.tabs.ready .tab-indicator{transition:transform .29s var(--wb-float)}
+/* 按原工作台保留五张概览卡，局部锁定原字号、配色和阴影。 */
+#statsRow{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:normal;color:var(--text)}
+:root:not([data-wb-theme=dark]) #statsRow{
+ --blue:#0071e3;--green:#34c759;--orange:#ff9f0a;--card:#fff;--text:#1d1d1f;--text-sec:#6e6e73;
+ --shadow:0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04)
+}
+:root[data-wb-theme=dark] #statsRow{
+ --card:#1a202c;--text:#eef2f9;--text-sec:#acb8ca;--shadow:0 0 0 1px #2b3545,0 3px 10px #090c121a
+}
+#statsRow .stat-card{transition:box-shadow .18s,scale .14s}
+#statsRow .stat-card:active{scale:.99}
+.flow-summary{padding:8px 12px;position:relative;z-index:1}
+#flowQueue button{font-size:13px;font-weight:500;height:32px;transition:background-color .18s,color .18s,transform .14s}
+#flowQueue button b{border-radius:6px;min-width:19px;line-height:18px;background:var(--wb-soft);font-weight:600}
+#flowQueue button:not(:disabled):hover{background:var(--blue-light)}
+#flowQueue button[aria-pressed=true]{background:var(--wb-accent);box-shadow:0 2px 5px #2067c627}
+
+#flowQueue>span{color:var(--wb-dim);opacity:.7}
+#filterBar{padding:9px 16px 10px;gap:17px;margin-bottom:14px}
+#filterBar label{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:500;color:var(--text-sec)}
+#filterBar label .wb-icon{width:15px;height:15px;color:var(--wb-dim)}
+#filterBar select{border:1px solid var(--border);border-radius:8px;background-color:var(--wb-layer);font-weight:450;color:var(--text);cursor:pointer;height:31px;transition:background-color .15s,border-color .15s}
+#filterBar select:hover{border-color:color-mix(in srgb,var(--blue) 35%,var(--border));background-color:var(--card)}
+#filterBar select:focus-visible{outline-offset:0}
+#wbScan{border-radius:8px}
+#showMonthCharts::after{transition:transform .22s var(--wb-float)}
+
+#projectGrid .section-block{background:var(--wb-layer);border-color:var(--wb-border);margin-bottom:16px}
+#projectGrid .section-header{border-radius:13px 13px 0 0;background:var(--card);border-color:var(--wb-line);gap:8px;padding:10px 14px;transition:background .2s}
+#projectGrid .section-header:hover{background:var(--wb-soft)}
+#projectGrid .section-collapsed .section-header{border-bottom:0;border-radius:13px}
+#projectGrid .section-title{display:inline-flex;gap:7px;align-items:center;font-weight:600;font-size:14px}
+#projectGrid .section-title svg{color:var(--wb-sky);width:17px;height:17px}
+#projectGrid .section-count{background:none;color:var(--text-sec);padding:2px 4px}
+#projectGrid .section-refresh-btn{display:inline-flex;align-items:center;gap:5px;background:none;color:var(--blue);border-radius:7px;font-weight:500;margin-left:3px;padding:4px 9px;font-size:12px;border:0}
+#projectGrid .section-refresh-btn svg{width:14px;height:14px}
+#projectGrid .section-refresh-btn:not(:disabled):hover{background:var(--blue-light);box-shadow:none}
+#projectGrid .section-refresh-btn:disabled{color:var(--text-sec);cursor:progress}
+#projectGrid .section-refresh-btn:disabled svg{animation:spin 1s linear infinite}
+#projectGrid .section-body{padding:14px}
+#projectGrid .section-body .grid{gap:14px}
+#projectGrid .card{border-radius:13px;border:1px solid var(--wb-border);box-shadow:0 2px 5px #0c244207;transition:border-color .19s,box-shadow .23s}
+#projectGrid .card:hover,#projectGrid .card:focus-within{transform:none;border-color:color-mix(in srgb,var(--blue) 32%,var(--wb-border));box-shadow:0 4px 12px #0a24550d,0 1px 3px #0a245505}
+#projectGrid .card.search-highlight{border-color:var(--wb-gold)}
+#projectGrid .card-stripe{width:3px;top:17px;height:17px;left:-1px;border-radius:0 2px 2px 0;bottom:auto;background:var(--wb-dim)}
+#projectGrid .card-stripe.fenji{background:#6688d8}
+#projectGrid .card-stripe.jianji{background:#e3973e}
+#projectGrid .card-stripe.daijiaofu{background:#42acb8}
+#projectGrid .card-stripe.shenhe{background:#9568d6}
+#projectGrid .card-stripe.xiugai{background:#e96b86}
+#projectGrid .card-stripe.zhijian{background:#e3973e}
+#projectGrid .card-stripe:is(.jiaofu,.completed){background:#21ac86}
+#projectGrid .card-head{gap:8px;margin-bottom:7px}
+#projectGrid .card-title-name{letter-spacing:.004em;font-weight:650;line-height:1.4}
+#projectGrid .card-copy-btn{appearance:none;display:grid;place-items:center;flex:none;background:none;color:var(--text-sec);width:23px;height:23px;padding:0;cursor:pointer;border:0;border-radius:6px}
+#projectGrid .card-copy-btn svg{width:14px;height:14px}
+#projectGrid .card-copy-btn:hover{color:var(--blue);background:var(--blue-light)}
+#projectGrid .card-title-line .dept-badge{font-size:11px;padding:2px 5px;margin:0;border-radius:5px;line-height:15px}
+#projectGrid .card-title-line .dept-badge[style*="dashed"]{color:var(--text-sec)!important;background:var(--wb-soft)!important;border:1px solid transparent!important}
+#projectGrid .card-title-line .ep-search-btn{background:var(--blue-light);color:var(--blue);border:1px solid transparent;font-weight:550;border-radius:7px}
+#projectGrid .card-title-line .ep-search-btn:hover{border-color:currentColor}
+#projectGrid .card-meta-line button.editable-badge{border-radius:7px;min-height:24px}
+#projectGrid .card-meta-line button.editable-badge.jianji{background:var(--wb-gold-bg);color:var(--wb-gold)}
+#projectGrid .card-meta-line button.editable-badge.xiugai{background:var(--wb-rose-bg);color:var(--wb-rose)}
+#projectGrid .card-meta-line button.editable-badge.shenhe{background:var(--wb-violet-bg);color:var(--wb-violet)}
+#projectGrid .card-meta-line button.editable-badge:is(.jiaofu,.completed){background:var(--wb-mint-bg);color:var(--wb-mint)}
+#projectGrid .card-meta-line button.editable-badge.fenji{background:var(--wb-sky-bg);color:var(--wb-sky)}
+#projectGrid .card-meta-line .leader-flag[data-scope="0"]{color:var(--text-sec);background:var(--card);border-color:var(--wb-border)}
+#projectGrid .card-meta-line .leader-flag:is(:hover,[aria-expanded=true]){border-color:var(--blue);color:var(--blue)}
+#projectGrid .card-meta-line .dept-badge{border:0!important;border-radius:5px;background:var(--wb-soft)!important;color:var(--text-sec)!important;font-weight:500;letter-spacing:0}
+#projectGrid .card-meta-line .dept-badge.card-month{padding:3px 4px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;background:transparent!important}
+#projectGrid .card-month .wb-icon{width:13px;height:13px;stroke-width:1.7}
+#projectGrid .card-meta-line .card-month:hover{background:var(--blue-light)!important;color:var(--blue)!important}
+#projectGrid .card-progress-bar{height:5px;border-radius:6px}
+#projectGrid .card-progress-fill{transition:width .4s var(--wb-float)}
+#projectGrid .card-progress-fill.missing{background:linear-gradient(92deg,#588dea,#3879dd)}
+#projectGrid .card-progress-fill:not(.sync-fill)::after{display:none}
+#projectGrid .card-progress-text{line-height:1.45}
+#projectGrid .ep-missing-summary:is(.has-missing,.ok){border:0;background:var(--wb-mint-bg);color:var(--wb-mint);padding:6px 9px}
+#projectGrid .ep-missing-summary.has-missing{background:var(--wb-rose-bg);color:var(--wb-rose)}
+#projectGrid .episode-actions button.ep-detail-btn{display:inline-flex;align-items:center;gap:4px;border-radius:6px;transition:color .15s,background-color .16s,border-color .16s}
+#projectGrid .episode-actions .wb-icon{width:13px;height:13px}
+#projectGrid .episode-actions button[data-action]:hover{color:var(--blue);opacity:1;background:var(--blue-light);border-color:color-mix(in srgb,var(--blue) 36%,transparent)}
+#projectGrid .assign-summary{background:var(--wb-layer);border-radius:7px}
+#projectGrid .card-actions .card-open-group button.btn{color:var(--text-sec);font-weight:500}
+#projectGrid .card-actions .card-open-group button.btn:hover{color:var(--blue);background:var(--blue-light);border-color:transparent}
+#projectGrid .flow-next,#projectGrid .fmr-strip{border-radius:8px;min-height:33px}
+#projectGrid button.flow-action.is-primary{background:var(--wb-accent);border-color:var(--wb-accent);box-shadow:0 1px 3px #12316a10}
+#projectGrid button.flow-action.is-primary:hover{background:#1751af;border-color:#1751af}
+
+/* 面板与反馈。只在实际切换、弹出或数据变化时播放。 */
+:is(.qa-card,.wb-sheet,.wb-metrics>*,.month-nav,.fj-chip-wrap){border-radius:13px}
+.qa-card-title,.fj-section-title,.settings-group-title{font-weight:600;letter-spacing:0}
+.qa-card-title .wb-icon,.fj-section-title .wb-icon{color:var(--wb-sky);margin-right:6px}
+.fm-sec-head,.fm-sec-fold:hover{background:var(--wb-layer)}
+#tab-fenji .fj-chip{border-radius:8px}
+#tab-fenji .fj-chip-group-label{border-radius:7px}
+#tab-fenji .fj-chip-group-label.fj-role-c1{background:var(--wb-sky-bg);color:var(--wb-sky)}
+#tab-fenji .fj-chip-group-label.fj-role-c2{background:var(--wb-mint-bg);color:var(--wb-mint)}
+#tab-fenji .fj-chip-group-label.fj-role-ld{background:var(--wb-gold-bg);color:var(--wb-gold)}
+#tab-fenji .fj-chip.selected{background:var(--wb-accent);color:white;border-color:transparent}
+.wb-metrics button,.wb-person-card[role=button],.ed-person,.fj-tiles button{transition:background-color .16s,border-color .16s,box-shadow .16s,scale .14s}
+.wb-person-card[role=button]:hover{outline:0;box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 40%,var(--border)),0 5px 16px #112d600e}
+#tab-settings .settings-group-title{color:var(--text-sec);font-size:13px}
+#tab-settings .settings-group-title:after{background:var(--wb-line)}
+#fm-review,.modal-overlay>.modal,.status-picker,.st-menu,.card-scope-pop{border-radius:15px}
+#fm-review header,.status-picker .sp-head{letter-spacing:0}
+#fm-review header h2{font-weight:650}
+.sp-opt{transition:background-color .14s,color .14s,border-color .14s,scale .15s var(--wb-float)}
+.sp-opt i{transition:scale .22s var(--wb-float)}
+.sp-opt:hover i{scale:1.3}
+.sp-opt[aria-pressed=true] svg{animation:wb-check .26s var(--wb-float)}
+body:not(.mobile-mode) .status-picker .sp-opt:focus-visible,body:not(.mobile-mode) .tab:focus-visible,#flowQueue button:focus-visible{outline-offset:-2px}
+body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.leader-flag,.card-fenji-btn,.card-todo,.editable-badge,.flow-action,.fmr-strip button,#fm-review button,#flowQueue button,#showMonthCharts,.fj-tiles button,.wb-metrics button,.wb-person-card[role=button]):not(:disabled):active{scale:.965;transition-duration:.07s}
+#statsRow .wb-number-change{animation:wb-number .31s var(--wb-float)}
+#overviewCharts:not([hidden]),.tab-panel.active{animation:wb-reveal .23s var(--wb-float)}
+#projectGrid .flow-more[open]>div,.card-scope-pop,.st-menu,.modal-overlay>.modal,#fm-review[open]{animation:wb-pop .22s var(--wb-float)}
+#projectGrid .flow-more[open]>div{transform-origin:right bottom}
+#fm-review[open]::backdrop,.modal-overlay{animation:wb-overlay .2s ease-out}
+:root:not([data-wb-motion=quiet]) .status-picker{animation:wb-pop .19s var(--wb-float)}
+.wb-sheet,.ed-layout:not(.sk-grid){animation:none}
+.tab-panel.active .sk-bar::after{animation-duration:1.52s}
+@keyframes wb-reveal{from{opacity:.34;translate:0 3px}}
+@keyframes wb-pop{from{opacity:.12;scale:.978;translate:0 3px}}
+@keyframes wb-overlay{from{opacity:0}}
+@keyframes wb-number{from{opacity:.4;translate:0 3px}55%{translate:0 -1px}}
+@keyframes wb-check{from{opacity:.3;scale:.75}60%{scale:1.12}}
+@media(max-width:1150px){
+ .tabs{padding-inline:18px;gap:1px;overflow-x:auto}
+ .tabs .tab{font-size:13px;padding-inline:9px;gap:6px}
+ #flowQueue button{font-size:12px;padding-inline:6px;gap:5px}
+}
+@media(max-width:930px){
+ #statsRow .stat-icon{width:30px;height:30px;border-radius:9px}
+ #filterBar select{min-width:0}
+ #filterBar label .wb-icon{display:none}
+}
+
+/* 分集、质检、月报 */
+#tab-fenji .fenji-wrap{grid-template-columns:minmax(0,1fr) clamp(310px,28.5vw,442px);gap:16px;align-items:start}
+#tab-fenji .panel{container-type:inline-size;min-width:0;border-radius:13px}
+#tab-fenji .panel h3{display:flex;align-items:center;gap:8px;font-size:15px}
+#tab-fenji .panel h3 small{font-size:12px;color:var(--text-sec);font-weight:400;margin-left:auto}
+#tab-fenji .panel h3 .wb-icon,#tab-fenji .fj-hist-label .wb-icon{color:var(--wb-sky)}
+#tab-fenji .fj-top .form-group{min-width:0}
+#tab-fenji .fj-top .form-group:first-child{flex:1.55}
+#tab-fenji .fj-top input[type=number]{flex:1;min-width:60px}
+#tab-fenji .fj-top :is(input,select){font-size:13px;height:35px}
+#tab-fenji .btn-sm{gap:5px;white-space:nowrap;min-height:29px}
+#tab-fenji .btn-sm .wb-icon,.fj-hist-label .wb-icon{width:14px;height:14px}
+.fj-hist-label{display:inline-flex;gap:6px;align-items:center}
+.fj-hist-bar select{min-width:0;height:31px}
+#tab-fenji .fj-headrow{top:var(--wb-content-top,106px);display:grid;gap:7px;padding:8px 10px;background:var(--wb-layer);border:1px solid var(--wb-border);box-shadow:0 2px 5px #10285c06;border-radius:11px}
+.fj-actions-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.fj-actions-line+ .fj-actions-line{padding-top:7px;border-top:1px solid var(--wb-line)}
+.fj-actions-line strong{font-size:12px;color:var(--text-sec);font-weight:500;margin-right:3px}
+#tab-fenji .fj-actions-line button{font-size:12px;padding:4px 8px}
+#tab-fenji .fj-actions-line .btn:not(.btn-primary){background:var(--card);color:var(--text);border-color:var(--border)}
+#tab-fenji .fj-actions-line .btn:not(.btn-primary):not(:disabled):hover{color:var(--blue);border-color:currentColor}
+#tab-fenji .fj-actions-line .btn.fj-exact{color:var(--wb-gold)}
+#tab-fenji .fj-actions-line button:disabled{opacity:.52;cursor:default;box-shadow:none}
+#tab-fenji .fj-actions-line .fj-file span{max-width:84px;display:block;text-overflow:ellipsis;overflow:hidden;color:var(--text-sec);background:var(--wb-soft);border-radius:4px;padding:1px 4px;font-size:11px}
+.fj-view-header,.fj-headtail-fields{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fj-view-header{margin:12px 0 8px}
+.fj-view-header .fj-section-title{margin:0}
+.fj-headtail .fj-headtail-fields{display:none}
+.fj-headtail:has(#fjHeadTailOn:checked) .fj-headtail-fields{display:flex;gap:6px}
+#tab-fenji .fj-bottom{flex-wrap:wrap}
+#tab-fenji .fj-bottom .btn:last-child{margin-left:auto;background:var(--wb-mint-bg);color:var(--wb-mint);border-color:transparent;font-weight:600}
+#tab-fenji .fj-bottom .btn:last-child:hover{border-color:currentColor}
+
+@container(max-width:885px){
+ #tab-fenji .fj-actions-line .btn .wb-icon{display:none}
+ #tab-fenji .fj-actions-line .btn{padding-inline:6px}
+}
+@container(max-width:730px){
+ #tab-fenji .fj-actions-line{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ #tab-fenji .fj-actions-line strong{padding-left:5px}
+ #tab-fenji .fj-actions-line .btn{min-width:0}
+ #tab-fenji .fj-actions-line .btn.fj-file span{max-width:58px}
+ #tab-fenji .fj-headrow{position:static}
+}
+@media(max-width:1100px){ #tab-fenji .fenji-wrap{grid-template-columns:1fr}}
+#tab-qa #qaSummaryBar{max-width:1200px;margin-inline:auto!important}
+#qaSummaryBar .qa-overview{display:flex;align-items:center;flex-wrap:wrap;gap:10px 15px;padding:12px 16px;background:var(--card);font-size:12px;border-radius:12px;box-shadow:var(--shadow);color:var(--text-sec)}
+.qa-overview strong,.qa-overview .qa-batch-actions,.qa-overview .qa-outcomes,.qa-failed-projects{display:flex;gap:7px;align-items:center}
+.qa-overview strong{color:var(--text);font-size:14px;font-weight:600}
+.qa-overview strong svg{color:var(--wb-sky)}
+.qa-overview b{font-variant-numeric:tabular-nums}
+.qa-overview .qa-good{color:var(--wb-mint);--tint:var(--wb-mint-bg)}
+.qa-overview .qa-warn{color:var(--wb-gold);--tint:var(--wb-gold-bg)}
+.qa-overview .qa-bad{color:var(--wb-rose);--tint:var(--wb-rose-bg)}
+.qa-overview .qa-outcomes span{background:var(--tint);padding:4px 8px;border-radius:6px}
+.qa-project-count{margin-left:auto}
+.qa-overview .btn svg{width:14px;height:14px}
+.qa-failed-projects{flex-wrap:wrap;border-radius:10px;margin-top:10px;color:var(--wb-rose);background:var(--wb-rose-bg);padding:10px 14px;font-size:12px}
+.qa-failed-projects span{padding-left:10px;border-left:1px solid color-mix(in srgb,currentColor 25%,transparent)}
+#tab-qa .qa-row-checks{gap:9px;flex-wrap:wrap}
+#tab-qa .qa-check{display:inline-flex;gap:6px;align-items:center;border-radius:6px;padding:5px 9px;border:1px solid var(--border)}
+#tab-qa .qa-check:has(input:checked){background:var(--blue-light);border-color:transparent;color:var(--wb-key)}
+#tab-qa :is(.qa-check,.qa-row input[type=checkbox]),.fj-headtail input[type=checkbox]{cursor:pointer;accent-color:var(--wb-accent)}
+#tab-qa .qa-row{margin-bottom:9px}
+#tab-qa .qa-row:last-child{margin-bottom:0}
+#tab-qa .qa-input{border-radius:8px;padding-block:8px}
+#tab-qa .qa-btn-start{background:var(--wb-accent);color:#fff;min-height:43px;padding-block:9px;font-size:15px;gap:8px;box-shadow:0 2px 5px #0b4bc717}
+#tab-qa .qa-btn-start:not(:disabled):hover{background:#1956b5}
+#tab-qa .qa-btn-mid{min-height:43px}
+#tab-report .month-actions button:first-child{background:var(--wb-mint-bg);color:var(--wb-mint);border-color:transparent;font-weight:600}
+#tab-report .month-actions button:hover{border-color:currentColor}
+#tab-report .wb-icon{width:15px;height:15px}
+#tab-report .month-actions .btn{min-height:32px}
+.dash-sk-flow{display:flex;align-items:center;justify-content:space-between;min-height:48px;background:var(--card);border-radius:12px 12px 0 0;padding:0 22px}
+.dash-sk-flow i{width:5%;height:15px}
+#dashSkeleton .dash-sk-stats{gap:12px;margin-bottom:12px;grid-template-columns:repeat(5,minmax(0,1fr))}
+#dashSkeleton .dash-sk-stat{height:68.4px;padding:11px 16px;min-width:0}
+#dashSkeleton .sk-ico{width:37px;height:37px;border-radius:10px}
+#dashSkeleton .dash-sk-filter{margin-bottom:14px;height:52px;border:0;border-top:1px solid var(--wb-line);border-radius:0 0 12px 12px}
+#dashSkeleton .dash-sk-filter .sk-select{height:30px;width:12%}
+#dashSkeleton .sk-head{height:43px;background:var(--card);border-radius:13px 13px 0 0}
+#dashSkeleton .sk-grid{padding:14px;background:var(--wb-layer)}
+#projectGrid .section-body .grid,#dashSkeleton .sk-grid{grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))}
+#dashSkeleton .sk-card{padding:18px 15px;gap:12px;min-height:334px;content-visibility:auto;contain-intrinsic-size:auto 300px}
+#dashSkeleton .sk-l1{width:59%}
+#dashSkeleton .sk-next{height:33px}
+#dashSkeleton .sk-line{height:5px}
+#dashSkeleton .sk-output{height:41px}
+#dashSkeleton .sk-team{margin-top:auto;height:48px}
+#projectGrid .assign-person :is(.assign-done,.assign-unknown,.assign-missing){white-space:nowrap}
+@media(max-width:1250px){
+ #filterBar{gap:10px}
+ #filterBar label .wb-icon{display:none}
+ #filterBar select{min-width:0;padding-inline:7px}
+ #filterBar .filter-spacer{display:none}
+}
+@media(max-width:1150px){
+ #statsRow{grid-template-columns:repeat(5,minmax(0,1fr))}
+ #dashSkeleton .dash-sk-stat{height:62.8px;padding:10px 11px}
+ #projectGrid .section-body .grid,#dashSkeleton .sk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #filterBar{gap:8px;padding-inline:12px}
+ #filterBar .filter-group{gap:3px}
+ #filterBar .filter-group label{margin-right:2px}
+ #filterBar :is(#wbScan,#clearFilterBtn){font-size:12px;padding:5px 8px}
+}
+@media(max-width:970px){
+ #filterBar .filter-group{flex:1 0 auto}
+ #filterBar .filter-group select{flex:auto}
+ #filterBar .filter-count{margin-inline:auto 0}
+ #filterBar{display:grid;grid-template-columns:1fr 1.32fr 1.52fr auto;gap:7px 10px}
+ #filterBar .filter-group{min-width:0}
+ #filterBar .filter-count{margin:0;grid-column:1/3}
+ #filterBar .btn{justify-self:end}
+ #dashSkeleton .dash-sk-filter{height:88px}
+ #statsRow .stat-card,#dashSkeleton .dash-sk-stat{padding-inline:9px;gap:8px}
+ #dashSkeleton .sk-ico{width:29px;height:29px}
+ #dashSkeleton .sk-tag{width:48px}
+}
+@media(max-width:930px){
+ #dashSkeleton .dash-sk-flow{display:grid;grid-template-columns:repeat(4,1fr);height:80px}
+ #dashSkeleton .dash-sk-flow i{width:50%}
+ #dashSkeleton .sk-chart-switch{display:none}
+}
+
+}
+.toast-container{pointer-events:none;max-height:calc(100vh - 36px)}
+@media(min-width:1240px){
+ body:not(.mobile-mode) .toast-container{top:7px;right:auto;left:clamp(175px,calc(50% - 440px),calc(50% - 220px));gap:7px}
+ body:not(.mobile-mode) .toast-container .toast{padding-block:8px}
+}
+.toast-container .toast{--tone:var(--wb-sky,var(--blue));pointer-events:auto;min-width:min(282px,calc(100vw - 40px));max-width:min(408px,calc(100vw - 40px));padding:12px 12px 12px 14px;gap:10px;border:1px solid var(--border);border-radius:12px;align-items:center;background:var(--card);color:var(--text);box-shadow:var(--shadow-lg);animation:wb-toast-enter .22s var(--wb-float)}
+.toast.success{--tone:var(--wb-mint,var(--green))}
+.toast.error{--tone:var(--wb-rose,var(--red))}
+.toast.warning{--tone:var(--wb-gold,var(--orange))}
+.toast .toast-icon,.toast .toast-close{display:grid;place-items:center;border:0;flex:none;width:25px;height:25px;border-radius:8px}
+.toast .toast-icon{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}
+.toast .toast-icon svg{width:17px;height:17px;stroke-width:2}
+.toast .toast-close{padding:0;background:transparent}
+.toast .toast-close:hover{background:var(--wb-soft);color:var(--text)}
+.toast .toast-msg{min-width:0;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
+.toast-container .toast.is-leaving{pointer-events:none;animation:wb-toast-exit .15s ease-in forwards}
+@keyframes wb-toast-enter{from{opacity:.2;translate:10px -2px;scale:.98}}
+@keyframes wb-toast-exit{to{opacity:0;translate:5px -2px}}
+@media(prefers-reduced-motion:reduce){
+ .status-picker,.sp-opt,.sp-opt :is(i,svg),.tabs.ready .tab-indicator,.tab-panel.active,#statsRow .wb-number-change,#overviewCharts:not([hidden]),#projectGrid .flow-more[open]>div,.st-menu,.card-scope-pop,.modal-overlay,.modal-overlay>.modal,#fm-review[open],#fm-review[open]::backdrop,.toast-container .toast,.toast-container .toast.is-leaving{animation:none!important;transition:none!important}
+}
+[data-wb-motion=quiet] #fm-review[open]::backdrop{animation:none}
+</style>
 </head>
 <body>
 <!-- ===== 手机端专属界面容器（响应式自动切换，桌面端不显示）===== -->
@@ -1919,11 +2261,58 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   <div id="m-detail-root"></div>
 </div>
 
+<svg aria-hidden="true" width="0" height="0" focusable="false" style="position:absolute;pointer-events:none"><defs>
+  <symbol id="wb-ic-dashboard" viewBox="0 0 24 24"><path d="M4 4h6v6H4z M14 4h6v9h-6z M4 14h6v6H4z M14 17h6v3h-6z"/></symbol>
+  <symbol id="wb-ic-fenji" viewBox="0 0 24 24"><path d="M6 4h12q2 0 2 2v12q0 2-2 2H6q-2 0-2-2V6q0-2 2-2ZM4 10h16M10 10v10M14 14h2m-2 3h2"/></symbol>
+  <symbol id="wb-ic-qa" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 8.2 8 11 4.5-2.8 8-6 8-11V5z M8.5 11.8l2.5 2.5 4.7-5"/></symbol>
+  <symbol id="wb-ic-report" viewBox="0 0 24 24"><path d="M4 4v14q0 2 2 2h15M9 15v-4m5 4V5m5 10V8"/></symbol>
+  <symbol id="wb-ic-editor" viewBox="0 0 24 24"><path d="M9 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM9 17a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM8.4 9l12 10M8.4 15l12-10"/></symbol>
+  <symbol id="wb-ic-fenmiaozhen" viewBox="0 0 24 24"><path d="M10 13a4.8 4.8 0 0 0 6.7.2l3.2-3.2a4.6 4.6 0 0 0-6.5-6.5l-2 2M14 11a4.8 4.8 0 0 0-6.7-.2L4 14a4.6 4.6 0 0 0 6.5 6.5l2-2"/></symbol>
+  <symbol id="wb-ic-activity" viewBox="0 0 24 24"><path d="M3 6l1.5 1.5L7 4m3.5 2H21M3 12l1.5 1.5L7 10m3.5 2H21M3 18l1.5 1.5L7 16m3.5 2H21"/></symbol>
+  <symbol id="wb-ic-settings" viewBox="0 0 24 24"><path d="M4 6h6m5 0h5M4 12h1m5 0h10M4 18h10m5 0h1M15 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM10 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM19 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></symbol>
+  <symbol id="wb-ic-find" viewBox="0 0 24 24"><path d="M4 9V5q0-1 1-1h4m6 0h4q1 0 1 1v4m0 7v3q0 1-1 1h-4m-6 0H5q-1 0-1-1v-3M15 11a4 4 0 1 1-8 0 4 4 0 1 1 8 0Zm-1.2 3 3.2 3"/></symbol>
+  <symbol id="wb-ic-team" viewBox="0 0 24 24"><path d="M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 20v-1c0-3 3-5 7-5s7 2 7 5v1M16 4a4 4 0 0 1 0 8m2 3q4 1 4 5"/></symbol>
+  <symbol id="wb-ic-bell" viewBox="0 0 24 24"><path d="M4 17c-1 0-1-1 0-2 1.8-2 1.5-4 1.8-6.5a6.3 6.3 0 0 1 12.4 0c.3 2.5 0 4.5 1.8 6.5 1 1 1 2 0 2ZM9.5 20q2.5 3 5 0M12 2v1"/></symbol>
+  <symbol id="wb-ic-folder" viewBox="0 0 24 24"><path d="M3 7q0-2 2-2h5l2 2h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z M3 11h18"/></symbol>
+  <symbol id="wb-ic-calendar" viewBox="0 0 24 24"><path d="M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM7 3v4m10-4v4M3 10h18m-13 5h3m3 0h2"/></symbol>
+  <symbol id="wb-ic-done" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9q2.5 0 4.5 1M8 12l3 3 9-9"/></symbol>
+  <symbol id="wb-ic-film" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM7.5 4v16m9-16v16M3 9h4.5M3 15h4.5m9-6H21m-4.5 6H21m-13.5-3h9"/></symbol>
+  <symbol id="wb-ic-clock" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3.5 2"/></symbol>
+  <symbol id="wb-ic-tag" viewBox="0 0 24 24"><path d="M3 5q0-2 2-2h7l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z"/></symbol>
+  <symbol id="wb-ic-sort" viewBox="0 0 24 24"><path d="M5 5h15M5 11h10M5 17h6m6-2 3 3 3-3m-3 3V9"/></symbol>
+  <symbol id="wb-ic-copy" viewBox="0 0 24 24"><path d="M10 9h9q2 0 2 2v8q0 2-2 2h-9q-2 0-2-2v-8q0-2 2-2ZM4 15q-1 0-1-2V5q0-2 2-2h8q2 0 2 2"/></symbol>
+  <symbol id="wb-ic-refresh" viewBox="0 0 24 24"><path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14A8 8 0 0 1 6 18l-2-2m0 5v-5h5"/></symbol>
+  <symbol id="wb-ic-files" viewBox="0 0 24 24"><path d="M5 4h10l4 4v12H5zM14 4v5h5M8 13h8m-8 4h5"/></symbol>
+  <symbol id="wb-ic-box" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10M8 4.5 17 10"/></symbol>
+  <symbol id="wb-ic-server" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v5H3V5q0-1 1-1ZM3 14h18v5q0 1-1 1H4q-1 0-1-1zM6.5 7h1m-1 10h1"/></symbol>
+  <symbol id="wb-ic-success" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  <symbol id="wb-ic-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></symbol>
+  <symbol id="wb-ic-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="wb-ic-warning" viewBox="0 0 24 24"><path d="M12 4v10m0 5v.5"/></symbol>
+  <symbol id="wb-ic-info" viewBox="0 0 24 24"><path d="M12 11v7m0-12v.5"/></symbol>
+  <symbol id="wb-ic-play" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM10 8l6 4-6 4z"/></symbol>
+  <symbol id="wb-ic-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="wb-ic-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"/></symbol>
+  <symbol id="wb-ic-upload" viewBox="0 0 24 24"><path d="M5 16v4h14v-4M12 16V4m-5 5 5-5 5 5"/></symbol>
+  <symbol id="wb-ic-edit" viewBox="0 0 24 24"><path d="M14 6l4 4M4 20l1-5L17 3l4 4L9 19Z"/></symbol>
+  <symbol id="wb-ic-download" viewBox="0 0 24 24"><path d="M5 16v4h14v-4M12 4v12m-5-5 5 5 5-5"/></symbol>
+  <symbol id="wb-ic-bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-13h-7z"/></symbol>
+  <symbol id="wb-ic-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11q0 2-2 2H5q-2 0-2-2V5q0-2 2-2zM8 3v6h8V3M8 21v-8h8v8"/></symbol>
+  <symbol id="wb-ic-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></symbol>
+  <symbol id="wb-ic-paste" viewBox="0 0 24 24"><path d="M9 5H6q-2 0-2 2v12q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-3M9 4q0-1 1-1h4q1 0 1 1v3H9zM8 12h8m-8 4h6"/></symbol>
+  <symbol id="wb-ic-plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+  <symbol id="wb-ic-align" viewBox="0 0 24 24"><path d="M4 3v18M8 6h11v4H8zM8 14h8v4H8z"/></symbol>
+  <symbol id="wb-ic-table" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM3 10h18M10 10v10M3 15h18"/></symbol>
+  <symbol id="wb-ic-undo" viewBox="0 0 24 24"><path d="M9 5 4 10l5 5m-5-5h11a5 5 0 1 1 0 10h-3"/></symbol>
+  <symbol id="wb-ic-sound" viewBox="0 0 24 24"><path d="M3 10h4l5-5v14l-5-5H3zM16 8q4 4 0 8m3-11q6 7 0 14"/></symbol>
+  <symbol id="wb-ic-message" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v12q0 1-1 1H9l-5 3v-3q-1 0-1-1V5q0-1 1-1ZM8 9h8m-8 4h5"/></symbol>
+  <symbol id="wb-ic-target" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m-4 0v4h4"/></symbol>
+</defs></svg>
 <div class="header">
   <div class="header-left"><div class="logo"><img class="logo-icon-img" src="/static/img/icon_64.png" alt="">视频工作台</div></div>
   <div class="header-right">
     <button class="btn btn-icon" onclick="toggleTaskCard()" title="显示/隐藏桌面浮窗" id="btnTaskCard"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none" opacity=".85"/></svg></button>
-    <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)">🔍</button>
+    <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)" aria-label="全局搜索 (Ctrl+K)"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-find"/></svg></button>
     <div class="h-search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       <input id="globalSearch" type="text" placeholder="搜索项目..." aria-label="搜索项目">
@@ -1935,30 +2324,30 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
     <button class="btn btn-icon" id="wbTheme" onclick="wbChangeTheme()" aria-label="切换深色模式" title="切换深色模式">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path class="moon" d="M21 14a9 9 0 0 1-11-11 9.25 9.25 0 1 0 11 11Z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g></svg>
     </button>
-    <button class="btn btn-icon" onclick="showTeam()" title="团队">👥</button>
-    <button class="btn btn-icon" onclick="openNotifications()" title="通知中心" style="position:relative">🔔<span id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px;background:var(--red);color:#fff;font-size:10px;font-weight:600;border-radius:50%;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px"></span></button>
-    <button class="btn btn-icon" onclick="switchTab('settings')" title="设置">⚙️</button>
+    <button class="btn btn-icon" onclick="showTeam()" title="团队" aria-label="团队"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-team"/></svg></button>
+    <button class="btn btn-icon" onclick="openNotifications()" title="通知中心" aria-label="通知中心" style="position:relative"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bell"/></svg><span id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px;background:var(--red);color:#fff;font-size:10px;font-weight:600;border-radius:50%;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px"></span></button>
+    <button class="btn btn-icon" onclick="switchTab('settings')" title="设置" aria-label="设置"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg></button>
     <button class="btn btn-danger btn-sm" id="btnQuit" style="display:none" onclick="quitApp()" title="退出桌面版">🚪 退出</button>
   </div>
 </div>
-<div class="tabs">
-  <div class="tab active" data-tab="dashboard" onclick="switchTab('dashboard')">📋 项目看板</div>
-  <div class="tab" data-tab="fenji" onclick="switchTab('fenji')">📑 分集管理</div>
-  <div class="tab" data-tab="qa" onclick="switchTab('qa')">🔍 质检中心</div>
-  <div class="tab" data-tab="report" onclick="switchTab('report')">📊 月度报告</div>
-  <div class="tab" data-tab="editor" onclick="switchTab('editor')">✂️ 剪辑师</div>
-  <div class="tab" data-tab="fenmiaozhen" onclick="switchTab('fenmiaozhen')">🔗 分秒帧</div>
-  <div class="tab" data-tab="activity" onclick="switchTab('activity')">📜 任务中心<span id="taskBadge" hidden></span></div>
-  <div class="tab" data-tab="settings" onclick="switchTab('settings')">⚙️ 设置</div>
+<div class="tabs" role="tablist" aria-label="工作区">
+  <div class="tab active" data-tab="dashboard" id="wb-tab-dashboard" role="tab" aria-controls="tab-dashboard" aria-selected="true" tabindex="0" onclick="switchTab('dashboard')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-dashboard"/></svg>项目看板</div>
+  <div class="tab" data-tab="fenji" id="wb-tab-fenji" role="tab" aria-controls="tab-fenji" aria-selected="false" tabindex="-1" onclick="switchTab('fenji')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenji"/></svg>分集管理</div>
+  <div class="tab" data-tab="qa" id="wb-tab-qa" role="tab" aria-controls="tab-qa" aria-selected="false" tabindex="-1" onclick="switchTab('qa')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-qa"/></svg>质检中心</div>
+  <div class="tab" data-tab="report" id="wb-tab-report" role="tab" aria-controls="tab-report" aria-selected="false" tabindex="-1" onclick="switchTab('report')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-report"/></svg>月度报告</div>
+  <div class="tab" data-tab="editor" id="wb-tab-editor" role="tab" aria-controls="tab-editor" aria-selected="false" tabindex="-1" onclick="switchTab('editor')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-editor"/></svg>剪辑师</div>
+  <div class="tab" data-tab="fenmiaozhen" id="wb-tab-fenmiaozhen" role="tab" aria-controls="tab-fenmiaozhen" aria-selected="false" tabindex="-1" onclick="switchTab('fenmiaozhen')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenmiaozhen"/></svg>分秒帧</div>
+  <div class="tab" data-tab="activity" id="wb-tab-activity" role="tab" aria-controls="tab-activity" aria-selected="false" tabindex="-1" onclick="switchTab('activity')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-activity"/></svg>任务中心<span id="taskBadge" hidden></span></div>
+  <div class="tab" data-tab="settings" id="wb-tab-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" onclick="switchTab('settings')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg>设置</div>
 </div>
 <section id="wbTaskDock" class="wb-task-dock" aria-label="实时任务" hidden>
   <div class="wb-tools"><b id="wbTaskHeading">进行中</b><small id="wbTaskConnection" role="status"></small><button class="btn btn-sm" onclick="switchTab('activity')">查看任务中心</button></div>
   <div id="wbTaskRows"></div>
 </section>
 <div class="main">
-<div class="tab-panel active" id="tab-dashboard">
+<div class="tab-panel active" id="tab-dashboard" role="tabpanel" aria-labelledby="wb-tab-dashboard">
   <!-- 整页骨架遮罩：加载中盖住仪表板，显示完整框架轮廓 + 扫光，加载完揭开 -->
-  <div id="dashSkeleton" class="dash-sk"></div>
+  <div id="dashSkeleton" class="dash-sk" aria-hidden="true"></div>
   <div id="boardNotice" role="status" hidden></div>
   <div class="stats-row" id="statsRow"><div class="loading-wrap"><div class="spinner"></div><div>加载统计数据...</div></div></div>
   <div class="flow-summary">
@@ -1968,15 +2357,15 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   <div id="overviewCharts" hidden></div>
   <div class="filter-bar" id="filterBar">
     <div class="filter-group">
-      <label>📅 月份</label>
+      <label for="filterMonth"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-calendar"/></svg>月份</label>
       <select id="filterMonth"><option value="">全部月份</option></select>
     </div>
     <div class="filter-group">
-      <label>📂 部门</label>
+      <label for="filterDept"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg>部门</label>
       <select id="filterDept"><option value="">全部部门</option></select>
     </div>
     <div class="filter-group">
-      <label>🏷️ 状态</label>
+      <label for="filterStatus"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-tag"/></svg>状态</label>
       <select id="filterStatus">
         <option value="">全部状态</option>
         <option value="@active">制作中（所有阶段）</option>
@@ -2008,7 +2397,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
       </select>
     </div>
     <div class="filter-group">
-      <label>📊 排序</label>
+      <label for="sortBy"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-sort"/></svg>排序</label>
       <select id="sortBy">
         <option value="custom_status" selected>状态</option>
         <option value="name">项目名</option>
@@ -2016,7 +2405,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
         <option value="department">部门</option>
         <option value="total_episodes">集数</option>
       </select>
-      <select id="sortOrder">
+      <select id="sortOrder" aria-label="排序方向">
         <option value="asc">升序 ↑</option>
         <option value="desc">降序 ↓</option>
       </select>
@@ -2032,69 +2421,76 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   <div id="episodeAlertBanner" style="display:none"></div>
   <div id="projectGrid" class="sections-container"></div>
 </div>
-<div class="tab-panel" id="tab-fenji">
+<div class="tab-panel" id="tab-fenji" role="tabpanel" aria-labelledby="wb-tab-fenji">
   <div class="fenji-wrap">
     <div class="panel">
-      <h3>📑 分集分配</h3>
+      <h3><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenji"/></svg>分集分配</h3>
       <div class="fj-top">
-        <div class="form-group"><label>📁 项目</label>
-          <input type="text" id="fjProjectSearch" placeholder="🔍 搜索项目（输入名称/编号过滤）" oninput="fjFilterProject(this.value)" style="margin-bottom:6px;width:100%">
+        <div class="form-group"><label for="fjProjectSearch">项目</label>
+          <input type="text" id="fjProjectSearch" placeholder="按项目名称或编号搜索" oninput="fjFilterProject(this.value)" style="margin-bottom:6px;width:100%">
           <select id="fjProject" onchange="fjOnProjectChange()"><option value="">— 选择项目 —</option></select>
         </div>
-        <div class="form-group"><label>📊 整剧总集数</label>
+        <div class="form-group"><label for="fjTotal">整剧总集数</label>
           <div style="display:flex;gap:6px;align-items:center">
             <input type="number" id="fjTotal" value="70" min="1" oninput="delete this.dataset.suggested;fjUpdateValidation();fjRenderPreview();fjSaveSession()">
-            <button class="btn btn-sm" onclick="fjDetectTotal()" title="从素材文件夹自动推断总集数并填入">⚡ 自动获取</button>
+            <button class="btn btn-sm" onclick="fjDetectTotal()" title="从素材文件夹自动推断总集数并填入"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bolt"/></svg>自动获取</button>
           </div>
         </div>
       </div>
 
       <div class="fj-hist-bar">
-        <span class="fj-hist-label">🕘 历史</span>
+        <span class="fj-hist-label"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-history"/></svg>历史</span>
         <select id="fjHistSelect" onchange="fjRestoreHist(this.value)"><option value="">— 从历史载入 —</option></select>
-        <button class="btn btn-sm" onclick="fjOpenHistList()" title="全部历史记录">🔍 全部</button>
-        <button class="btn btn-sm btn-primary" onclick="fjSaveHistNow()" title="把当前分配保存为一条历史记录">💾 保存历史</button>
+        <button class="btn btn-sm" onclick="fjOpenHistList()" title="全部历史记录"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-search"/></svg>全部</button>
+        <button class="btn btn-sm btn-primary" onclick="fjSaveHistNow()" title="把当前分配保存为一条历史记录"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>保存历史</button>
       </div>
 
-      <div class="fj-section-title">👥 选择剪辑师 <span id="fjSelCount" style="color:var(--blue);font-size:12px">(已选 0 人)</span>
+      <div class="fj-section-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-team"/></svg>选择剪辑师 <span id="fjSelCount" style="color:var(--blue);font-size:12px">(已选 0 人)</span>
         <span style="margin-left:12px;display:inline-flex;align-items:center;gap:6px">
           <select id="fjPersonTplSelect" onchange="fjApplyPersonTemplate()" style="padding:5px 8px;border-radius:6px;border:1px solid var(--bg-border);font-size:12px"><option value="">— 人员模板 —</option></select>
-          <button class="btn btn-sm" onclick="fjSavePersonTemplate()" title="将当前勾选的人员保存为模板">💾 存模板</button>
-          <button class="btn btn-sm danger" onclick="fjDeletePersonTemplate()" title="删除选中模板">✕</button>
+          <button class="btn btn-sm" onclick="fjSavePersonTemplate()" title="将当前勾选的人员保存为模板"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>存模板</button>
+          <button class="btn btn-sm danger" onclick="fjDeletePersonTemplate()" title="删除选中模板" aria-label="删除选中模板"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-close"/></svg></button>
           <span id="fjPersonTplCount" style="font-size:11px;color:var(--text-sec)"></span>
         </span>
       </div>
       <div class="fj-chip-wrap" id="fjChipWrap">点击选择参与人员</div>
       <div class="fj-chip-actions">
-        <button class="btn btn-sm" onclick="fjSelectAll()">☑ 全选</button>
-        <button class="btn btn-sm" onclick="fjClearAll()">☐ 取消全选</button>
+        <button class="btn btn-sm" onclick="fjSelectAll()">全选</button>
+        <button class="btn btn-sm" onclick="fjClearAll()">取消全选</button>
         <input type="text" class="fj-add-person" id="fjNewPerson" placeholder="＋ 添加新人员，回车确认" onkeydown="if(event.key==='Enter')fjAddPerson()">
         <button class="btn btn-sm" onclick="fjAddPerson()">添加</button>
       </div>
 
       <div class="fj-headrow">
-        <button class="btn btn-sm btn-primary" onclick="fjAssign()">⚡ 一键分配</button>
-        <button class="btn btn-sm btn-primary" id="fjFill" onclick="fjAllocateMissing()" disabled title="优先给新增人员分配空缺，其余人的集数不变">只补空缺</button>
-        <button class="btn btn-sm" id="fjUndo" onclick="fjUndo()" disabled>撤销调整</button>
-        <button class="btn btn-sm" onclick="fjAutoAlignAll()">🔗 自动对齐全部</button>
-        <button class="btn btn-sm" onclick="readFromProject()">📥 从项目读取</button>
-        <button class="btn btn-sm" onclick="showPasteEpisodesModal()">📋 粘贴分集</button>
-        <button class="btn btn-sm" onclick="fjCopyResult()">📋 复制结果</button>
-        <button class="btn btn-sm" style="background:#5c6bc0;color:#fff" title="上传分集Excel表格，自动同步到项目（追加/更新，不删除）" onclick="fjSyncFromExcel()">📥 从Excel同步</button>
-        <button class="btn btn-sm" style="background:#b06ab3;color:#fff" title="精确同步（双向）：Excel里删掉的行会从工作台移除（仅对Excel中出现过的项目生效）" onclick="fjSyncFromExcelExact()">🔄 精确同步</button>
-        <button class="btn btn-sm" style="background:#00695c;color:#fff" title="以当前分集数据(episode_plan)为准统一各项目工作量统计（不覆盖分集数据）" onclick="fjSyncMasterWorkload()">🎯 同步权威工作量</button>
-        <button class="btn btn-sm" title="选择导出用的 Excel 模板" onclick="fjPickTemplate()">📄 模板<span id="fjTplBadge" style="background:var(--bg-border);padding:1px 6px;border-radius:8px;font-size:11px;margin-left:4px">未选</span></button>
-        <button class="btn btn-sm btn-primary" onclick="fjExportExcel()">📊 导出预览</button>
-        <button class="btn btn-sm" style="background:#2E7D32;color:#fff" title="设置固定目标文件，每次直接追加" onclick="fjPickTargetPath()">⚙️ 目标<span id="fjTargetBadge" style="background:rgba(255,255,255,.25);padding:1px 6px;border-radius:8px;font-size:11px;margin-left:4px">未设</span></button>
-        <button class="btn btn-sm" style="background:#2E7D32;color:#fff;font-weight:bold" title="一键追加到目标文件并自动用 Excel 打开" onclick="fjAppendToTarget()">📝 追加到目标</button>
-        <div class="fj-headtail">
-          <label><input type="checkbox" id="fjHeadTailOn" onchange="fjRenderHeadTail()"> 头尾分</label>
-          <select id="fjHeadTailPerson"><option value="">选一位...</option></select>
-          各 <input type="number" id="fjHeadTailNum" value="3" min="1" style="width:50px"> 集
+        <div class="fj-actions-line" role="group" aria-label="分配操作">
+          <strong>分配</strong>
+          <button class="btn btn-sm btn-primary" onclick="fjAssign()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bolt"/></svg>一键分配</button>
+          <button class="btn btn-sm" id="fjFill" onclick="fjAllocateMissing()" disabled title="优先给新增人员分配空缺，其余人的集数不变">只补空缺</button>
+          <button class="btn btn-sm" id="fjUndo" onclick="fjUndo()" disabled><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-undo"/></svg>撤销调整</button>
+          <button class="btn btn-sm" onclick="fjAutoAlignAll()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-align"/></svg>自动对齐全部</button>
+          <button class="btn btn-sm" onclick="readFromProject()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-download"/></svg>从项目读取</button>
+          <button class="btn btn-sm" onclick="showPasteEpisodesModal()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-paste"/></svg>粘贴分集</button>
+          <button class="btn btn-sm" onclick="fjCopyResult()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-copy"/></svg>复制结果</button>
+        </div>
+        <div class="fj-actions-line" role="group" aria-label="表格操作">
+          <strong>表格</strong>
+          <button class="btn btn-sm" title="上传分集Excel表格，自动同步到项目（追加/更新，不删除）" onclick="fjSyncFromExcel()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-download"/></svg>从Excel同步</button>
+          <button class="btn btn-sm fj-exact" title="精确同步（双向）：Excel里删掉的行会从工作台移除（仅对Excel中出现过的项目生效）" onclick="fjSyncFromExcelExact()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-refresh"/></svg>精确同步</button>
+          <button class="btn btn-sm" title="以当前分集数据(episode_plan)为准统一各项目工作量统计（不覆盖分集数据）" onclick="fjSyncMasterWorkload()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-target"/></svg>同步权威工作量</button>
+          <button class="btn btn-sm fj-file" title="选择导出用的 Excel 模板" onclick="fjPickTemplate()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-files"/></svg>模板<span id="fjTplBadge">未选</span></button>
+          <button class="btn btn-sm" onclick="fjExportExcel()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-table"/></svg>导出预览</button>
+          <button class="btn btn-sm fj-file" title="设置固定目标文件，每次直接追加" onclick="fjPickTargetPath()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg>目标<span id="fjTargetBadge">未设</span></button>
+          <button class="btn btn-sm" title="一键追加到目标文件并自动用 Excel 打开" onclick="fjAppendToTarget()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-plus"/></svg>追加到目标</button>
         </div>
       </div>
-
-      <div class="fj-section-title">集数分配　<button class="btn btn-sm btn-primary" id="fjGridBtn" onclick="fjView(true)">可视化</button> <button class="btn btn-sm" id="fjListBtn" onclick="fjView(false)">范围表</button></div>
+      <div class="fj-view-header">
+        <div class="fj-section-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenji"/></svg>集数分配　<button class="btn btn-sm btn-primary" id="fjGridBtn" onclick="fjView(true)">可视化</button> <button class="btn btn-sm" id="fjListBtn" onclick="fjView(false)">范围表</button></div>
+        <div class="fj-headtail">
+          <label><input type="checkbox" id="fjHeadTailOn" onchange="fjRenderHeadTail()"> 头尾分</label>
+          <div class="fj-headtail-fields"><select aria-label="负责头尾集的剪辑师" id="fjHeadTailPerson"><option value="">选一位...</option></select>
+          各 <input type="number" aria-label="头尾各分集数" id="fjHeadTailNum" value="3" min="1" style="width:50px"> 集</div>
+        </div>
+      </div>
       <div class="fj-scope">
         <strong>剪辑范围</strong>
         <div id="fjScope"></div>
@@ -2116,15 +2512,15 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 
 
       <div class="fj-bottom">
-        <button class="btn btn-sm" onclick="fjCopyResult()">📋 复制结果</button>
-        <button class="btn btn-sm btn-primary" onclick="syncAssign()">💾 同步到工作台</button>
-        <button class="btn btn-sm" style="background:#2E7D32;color:#fff;font-weight:bold" onclick="fjSyncToWorkbench()">⚡ 一键同步到工作台（复制+追加+同步）</button>
+        <button class="btn btn-sm" onclick="fjCopyResult()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-copy"/></svg>复制结果</button>
+        <button class="btn btn-sm btn-primary" onclick="syncAssign()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>同步到工作台</button>
+        <button class="btn btn-sm" onclick="fjSyncToWorkbench()" title="复制分配结果，追加到目标表并同步到工作台"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bolt"/></svg>一键同步到工作台（复制+追加+同步）</button>
       </div>
     </div>
 
     <div class="panel">
-      <h3>📋 分配预览（可直接复制）</h3>
-      <div id="fjPreview" style="color:var(--text-sec);text-align:center;padding:40px;border:1px dashed var(--border);border-radius:10px">完成分配后将在此显示预览</div>
+      <h3><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-paste"/></svg>分配预览 <small>可直接复制</small></h3>
+      <div id="fjPreview">完成分配后将在此显示预览</div>
       <div id="fjStats" style="margin-top:16px"></div>
     </div>
   </div>
@@ -2157,14 +2553,14 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
     </div>
   </div>
 </div>
-<div class="tab-panel" id="tab-qa">
+<div class="tab-panel" id="tab-qa" role="tabpanel" aria-labelledby="wb-tab-qa">
   <!-- 质检概览统计条 -->
   <div id="qaSummaryBar" style="margin:0 0 12px"></div>
   <div class="qa-main">
 
     <!-- ============ 卡片 1：项目设置 ============ -->
     <div class="qa-card">
-      <div class="qa-card-title">📁 项目设置</div>
+      <div class="qa-card-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg>项目设置</div>
       <div class="qa-row">
         <label class="qa-label">项目目录</label>
         <input type="text" id="qa2Dir" class="qa-input qa-input-mono"
@@ -2183,16 +2579,16 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
       </div>
       <div class="qa-row qa-row-checks">
         <label class="qa-label">检测项</label>
-        <label class="qa-check"><input type="checkbox" id="qa2OptFile" checked><span>📄 文件校验</span></label>
-        <label class="qa-check"><input type="checkbox" id="qa2OptBlack" checked><span>🖤 结尾黑帧</span></label>
-        <label class="qa-check"><input type="checkbox" id="qa2OptHard" checked><span>📝 硬字幕</span></label>
-        <label class="qa-check"><input type="checkbox" id="qa2OptDur" checked><span>⏱ 时长一致</span></label>
+        <label class="qa-check"><input type="checkbox" id="qa2OptFile" checked><span>文件校验</span></label>
+        <label class="qa-check"><input type="checkbox" id="qa2OptBlack" checked><span>结尾黑帧</span></label>
+        <label class="qa-check"><input type="checkbox" id="qa2OptHard" checked><span>硬字幕</span></label>
+        <label class="qa-check"><input type="checkbox" id="qa2OptDur" checked><span>时长一致</span></label>
       </div>
     </div>
 
     <!-- ============ 卡片 2：文件夹映射 ============ -->
     <div class="qa-card">
-      <div class="qa-card-title">🗂 文件夹映射 <span style="font-weight:400;font-size:12px;color:var(--text-sec)">（选择目录后自动填充，可手动调整）</span></div>
+      <div class="qa-card-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-files"/></svg>文件夹映射 <span style="font-weight:400;font-size:12px;color:var(--text-sec)">（选择目录后自动填充，可手动调整）</span></div>
       <div class="qa-row">
         <label class="qa-label qa-label-wide">成片</label>
         <select id="qa2CpFolder" class="qa-input"></select>
@@ -2231,7 +2627,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
     <!-- ============ 操作按钮行 ============ -->
     <div class="qa-btnrow">
       <button class="btn btn-primary qa-btn-big qa-btn-start" id="qa2StartBtn"
-              onclick="qa2Start()">▶  开始检测</button>
+              onclick="qa2Start()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-play"/></svg>开始检测</button>
       <button class="btn qa-btn-mid" id="qa2CancelBtn" onclick="qa2Cancel()" style="display:none">取消</button>
       <button class="btn qa-btn-mid" onclick="qa2ClearCache()">清除缓存</button>
       <div class="qa-export">
@@ -2256,7 +2652,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
     <!-- ============ 结果卡片 ============ -->
     <div class="qa-card" id="qa2ResultBox">
       <div class="qa-card-title-row">
-        <div class="qa-card-title">📋 检测结果</div>
+        <div class="qa-card-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-qa"/></svg>检测结果</div>
         <div style="display:flex;align-items:center;gap:12px">
           <div id="qa2Stats" class="qa-stats"></div>
           <div class="qa-passfail-row" id="qa2PassFailRow" style="display:none;gap:8px">
@@ -2338,13 +2734,13 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   </div>
 </div>
 
-<div class="tab-panel" id="tab-activity">
+<div class="tab-panel" id="tab-activity" role="tabpanel" aria-labelledby="wb-tab-activity">
     <div id="activityContent">加载中...</div>
   </div>
-  <div class="tab-panel" id="tab-report">
+  <div class="tab-panel" id="tab-report" role="tabpanel" aria-labelledby="wb-tab-report">
     <div id="reportContent">加载中...</div>
   </div>
-  <div class="tab-panel" id="tab-editor">
+  <div class="tab-panel" id="tab-editor" role="tabpanel" aria-labelledby="wb-tab-editor">
     <div id="editorContent">
       <div style="text-align:center;padding:60px;color:#86868b">⏳ 加载剪辑师视图...</div>
     </div>
@@ -2354,7 +2750,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
       <div style="text-align:center;padding:60px;color:#86868b">⏳ 加载风险预警...</div>
     </div>
   </div>
-  <div class="tab-panel" id="tab-fenmiaozhen">
+  <div class="tab-panel" id="tab-fenmiaozhen" role="tabpanel" aria-labelledby="wb-tab-fenmiaozhen">
   <div class="fm-bar">
     <div class="fm-bar-left">
       <span class="fm-dot on"></span>
@@ -2377,7 +2773,7 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   </div>
 </div>
 
-<div class="tab-panel" id="tab-settings">
+<div class="tab-panel" id="tab-settings" role="tabpanel" aria-labelledby="wb-tab-settings">
   <div class="wb-tools wb-settings-head">
     <input id="wbSettingsQuery" type="search" placeholder="查找设置，例如 备份、路径、通知" oninput="wbSettingsFilter(this.value)">
     <div id="wbSettingsGroups" class="wb-tools"></div>
@@ -2769,21 +3165,21 @@ window.__API_KEY__ = "{{ api_key|default('','safe') }}";
 window.onerror = function(msg, url, line, col, err){
 };
 </script>
-<script src="/static/js/wb-shared.js?v=20261226review1"></script>
+<script src="/static/js/wb-shared.js?v=20261226finish3"></script>
 <script src="/static/js/wb-features.js?v=20261219review2"></script>
-<script src="/static/js/workbench-ui.js?v=20261219review2"></script>
+<script src="/static/js/workbench-ui.js?v=20261226finish3"></script>
 <script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/workflow.js?v=20261226review1"></script>
 <script src="/static/js/fm-review.js?v=20261226review1"></script>
-<script src="/static/js/core.js?v=20261226phase2"></script>
-<script src="/static/js/project.js?v=20261226review1"></script>
-<script src="/static/js/tabs.js?v=20261224list"></script>
+<script src="/static/js/core.js?v=20261226finish3"></script>
+<script src="/static/js/project.js?v=20261226finish3"></script>
+<script src="/static/js/tabs.js?v=20261226finish3"></script>
 <script src="/static/js/person-export.js?v=20261226review1"></script>
-<script src="/static/js/episode.js?v=20261226review1"></script>
+<script src="/static/js/episode.js?v=20261226finish3"></script>
 <script src="/static/js/fenji-init.js?v=20261226review1"></script>
-<script src="/static/js/fenji-assign.js?v=20261226review1"></script>
-<script src="/static/js/qa.js?v=20261226review1"></script>
+<script src="/static/js/fenji-assign.js?v=20261226finish3"></script>
+<script src="/static/js/qa.js?v=20261226finish3"></script>
 <script src="/static/js/team.js?v=20261223void"></script>
 <script src="/static/js/deliverables.js?v=20261226review1"></script>
 <script src="/static/js/deliver-events.js?v=20261226review1"></script>
