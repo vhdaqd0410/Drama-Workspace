@@ -1,750 +1,183 @@
-<div align="center">
+# 视频工作台 · Drama Workspace
 
-# 🎬 视频工作台
+**面向短剧剪辑团队的 Windows 桌面工作台。** 组长可以在一张项目卡上看清进度、缺了哪几集、该找谁，以及下一步该送审还是交付。剪辑师照常把成片放回约定目录，工作台根据分集表和实际文件核对进度。
 
-### AI 漫剧生产流程一站式管理平台
+[快速开始](#快速开始) · [分集与交审](#分集与交审) · [质检与回传](#质检与回传) · [月度结算](#月度结算) · [数据与更新](#数据与更新) · [开发与测试](#开发与测试)
 
-[![Python](https://img.shields.io/badge/python-3.8+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![Flask](https://img.shields.io/badge/Flask-2.0+-000000?style=for-the-badge&logo=flask)](https://flask.palletsprojects.com/)
-[![OpenCV](https://img.shields.io/badge/OpenCV-4.5+-5C3EE8?style=for-the-badge&logo=opencv)](https://opencv.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
-[![Status](https://img.shields.io/badge/status-active-brightgreen?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/v3.4.0-blue?style=for-the-badge)]()
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img src="docs/images/board-light.png" alt="项目看板上的统计卡、阶段筛选和项目卡片，展示初版缺集与本轮修改进度">
+</picture>
 
-📡 **实时扫描 · 可视化进度 · 智能协作 · 一键交付 · 快捷键直达**
+[浅色看板](docs/images/board-light.png) · [深色看板](docs/images/board-dark.png) · [版本 3.4.0](backend/version.py) · 截图使用虚构项目与示例分集
 
-</div>
+## 快速开始
 
----
+已有工作台的用户请先看[数据与更新](#数据与更新)。下面的命令用于**全新目录**，运行环境为 Windows 10 / 11、64 位 Python 3.10 和 PowerShell。桌面窗口和分秒帧审阅需要 Microsoft Edge WebView2 Runtime。质检还需要在 `PATH` 中能找到 `ffmpeg` 与 `ffprobe`。可用 `Get-Command ffmpeg, ffprobe` 检查。
 
-<div align="center">
-  <table>
-    <tr>
-      <td align="center" width="16%">
-        <h3>📁</h3>
-        <b>磁盘驱动</b><br/>NAS 自动发现
-      </td>
-      <td align="center" width="16%">
-        <h3>📊</h3>
-        <b>进度可视化</b><br/>实时缺集扫描
-      </td>
-      <td align="center" width="16%">
-        <h3>🎥</h3>
-        <b>视频预览</b><br/>浏览器直接播
-      </td>
-      <td align="center" width="16%">
-        <h3>💻</h3>
-        <b>系统原生复制</b><br/>Shell.Application
-      </td>
-      <td align="center" width="16%">
-        <h3>🔍</h3>
-        <b>AI 质检</b><br/>黑帧/花屏检测
-      </td>
-      <td align="center" width="16%">
-        <h3>⌨️</h3>
-        <b>全局快捷键</b><br/>任意程序唤起搜索
-      </td>
-    </tr>
-  </table>
-</div>
+### 1. 安装到独立目录
 
----
-
-## 📑 目录
-
-- [✨ 功能一览](#-功能一览)
-- [🏗️ 系统架构](#️-系统架构)
-- [📂 项目结构](#-项目结构)
-- [🚀 快速开始](#-快速开始)
-- [🧩 界面预览](#-界面预览)
-- [🔌 API 接口](#-api-接口)
-- [🗄️ 数据库](#️-数据库)
-- [⌨️ 快捷键](#️-快捷键)
-- [🧪 开发指南](#-开发指南)
-- [🐛 常见问题](#-常见问题)
-- [📜 依赖 & 日志](#-依赖--日志)
-- [🗺️ 路线图](#️-路线图)
-- [📄 License](#-license)
-
----
-
-## ✨ 功能一览
-
-### 工作流全支持
-
-```
-分集 → 剪辑 → 待送审 → 审核 ⇄ 修改 → 交付准备 → 质检 → 回传 → 完成
-```
-
-在首页按阶段筛选，卡片显示当前阶段的下一步。上传初版后进入审核，粘贴分秒帧分享文案。转修改后点“刷新批注”，按剪辑师查看需要修改的集数和缺件。每轮链接和修改目录独立，收齐后提醒。详见[逐轮审核与交付](docs/fm-review.md)。
-
-### 核心能力
-
-| 模块 | 说明 |
-|------|------|
-| 🔎 NAS 自动扫描 | N 盘制作部 + O 盘组NAS 双源扫描，项目自动按部门分组 |
-| 📊 分集管理 | Chips 可视化分配 · 批量粘贴 · 自动均分 · 人员模板 · 历史复用 |
-| 📥 Excel 分集同步 | 上传分集 Excel 自动同步到项目，解决已完成项目未设分集导致工作量不准 |
-| 📈 进度扫描 | 自动扫描 `01上映单集版` 目录，缺集红色高亮 + 实时百分比 |
-| ✂️ 剪辑完成提醒 | 剪辑中项目达到设定集数自动弹出"进入审核"提醒 |
-| 📊 数据看板 | 剪辑师工作量 · 部门统计 · 产能趋势（近6月），月度报告整合 |
-| 🎥 成片预览 | editing/revising/delivery 三模式 · 跨盘 fallback · 倍速播放 · 步进 |
-| 💻 系统原生复制 | **Shell.Application.CopyHere** 弹系统资源管理器进度对话框，用户可见 |
-| 📦 素材/成片回传 | 批量回传真实进度追踪 · 完成弹窗（打开目录/复制路径） |
-| 📅 项目月份 | 下拉框选择月份 · 后端持久化 · 按名称去重统计 |
-| 🔍 视频质检 | OpenCV 黑帧检测 · 花屏检测 · PSNR/SSIM · 硬字幕检测（成片/无码版应有字幕，无字幕版应无字幕）· 批量质检报告 |
-| 🏷️ 人名条识别 | 插件式接入 · 上传 docx 剧本自动提取前 N 集首次出场人物/场景 · 生成可下载 Excel · 保留独立 GUI |
-| ⌨️ 全局快捷键 | 全局搜索/唤醒热键（系统级，任意程序可用）· 可录制自定义 |
-| 👥 团队管理 | 成员 CRUD · 职位下拉 · 部门归属 · 集数自动移位 |
-| 👀 Watchdog | 后台线程监听成片目录 · 稳定 30s 后自动标记 |
-| 📑 Excel 导出 | 分集分配一键导出模板 · 自动备份 · 追加写入不覆盖 |
-| 🏢 NAS 路径设置 | 设置界面可自定义/编辑组内与制作部路径，含可访问性检测 |
-| 📱 安卓手机端 | WebView 壳 App（`mobile-app/`），通过 Tailscale 内网访问，底部导航 + 卡片列表 + 全屏详情，响应式双端自动切换 |
-| 📴 离线只读缓存 | 项目/待办/分集打包缓存到 localStorage，NAS 断开时可离线查看 |
-| ✂️ 剪辑师个人视图 | 按剪辑师聚合负责项目与集数进度，支持流程排序与搜索 |
-| 🗂️ 统一输出目录解析 | `output_dir_util.py` 统一成片/交付目录名解析，支持项目级覆盖 |
-| 🔐 高危操作审计 | 整目录交付/批量回传/删除/批量改状态写 `audit_logs` + 前端二次确认 |
-| 📋 任务中心/待办 | 全局待办看板 · 拖拽状态 · 截止日期/负责人 · 分组筛选统计 |
-| 💰 提成/绩效 | 分集数据→绩效→提成全链路报表 · 个人年度工作量卡片 · 组长组奖 · 卡点标注 |
-| 📅 数据洞察/交付日历 | 交付日历 · 延迟预警 · 按时交付率 · 项目档案 CSV 导出 |
-| 🧵 集号识别单源化 | `episode_number.py` 统一集号提取（deliver/preview 共用，防正则漂移） |
-| 📁 本地剪辑项目 | 一键在本地项目盘创建「序号-项目名」文件夹 + 复制模板结构，只拉取"我负责集数"的素材（扁平放入 `01原素材/第N集`）+ 整个剧本，异步进度条 |
-| 🔄 制作部自动扫描 | 后台定时扫描制作部源目录，新建项目自动发现入库（无需手动点扫描） |
-| 🎯 递归扫描修复 | 修复 `H0189-11587《剧名》` 类命名、含"国内/海外"项目名被误判漏扫的问题 |
-
----
-
-## 🏗️ 系统架构
-
-### 后端模块拆分（Mixin 继承）
-
-```
-app.py ─┬── scan.py      (ScanMixin)      — get_projects_enriched, 自动发现项目
-        ├── sync.py      (SyncMixin)      — robocopy + Shell.Application.CopyHere
-        ├── deliver.py   (DeliverMixin)   — 成片/修改/交付三场景回传 + 进度追踪
-        └── preview.py   (PreviewMixin)   — 视频路径解析 + 流式预览路由
-
-enhanced_routes.py   — 扩展路由（团队、分集、Excel同步、质检、设置、分集导出）
-fm_api.py / fm_review.py / fm_rounds.py / fm_store.py — 审阅接口、链接、人员和轮次记录
-fm_reader.py / fm_scan.js / fm_monitor.py / fm_files.py — 分秒帧只读采集与组内目录核对
-bulk_api.py          — 批量操作 + 任务中心 + 月度报告 + 数据看板
-features.py          — 融合路由（待办/时间轴/数据洞察/交付日历/项目档案导出）
-fenji.py / fenji_exporter.py / fenji_parser.py — 分集分配 + Excel 导出 + 分集解析(统一口径)
-qa_engine.py + detection.py + qa_toolkits.py — 质检引擎（黑帧/花屏/PSNR/SSIM）
-commission.py / commission_service.py — 提成工具接入层 + 绩效提成纯函数计算
-schedule_api.py      — 剪辑师视图 + 离线缓存接口
-episode_number.py    — 集号识别单源模块（deliver/preview 共用）
-output_dir_util.py   — 成片/交付目录名统一解析（唯一来源）
-watcher.py           — Watchdog 后台线程
-local_project.py     — 本地剪辑项目创建 + 素材拉取（只拉负责集，扁平到 01原素材/第N集）
-project_scan_service.py — 制作部源定时自动扫描后台线程
-db.py                — SQLite ORM + 建表迁移 + 用户设置(key-value)
-utils.py             — 共享工具函数
-main_desktop.py      — 桌面版入口（托盘 + 全局热键 RegisterHotKey）
-```
-
-### 前端模块拆分
-
-```
-templates/index.html ── 骨架 HTML + 内联样式（1484 行）
-
-static/js/
-├── wb-shared.js         (77 行)   — 全局共享工具 + window.WB 命名空间（最先加载，含统一转义 escHtml）
-├── core.js              (1670 行) — Dashboard 渲染 / 数据看板 / 快捷键 / 剪辑提醒
-├── workflow.js          — 阶段导航、筛选与卡片下一步
-├── fm-review.js         — 本轮链接、批注分组与修改进度
-├── project.js           (263 行)  — 项目加载 / 月份 merge / 名称去重
-├── episode.js           (868 行)  — 分集详情 / 缺集扫描 / setProjectMonth
-├── fenji-core.js        (67 行)   — 公共分集工具 FenjiCore（分集解析/去重）
-├── fenji-assign.js      (1217 行) — 分集分配 / 人员模板 / Excel同步
-├── fenji-init.js        (55 行)   — 分集初始化
-├── deliverables.js      (550 行)  — 成片/修改预览面板
-├── deliver-batch.js     (212 行)  — 批量回传进度
-├── deliver-events.js    (352 行)  — 回传事件 + 完成弹窗
-├── preview.js           (121 行)  — 视频预览弹窗
-├── team.js              (477 行)  — 团队成员 + 设置 + NAS路径管理 + 快捷键录制
-├── qa.js                (993 行)  — 质检中心 + 批量质检
-├── tabs.js              (376 行)  — 月度报告 / 任务中心
-├── insights.js          (507 行)  — 数据洞察 / 交付日历 / 项目档案导出
-├── data-center.js       (485 行)  — 任务中心 / 数据看板强化
-├── wb-features.js       (245 行)  — 剪辑师视图 WB.editor / 离线只读 WB.offline
-├── wb-mobile.js         (1185 行) — 手机端专属界面（底部导航/卡片/全屏详情）
-├── command-palette.js   (182 行)  — 全局命令面板 / 搜索
-├── notifications.js     (164 行)  — 桌面通知
-├── nameplate.js         (180 行)  — 人名条识别插件 前端逻辑
-├── backup.js            (74 行)   — 数据备份前端
-├── thumbnail.js         (72 行)   — 视频缩略图
-└── app.js               (65 行)   — 应用初始化 + SSE + 定时任务
-```
-
-### 数据流向
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ 浏览器 (桌面版 WebView / 网页)                              │
-│  index.html → 14 个 JS 模块（core / project / episode / ...）│
-└────────────────────┬────────────────────────────────────────┘
-                     │ HTTP/JSON + SSE(实时推送)
-┌────────────────────▼────────────────────────────────────────┐
-│ Flask 后端 0.0.0.0:8089  (waitress WSGI 生产模式)          │
-│                                                             │
-│  app.py (1213行)                                            │
-│  ├── /api/projects            → ScanMixin.get_projects     │
-│  ├── /api/project_months      → SELECT project_month 专门接口│
-│  ├── /api/project/<n>/update_month  → 月份下拉框持久化       │
-│  ├── /api/project/<n>/episodes_status → 实时缺集扫描         │
-│  ├── /api/preview/<n>/<f>     → PreviewMixin 流式视频       │
-│  ├── /api/stats/dashboard     → 数据看板(剪辑师/部门/趋势)  │
-│  ├── /api/fenji/sync_from_excel → Excel分集同步到项目        │
-│  ├── /api/settings            → 用户设置持久化(key-value)   │
-│  └── 70+ 其他路由                                            │
-│                                                             │
-│  enhanced_routes.py  bulk_api.py  fenji.py  qa_engine.py    │
-│  main_desktop.py — 托盘 + 全局热键(RegisterHotKey)          │
-└────────────────────┬────────────────────────────────────────┘
-                     │
-┌────────────────────▼────────────────────────────────────────┐
-│ 存储层                                                       │
-│                                                             │
-│ 💾 SQLite (data/workbench.db)                               │
-│   projects / team_members / qa_runs / qa_results /         │
-│   sync_logs / delivery_logs / deliver_runs / app_settings   │
-│                                                             │
-│ 📁 NAS 磁盘                                                  │
-│   N:\ 制作部 (多部门)    O:\ 组内NAS (剪辑一组)               │
-│                                                             │
-│ 🧠 浏览器 localStorage + 后端 app_settings 双重持久化        │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 📂 项目结构
-
-```
-Drama-Workspace/
-│
-├── 🚀 main.py                     # 统一启动入口（自动打开浏览器）
-├── 🚀 main_desktop.py             # 桌面版入口（WebView + 托盘 + 全局热键）
-├── 🛠️ start.bat / start.vbs       # Windows 一键启动
-├── 🛠️ start_desktop.vbs           # 桌面版无黑窗启动
-├── 📦 requirements.txt            # Python 依赖清单
-├── 🔒 .gitignore                  # 排除 DB / 日志 / config.yaml / 临时脚本
-├── 📖 README.md                   # 项目文档（本文件）
-│
-├── 🐍 backend/                    # ═══════ Python 后端 ═══════
-│   ├── __init__.py                # 包初始化：导出 create_app / db
-│   ├── app.py                     # Flask 主入口 + 核心路由（1213 行）
-│   ├── fm_api.py / fm_review.py / fm_rounds.py / fm_store.py  # 审阅与记录
-│   ├── fm_reader.py / fm_scan.js    # 独立 WebView2 只读采集
-│   ├── fm_monitor.py / fm_files.py  # 修改文件检查和通知
-│   ├── enhanced_routes.py         # 扩展路由：团队/分集/Excel同步/质检/设置（1245 行）
-│   ├── features.py                # 融合路由：待办/洞察/交付日历/项目档案导出（1106 行）
-│   ├── bulk_api.py                # 批量操作/任务中心/月度报告/数据看板（406 行）
-│   ├── nameplate.py               # 人名条插件 Web 接入层（/api/nameplate/*）
-│   ├── scan.py ⭐ Mixin           # 项目扫描 + 按名称去重（427 行）
-│   ├── sync.py ⭐ Mixin           # robocopy + Shell.Application.CopyHere（637 行）
-│   ├── deliver.py ⭐ Mixin        # 成片/修改/交付 三场景回传 + 进度追踪（2022 行）
-│   ├── preview.py ⭐ Mixin        # 视频路径解析 + 跨盘 fallback（424 行）
-│   ├── sync_engine.py             # 兼容桥：组装各 Mixin + 缓存持久化
-│   ├── db.py                      # SQLite ORM + 建表 + 用户设置（916 行）
-│   ├── fenji.py                   # 分集分配逻辑
-│   ├── fenji_exporter.py          # Excel 模板导出 + 追加写入
-│   ├── windows_transfer.py        # Windows 原生回传进度与冲突保护
-│   ├── task_panel.py              # 桌面浮窗和悬停列表的共享绘制
-│   ├── task_status.py             # 工作台和浮窗共用的实时任务快照
-│   ├── notification_design.py     # 桌面气泡、堆叠布局与清响提示音
-│   ├── fenji_parser.py            # ⭐ 分集解析统一口径（三处共用）
-│   ├── qa_engine.py / qa_toolkits.py  # 视频质检引擎 + 质检工具（黑帧/花屏/PSNR）
-│   ├── detection.py               # OpenCV 黑帧/花屏/PSNR/SSIM（1256 行）
-│   ├── watcher.py                 # Watchdog 后台线程
-│   ├── local_project.py           # ⭐ 本地剪辑项目创建 + 素材拉取（只拉负责集，扁平到 01原素材）
-│   ├── project_scan_service.py    # ⭐ 制作部源定时自动扫描后台线程
-│   ├── episode_number.py          # ⭐ 集号识别单源模块（deliver/preview 共用）
-│   ├── commission.py              # 提成工具接入层（launch/月度/个人卡片路由）
-│   ├── commission_service.py      # 绩效/提成纯函数计算（读 plugins/commission/config.json）
-│   ├── schedule_api.py            # 剪辑师视图 / 离线缓存接口
-│   ├── version.py                 # ⭐ 统一版本号来源（VERSION / APP_TITLE）
-│   ├── config.py                  # (废弃) 旧 JSON 配置模块，已由 config.yaml 取代
-│   ├── config.example.yaml        # 📋 配置模板（公开，不含真实路径）
-│   ├── config.yaml                # ⚠️ 唯一配置源（已加入 .gitignore，含 NAS/服务/质检路径）
-│   ├── output_dir_util.py         # ⭐ 成片/交付目录名统一解析（唯一来源）
-│   ├── utils.py                   # 共享工具函数
-│   └── report_template.py         # 质检报告 HTML 模板
-│
-├── 🖥️ templates/
-│   └── index.html                 # 单页应用骨架（1484 行 · 样式内联）
-│
-├── 🧩 static/js/                  # ═══════ 前端模块化 ═══════
-│   ├── wb-shared.js               # 全局共享工具 + window.WB 命名空间（最先加载，统一转义）
-│   ├── core.js                    # Dashboard / 数据看板 / 快捷键 / 剪辑提醒
-│   ├── workflow.js                # 看板阶段导航与操作
-│   ├── fm-review.js               # 本轮批注、修改进度、复审
-│   ├── project.js                 # 项目加载 / 名称去重 / localStorage merge
-│   ├── episode.js                 # 缺集扫描 / setProjectMonth 下拉框
-│   ├── fenji-core.js              # 公共分集工具 FenjiCore（解析/去重）
-│   ├── fenji-assign.js            # Chips 可视化分配 / 人员模板 / Excel同步
-│   ├── fenji-init.js              # 分集初始化
-│   ├── deliverables.js            # 成片/修改预览
-│   ├── deliver-batch.js           # 批量回传进度
-│   ├── deliver-events.js          # 回传事件 / 完成弹窗
-│   ├── preview.js                 # 视频预览弹窗
-│   ├── team.js                    # 团队成员 / 设置 / NAS路径 / 快捷键录制
-│   ├── qa.js                      # 质检中心 / 批量质检
-│   ├── tabs.js                    # 月度报告 / 任务中心
-│   ├── insights.js                # 数据洞察 / 交付日历 / 项目档案导出
-│   ├── data-center.js             # 任务中心 / 数据看板强化
-│   ├── nameplate.js               # 人名条识别插件 前端逻辑
-│   ├── live-progress.js           # 跨页面实时进度条
-│   ├── wb-features.js             # 剪辑师视图 / 离线缓存
-│   ├── wb-mobile.js               # 手机端专属界面（底部导航/卡片/全屏详情）
-│   ├── command-palette.js         # 全局命令面板 / 搜索
-│   ├── notifications.js           # 桌面通知
-│   ├── backup.js / thumbnail.js   # 数据备份 / 视频缩略图
-│   └── app.js                     # 应用初始化 + SSE + 定时任务
-│
-├── 🧩 plugins/                    # ═══════ 扩展插件 ═══════
-│   ├── nameplate/                 # 人名条识别工具（独立脚本，功能完整保留）
-│   │   ├── script_parser.py       # docx 剧本解析核心（GUI + CLI）
-│   │   ├── make_icon.py / icon.ico
-│   │   ├── start_tool.bat         # 独立启动（双击运行 GUI）
-│   │   └── examples/              # 示例剧本
-│   ├── commission/                # 提成/绩效独立桌面工具（tkinter GUI）
-│   │   ├── ai_commission_gui.py   # 主 GUI（Excel 导出 + 仪表盘 HTML）
-│   │   ├── src/                   # 计算核心（generate_commission.py 等）
-│   │   ├── config.json            # ⚠️ 角色/提成规则唯一配置源（主应用亦读取）
-│   │   └── 启动工具.vbs           # 独立启动
-│   └── dramatool/                 # 拆集重命名工具（独立 GUI）
-│
-├── 📱 mobile-app/                 # ═══════ 安卓手机端（WebView 壳）═══════
-│   └── WorkbenchMobile/          # Android Studio 项目（APK 源码）
-│
-└── 💾 data/                       # ═══════ 运行时数据（自动生成）═══════
-    ├── workbench.db               # SQLite 数据库
-    ├── output_dirs_cache.json     # 上映单集版目录缓存（持久化）
-    ├── fenji_templates/           # 分集导出模板
-    ├── fenji_targets/             # 分集累积目标文件
-    ├── backups/                   # 数据库备份
-    └── thumbs/                    # 视频缩略图缓存
-```
-
----
-
-## 🚀 快速开始
-
-### 环境要求
-
-| 项目 | 要求 |
-|:---|:---|
-| 🪟 操作系统 | Windows 10 / 11（依赖 `robocopy` + `Shell.Application`） |
-| 🐍 Python | ≥ 3.8（推荐 3.10+） |
-| 🌐 浏览器 | Chrome / Edge（视频预览需 HTML5 支持） |
-| 🔌 网络 | 可访问 NAS 路径（N: 盘 / O: 盘） |
-
-### 三步启动
-
-```bash
-# ① 克隆仓库
+```powershell
+$env:PYTHONUTF8 = '1'
 git clone https://github.com/vhdaqd0410/Drama-Workspace.git
-cd Drama-Workspace
-
-# ② 安装依赖
-python -m venv venv
-.\venv\Scripts\activate
-pip install -r requirements.txt
+Set-Location .\Drama-Workspace
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-```yaml
-# ③ 拷贝配置并修改（关键！）
-# 复制 backend/config.example.yaml → backend/config.yaml
-# 修改 nas.production_roots / nas.group_root 为你的实际 NAS 路径
-# 可配置 PotPlayer 路径: players.potplayer_path
+### 2. 准备本机示例
+
+这段命令保留已有配置。示例只使用仓库内的 `data/demo/` 目录，初始关闭成片监听。首次体验无需连接生产 NAS。
+
+```powershell
+if (-not (Test-Path -LiteralPath .\backend\config.yaml)) {
+    Copy-Item -LiteralPath .\backend\config.example.yaml -Destination .\backend\config.yaml
+}
+if (-not (Test-Path -LiteralPath .\plugins\commission\config.json)) {
+    Copy-Item -LiteralPath .\plugins\commission\config.example.json -Destination .\plugins\commission\config.json
+}
+New-Item -ItemType Directory -Force -Path .\data\demo\production, .\data\demo\team, .\data\demo\templates\000交付, .\data\demo\templates\二部_交片 | Out-Null
 ```
 
-```bash
-# ④ 启动（任选一种）
-start.bat            # ⭐ 推荐：双击即可，自动打开浏览器
-python main.py       # 命令行
-start.vbs            # 后台静默启动（无 CMD 窗口）
+### 3. 启动并扫描示例项目
+
+下面的第一行创建一个空的示例项目。启动后在看板点 **扫描 NAS**，确认能看到「示例短剧」。扫描会读取示例配置指定的本地制作部目录。
+
+```powershell
+New-Item -ItemType Directory -Path .\data\demo\production\0001-10001-示例短剧 -Force | Out-Null
+.\.venv\Scripts\python.exe main_desktop.py
 ```
 
-### 启动成功
+桌面版使用本机端口 `8089`。关闭窗口后程序可能继续驻留托盘，彻底退出请用托盘菜单。只需要浏览器时，在桌面实例退出后从同一目录运行 `.\.venv\Scripts\python.exe main.py`，打开 [本机看板](http://127.0.0.1:8089/)。桌面浮窗、原生复制进度等功能依赖 Windows 桌面环境。
 
-```
-============================================================
-  🎬 视频工作台 v3.4.0
-  📦 统一集成: 项目管理 + NAS同步 + 分集 + 质检 + 数据看板 + 移动端
-============================================================
-  🌐 访问地址: http://127.0.0.1:8089/
-  💾 数据库:   data/workbench.db
-  📝 配置文件: backend/config.yaml
-============================================================
+### 接入团队目录
+
+先用专门的测试目录走一遍流程。确认读写权限和目标位置后，参照[配置模板](backend/config.example.yaml)，只修改本机 `backend/config.yaml` 中对应的路径。建议使用绝对路径，制作部和组内目录分开存放。
+
+| 配置项 | 用途 |
+| --- | --- |
+| `nas.production_roots` | 制作部项目根目录列表，用于发现项目、读取素材和定位回传目标 |
+| `nas.production_labels` | 路径与部门名称的对应关系，路径须与上一项一致 |
+| `nas.group_root` | 组内工作目录，保存同步后的素材、初版、修改和交付版本 |
+| `nas.unc_map` | 按需设置盘符和共享路径的映射，如 `'N:': '\\server\production'` |
+| `output_dir_name` | 项目内的初版成片目录名 |
+| `delivery_templates` | 各部门的交付模板源目录。按顺序匹配部门关键词，空部门列表为通用模板 |
+| `fenmiaozhen` | 分秒帧项目列表的部门排除词和进行中状态。默认二部走独立交付流程 |
+| `watcher.enabled` | 启用目录监听前，先核对本机的自动回传设置和目标目录 |
+
+**刷新** 读取已登记项目的最新状态。**扫描 NAS** 会枚举配置里的制作部目录，用来发现新增项目。需要复制素材到组内目录时，单独点项目卡上的 **同步素材**。
+
+## 分集与交审
+
+项目看板上方按阶段筛选，五张统计卡也可以点。卡片左侧是当前状态，操作栏提示下一步。项目在审核和修改之间往返时，每轮各用一条审阅链接、一个修改目录。
+
+| 当前阶段 | 组长的操作 | 工作台核对什么 |
+| --- | --- | --- |
+| 分集 | 选项目、剪辑范围和人员，分配后点 **同步到工作台** | 提示空缺和重复，预览、复制和表格都按每个人最早负责的集号排序 |
+| 剪辑 | 在项目卡上检查输出和缺集 | 绿色集号已输出，红色集号待补。展开后可查负责人 |
+| 待送审 | 上传初版，点 **已上传，送审** 或把状态改为 **审核中** | 记录初次送审，弹出本轮审阅链接窗口 |
+| 审核 | 粘贴发给制作部的整段分享文案 | 识别短链和完整审阅链接，有多条时由组长选择 |
+| 修改 | 选 **修改中**，点 **刷新批注** | 创建本轮目录，按未处理批注的集号去重，并按最新分集匹配剪辑师 |
+| 复审 | 收齐后重新上传，粘贴新一轮链接 | 旧轮次的文件和链接不会抵扣本轮任务。审核通过后由组长确认进入待交付 |
+
+### 一个人负责多段集数
+
+在左侧选人，右侧点集号，按住 **Shift** 可以连续选择。点到别人的集号会直接转交，原负责人随即解除占用。误操作可以撤销，确认分配后再同步。
+
+![四人分配 40 集的示例，林乔负责第 1 到 3 集和第 38 到 40 集](docs/images/assignment.png)
+
+只剪前一部分时，选择 **前 30 集**、**前 40 集** 或自填上限。例如一部 80 集的剧只剪前 35 集，网格、输出进度、质检和回传按 1–35 集核对，原剧总集数仍为 80。范围也会影响组长的部数提成。
+
+### 从批注找到还要催的集数
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.png">
+  <img src="docs/images/review-light.png" width="540" alt="第 1 轮修改已收齐 10 集，共 13 集，林乔缺 05，陈雨缺 32 和 89">
+</picture>
+
+图中 13 集有未完成批注，已经收到 10 集。点 **只复制缺件** 会先复查文件夹，只列出林乔的 05 集和陈雨的 32、89 集。点 **复制名单** 可得到本轮全部分工。
+
+- 点击 **刷新批注** 才会读取分秒帧审阅页。当前支持可直接查看的 `mdl.ink` 和 `app.mediatrack.cn/reviews/` 分享。受密码保护、失效或读取不完整时会提示。钉钉文档的意见由组长另行核对。
+- **检查文件夹** 只核对本轮目录。启用自动检查后，修改中且已绑定目录的项目约每 30 秒检查一次。正在导出、重复或集号不明的文件不会替代缺件。
+- 当天可以依次建立 `1226修改`、`1226二次修改`、`1226三次修改`。升级前已在修改中的项目，先手动选择正确的目录。
+- 收齐后每轮提醒一次。**收齐表示文件已交回，内容是否通过仍由制作部确认。** 工作台不会自动上传、发送消息或更改线上批注。
+
+更多细节见[逐轮审核说明](docs/fm-review.md)。
+
+## 质检与回传
+
+1. **待交付** 按部门模板准备版本，打开交付预览。缺集提示可直接定位集号和剪辑师。
+2. **质检** 确认实际目录和参与检测的版本。报告列出异常集数及原因，支持修复后重检。质检退回与制作部批注分开处理。
+3. **待回传** 核对报告、项目和目标目录。手动回传会显示进度，完成复制和校验后再显示 100%。遇到同名文件内容不一致会保留原件，处理冲突后可以重试。
+
+**空的同义字幕目录不会重复报缺。** 同一交付目录已有 `4.字幕文件` 存放实际 `.srt` 文件时，额外的空 `SRT` 目录不重复计缺。只有一个空字幕目录仍会提示缺件。两个目录都有文件或属于不同语种时，仍分别核对。**无音乐有字幕** 属于视频版本。
+
+<details>
+<summary>查看示例 · 70 集项目中有 59 集字幕，缺少第 36 到 46 集</summary>
+
+![交付预览里显示六个检查项，字幕文件缺十一集](docs/images/delivery.png)
+
+</details>
+
+桌面版可在顶部任务条、任务中心和浮窗查看进度。浮窗异常时，右键托盘图标选择 **重置桌面浮窗**。只想调整通知、提示音或动效，可在设置中搜索相应关键词。
+
+## 月度结算
+
+- **项目按业务月份归属。** 初版送审日期用于交期判断。个人卡片按分集汇总，并单列自定义项目的补录集数。点姓名查看具体项目和集号。
+- **导出个人集数** 默认排除仍在剪辑中的项目，可单独勾选或恢复。名单按卡前、卡后分组，勾选组长时置顶。支持复制文本、Excel 和 PNG，桌面版保存图片时默认同时复制到剪贴板。排除项只影响本次导出。
+- **半提成** 按选定的剪辑范围计算。例如组长整剧每部 100 元时，前段项目按 50 元计算，最终提成表会标注范围。实际金额由本机规则决定。
+- **作废项目** 在项目详情中操作。项目和分工退出有效统计，保留历史记录与磁盘文件，之后可在设置中恢复。
+
+## 数据与更新
+
+**更新前先做一次手动备份。** 打开 **设置 → 数据备份 → 打开备份/恢复 → 立即备份**。在备份列表找到新快照，点 **恢复演练** 查看项目数。演练先保护当前库，再把验证过的副本放到 `data/backups/recovery/`，不会切换运行库或覆盖配置。
+
+| 需要保留的内容 | 存放位置与注意事项 |
+| --- | --- |
+| 项目、分集、交付和质检记录 | 运行库为 `data/workbench.db`，采用 SQLite WAL 模式。运行时请用内置备份，单独复制主库文件可能遗漏最近的写入 |
+| 快照和配套配置 | `data/backups/` 下的新版 `.db` 与同名 `.extra/` 目录要一起保存。每日自动快照保留最近 7 份，手动快照单独保留 |
+| 本机设置和业务文件 | 保留 `backend/config.yaml`、整个 `data/` 和提成插件的本机配置、数据与导出目录。迁移时另存自定义模板、提示音和外部文件 |
+| 素材、成片与交付版本 | 位于配置指定的项目目录。数据库快照不包含视频文件，需另行备份 |
+
+升级时先等同步、质检、回传及导出结束，从托盘退出。保存一份旧程序和本机数据，在独立目录验证新版本，再按变更清单更新代码与依赖。重启后核对项目数、分集、设置和月报。已有安装无需重新复制示例配置。
+
+示例默认只监听 `127.0.0.1`。首次运行会在本机配置中生成 `web.api_secret`。数据库、快照、审阅链接、人员名单和实际配置都应留在私有存储中。提交问题时可附脱敏后的操作步骤、版本和日志片段。
+
+## 开发与测试
+
+另建一个开发副本，按[快速开始](#快速开始)的前两步安装依赖并准备本地目录。仅在这个副本创建 `.drama-dev` 标记。该标记会阻止正式桌面和服务入口启动，测试使用临时目录和模拟数据。前端用例使用 Node.js，直接运行脚本即可。
+
+```powershell
+New-Item -ItemType File -Path .drama-dev -Force | Out-Null
+$env:PYTHONUTF8 = '1'
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -X utf8 -m pytest tests -q
+.\.venv\Scripts\python.exe -X utf8 -m pytest plugins\commission\tests -q
+Get-ChildItem -LiteralPath .\tests -Filter '*_checks.js' | ForEach-Object {
+    node $_.FullName
+    if ($LASTEXITCODE -ne 0) { throw $_.Name }
+}
 ```
 
-浏览器自动打开 **http://localhost:8089** 🎉
+主程序和提成插件分开运行测试。修改交付规则时，重点检查整剧、前 N 集、空目录、重名冲突、复制中断和重试。涉及生产环境的回传需另行验证，自动化测试不会向真实 NAS 写入。
+
+### 项目结构
+
+| 关注点 | 入口 |
+| --- | --- |
+| 桌面、托盘和浮窗 | [main_desktop.py](main_desktop.py) · [异常恢复](backend/desktop_recovery.py) |
+| 本机服务与数据 | [main.py](main.py) · [Flask 应用](backend/app.py) · [SQLite](backend/db.py) · [快照](backend/backup_service.py) |
+| 看板与交互 | [页面与样式](templates/index.html) · [原生 JavaScript](static/js/) · [统计口径](backend/features.py) |
+| 项目与分集 | [扫描](backend/scan.py) · [素材同步](backend/sync.py) · [分集](backend/fenji.py) · [集号识别](backend/episode_number.py) |
+| 分秒帧 | [审阅轮次](backend/fm_rounds.py) · [读取批注](backend/fm_reader.py) · [文件核对](backend/fm_files.py) |
+| 交付 | [目录规则](backend/output_dir_util.py) · [预览](backend/preview.py) · [质检](backend/qa_engine.py) · [回传](backend/deliver.py) |
+| 结算 | [个人集数导出](backend/person_export.py) · [提成服务](backend/commission_service.py) · [提成插件](plugins/commission/) |
+| 回归测试 | [主程序与前端](tests/) · [提成插件](plugins/commission/tests/) |
+
+### 路线图与维护
+
+当前版本为 [v3.4.0](backend/version.py)。[路线图](ROADMAP.md)记录历次规划。当前业务规则和接口见 [CONTEXT.md](CONTEXT.md)，开发隔离和更新检查见 [AGENTS.md](AGENTS.md)。修改统计口径时同步更新说明和回归用例。改动前端脚本时记得更新页面对应的资源版本号。
 
 ---
 
-## 🧩 界面预览
-
-### 主页 Dashboard
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│ 📁总项目 │ 📅本月项目 │ ✅本月已完成 │ 🎬制作中 │                   │
-├──────────────────────────────────────────────────────────────────┤
-│ 🔎 搜索  │ 🏢 部门  │ 🏷️ 月份  │ 📋 状态  │ ↕️ 排序: 状态 ▼   │
-├──────────────────────────────────────────────────────────────────┤
-│ ┌─ 概览图：部门项目分布(本月) ─┐ ┌─ 工作流状态分布(本月) ──────┐ │
-│ └────────────────────────────┘ └────────────────────────────┘ │
-│                                                                  │
-│ ▼ 组内NAS                                                        │
-│ ┌──────────────────────────────┐  ┌──────────────────────────────┐│
-│ │ 🍭 与他的痛觉绑定             │  │ 👥 萌宝练气三万层            ││
-│ │ [🎬剪辑中] 📅2026-08 [AI二部] │  │ [🔍审核中] 📅2026-08 [AI一部]││
-│ │ ▓▓▓▓▓▓░░ 已输出 35/70        │  │ (审核中/修改中不显示进度)    ││
-│ │ ⚠️ 缺第 3、5、8-12 集        │  │                              ││
-│ │ [🔄] [📑分集] [📁看成片]  │  │ [🔄] [📑分集] [📁看成片]  ││
-│ └──────────────────────────────┘  └──────────────────────────────┘│
-└──────────────────────────────────────────────────────────────────┘
-```
-
-### 全局搜索框（快捷键唤起）
-
-```
-┌──────────────────────────────────────────────────────┐
-│ 🔍 [搜索项目名称、月份、拼音首字母...]      Ctrl+Space│
-│ ──────────────────────────────────────────────────── │
-│  (模糊搜索结果，点击定位到项目卡片 + 高亮动画)        │
-│  ↑↓ 选择 · Enter 打开 · Esc 关闭                     │
-└──────────────────────────────────────────────────────┘
-```
-
-### 数据看板（月度报告 Tab）
-
-```
-┌─ 👥 剪辑师工作量(本月) ──┐ ┌─ 🏢 部门项目统计 ──────┐
-│ 金文龙 ▓▓▓▓▓▓ 108集 17项目│ │ AI二部 ▓▓▓▓▓▓ 8项目 5完成│
-│ 袁绍杰 ▓▓▓▓▓▓ 106集 17项目│ │ AI一部 ▓▓▓▓░░ 7项目 3完成│
-│ ...                       │ │ ...                    │
-└───────────────────────────┘ └────────────────────────┘
-┌─ 📈 产能趋势(近6月) ─────────────────────────────────┐
-│ ▓▓▓ 立项  ▓▓▓ 完成  ▓▓▓ 交付                        │
-└─────────────────────────────────────────────────────┘
-```
-
-### 系统原生复制进度
-
-点击批量回传 → 自动弹出 **Windows 系统资源管理器进度对话框**（`Shell.Application.CopyHere`），用户可见且可中断。批量操作共用一个合并后的 CopyHere 窗口。回传完成后弹出"打开回传目录 / 复制路径"窗口。
-
----
-
-## 🔌 API 接口
-
-后端已注册 **38+ 个** JSON 路由。关键路由：
-
-### 📁 项目管理
-
-| 方法 | 路径 | 说明 |
-|:---:|:---|:---|
-| `GET` | `/api/projects` | 分 section 的完整项目列表（名称去重） |
-| `GET` | `/api/projects?board=1` | 首页紧凑列表与本轮摘要 |
-| `POST` | `/api/fm-review/parse` | 解析审阅分享文字 |
-| `GET/POST` | `/api/project/<name>/fm-review` | 逐轮审阅、目录和核对，详见 [审核说明](docs/fm-review.md) |
-| `GET` | `/api/project_months` | **专门接口** — 返回 `{项目名: 'YYYY-MM'}` 月份映射（绕开 scan.py dict 缺失） |
-| `POST` | `/api/project/<name>/update_month` | **设置月份**（传空字符串=清空不统计） |
-| `POST` | `/api/scan` | 重新扫描磁盘 |
-| `GET` | `/api/projects/light` | 轻量列表（分集 Tab 下拉） |
-| `GET` | `/api/project/<name>` | 单个项目详情 |
-| `GET` | `/api/project/<name>/episodes_status` | 实时扫描缺集 |
-| `POST` | `/api/project/<name>/custom_status` | 更新项目状态 |
-| `POST` | `/api/project/<name>/open_folder` | 用资源管理器打开 |
-| `POST` | `/api/project/<name>/check_on_group` | 检查是否已在组盘 |
-| `POST` | `/api/project/<name>/detect_total_episodes` | 自动推断总集数（扫素材文件夹，组内/制作部双路径） |
-| `POST` | `/api/project/<name>/set_episodes` | 更新 current/total_episodes（供 CEP 插件等外部工具调用） |
-| `POST` | `/api/project/<name>/create_local_project` | 异步创建本地剪辑项目 + 拉取我负责集素材 |
-| `GET` | `/api/project/<name>/local_project_progress` | 查询本地剪辑项目创建进度 |
-
-### 📑 分集
-
-| 方法 | 路径 | 说明 |
-|:---:|:---|:---|
-| `GET` | `/api/project/<name>/episodes_plan` | 分集计划 |
-| `POST` | `/api/bulk/import_episodes` | 批量导入 |
-| `GET` | `/api/fenji/suggest` | AI 分集建议 |
-| `POST` | `/api/export_fenji` | 导出 Excel 模板 |
-| `POST` | `/api/fenji/sync_from_excel` | **解析分集 Excel 同步到项目（工作量统计）** |
-| `GET` | `/api/fenji/person_templates` | 人员模板列表 |
-| `POST` | `/api/fenji/person_templates` | 保存人员模板 |
-| `DELETE` | `/api/fenji/person_templates` | 删除人员模板 |
-| `GET` | `/api/fenji/templates` | 导出模板列表 |
-| `POST` | `/api/fenji/upload_template` | 上传导出模板 |
-| `GET` | `/api/fenji/targets` | 累积目标文件列表 |
-| `POST` | `/api/fenji/upload_target` | 上传目标文件 |
-
-### 📦 同步 & 交付
-
-| 方法 | 路径 | 说明 |
-|:---:|:---|:---|
-| `POST` | `/api/sync/<name>` | robocopy 同步素材 |
-| `GET` | `/api/sync/<name>/status` | 查询进度 |
-| `POST` | `/api/deliver/<name>` | 单文件交付 |
-| `POST` | `/api/deliver_batch/<name>` | **批量回传（Shell.Application 系统进度对话框）** |
-| `POST` | `/api/deliver_folder/<name>` | 文件夹/整目录回传 |
-| `GET` | `/api/project/<name>/deliver_dst` | 获取回传目标目录（完成弹窗用） |
-
-### 📊 数据看板 & 设置
-
-| 方法 | 路径 | 说明 |
-|:---:|:---|:---|
-| `GET` | `/api/stats/dashboard` | **数据看板（剪辑师工作量/部门/趋势）** |
-| `GET` | `/api/report/monthly` | 月度报告 |
-| `GET` | `/api/report/monthly/export` | 月度报告 Excel 导出 |
-| `GET` | `/api/activity_log` | 活动日志 |
-| `GET` | `/api/settings` | 用户设置（key-value） |
-| `PUT` | `/api/settings` | 保存用户设置 |
-| `GET` | `/api/config/paths` | NAS 路径配置 |
-| `POST` | `/api/config/paths` | 新增/更新 NAS 路径 |
-| `DELETE` | `/api/config/paths` | 删除 NAS 路径 |
-| `POST` | `/api/config/path_check` | **NAS 路径可访问性检测** |
-
-### 🔍 质检
-
-| 方法 | 路径 | 说明 |
-|:---:|:---|:---|
-| `POST` | `/api/project/<name>/qa_start` | 启动质检（自动设质检中） |
-| `GET` | `/api/project/<name>/qa_status` | 质检进度 |
-| `GET` | `/api/project/<name>/qa_report` | HTML 报告 |
-| `GET` | `/api/qa/summary` | **质检统计概览** |
-| `POST` | `/api/qa/batch_start` | **批量启动质检** |
-| `GET` | `/api/qa/batch_report` | **批量质检汇总报告** |
-
----
-
-## 🗄️ 数据库
-
-默认：`data/workbench.db`（SQLite，WAL 模式）
-
-```sql
-projects          -- 项目（name, group_path, production_path, custom_status,
-                  --          delivery_status, total_episodes, episode_plan, project_month, ...）
-team_members      -- 成员（name, role, title, department, skills）
-qa_runs           -- 质检批次（project_name, status, total, passed, failed, ...）
-qa_results        -- 质检明细（qa_run_id, video_name, version, status, ...）
-sync_logs         -- 同步日志
-delivery_logs     -- 交付记录
-deliver_runs      -- 交付批次（src, dst, total_files, status, ...）
-app_settings      -- 用户设置（key-value：模板选择/目标路径/快捷键/人员模板等）
-```
-
-**`project_month` 字段说明**：`TEXT` 类型，格式 `YYYY-MM`。为空或 NULL 表示该项目不参与月份统计。空壳项目（无状态 + 未交付 + 0 集）即使有月份也被前端 UI 过滤掉。
-
----
-
-## ⌨️ 快捷键
-
-三组快捷键都可在**设置界面**录制自定义（点"🎹 录制"后按任意组合键，如 Ctrl+Alt+Z、Alt+1、Ctrl+Shift+F5）。
-
-| 快捷键 | 作用 | 默认 |
-|:---|:---|:---|
-| 🌐 全局搜索项目 | **系统级热键**，软件在后台/任意程序都可唤起搜索框 | Ctrl+Alt+S |
-| 📄 页面内搜索 | 软件窗口内弹出搜索框 | Ctrl+Space |
-| 🪟 全局唤醒窗口 | **系统级热键**，从托盘/后台唤回窗口 | Ctrl+Shift+B |
-
-**说明**：
-- 全局搜索/唤醒用 Windows `RegisterHotKey` 注册，**任意程序下可用**
-- 全局搜索按下列**唤起窗口 + 弹出搜索框**（通过 SSE 通知前端）
-- 页面内搜索支持模糊匹配（子串 + 子序列）
-- 搜索点击结果 → 定位到项目卡片 + 高亮动画
-- ⚠️ 全局热键修改后需**重启软件**生效
-
----
-
-## 🧪 开发指南
-
-### 调试模式启动后端
-
-```bash
-cd backend
-python -c "from app import create_app; create_app().run(debug=True, port=8089)"
-```
-
-### 新增路由
-
-```python
-# 在 backend/app.py 或 enhanced_routes.py 中
-from app import db
-from scan import ScanMixin
-
-@app.route('/api/my_feature')
-def my_feature():
-    projects = db.get_all_projects()
-    return jsonify(ok=True, data=projects)
-```
-
-### 新增前端 JS 模块
-
-在 `static/js/` 下新建文件，在 `templates/index.html` 底部 `<script>` 引入（顺序依赖注意）。已暴露的全局变量：
-
-| 变量 | 类型 | 来源 |
-|------|------|------|
-| `projects` | `Array` | project.js — 去重后的 flat 列表 |
-| `allSections` | `Array` | project.js — 分 section 原始数据 |
-| `allProjects` | `Object` | project.js — `{production, group_all, group_completed}` |
-| `api()` | `Function` | 全局 — fetch 封装，统一鉴权 |
-| `toast()` | `Function` | 全局 — 轻提示 |
-| `renderDashboard()` | `Function` | core.js — 重绘卡片 |
-| `loadProjects()` | `Function` | project.js — 重新拉取 |
-
-### 扩展 NAS 路径
-
-**推荐方式**：在**设置界面 → NAS路径**直接管理（组内/制作部路径列表、添加/删除/可访问性检测），自动写回 `config.yaml` 并重载。
-
-**手动方式**：修改 `backend/config.yaml` → `nas.production_roots` / `nas.group_root`，然后在 `scan.py` 扫描逻辑中处理新目录层级。
-
----
-
-## 🐛 常见问题
-
-<details>
-<summary><b>启动后页面空白？</b></summary>
-
-检查 `backend/config.yaml` 里的 `nas.production_roots` 和 `nas.group_root` 是否存在且可访问。脚本只显示路径可达的项目。
-</details>
-
-<details>
-<summary><b>视频预览"无法加载"？</b></summary>
-
-后端 `get_file_path_for_preview()` 已合并 `source`/`auto`/`editing` 三种模式的处理。常见原因：
-1. 成片目录还没输出视频 → 先手动点卡片上的 🔄 刷新
-2. N/O 盘网络断开 → 检查 UNC 路径可达性
-3. 前端 mode 值不匹配 → 剪辑中项目默认用 `editing` 模式
-</details>
-
-<details>
-<summary><b>项目月份刷新后丢失？</b></summary>
-
-已通过三重保障解决：
-1. 后端 `/api/project_months` 专门接口直接 SELECT
-2. 浏览器 localStorage `wb_project_months` 缓存
-3. 前端内存 merge 时跳过 scan.py dict 缺失问题
-
-如果还是丢失，在浏览器控制台跑 `localStorage.removeItem('wb_project_months')` 然后强刷。
-</details>
-
-<details>
-<summary><b>批量回传进度在哪里？</b></summary>
-
-点击"批量回传"后会弹出 **Windows 系统资源管理器进度对话框**（蓝色复制进度条）。这是 `Shell.Application.CopyHere` 的原生效果。后端会**轮询目标目录实时更新进度**，前端进度条显示真实百分比。回传完成后弹出"打开回传目录 / 复制路径"窗口。
-</details>
-
-<details>
-<summary><b>剪辑师工作量统计不准确？</b></summary>
-
-工作量基于项目的 `episode_plan`（分集 plan）。如果之前已完成的项目在软件里没设分集，会导致统计不准。解决：
-1. 到**分集管理 → 📥 从Excel同步**上传分集表格
-2. 系统自动解析并同步到项目，工作量即更新
-</details>
-
-<details>
-<summary><b>全局搜索/唤醒快捷键不生效？</b></summary>
-
-1. 全局热键在**软件启动时注册**，修改后需**重启软件**
-2. 如果注册失败（被其他程序占用），启动日志会提示，可换一个组合
-3. 页面内搜索快捷键修改后**立即生效**（F5 刷新页面）
-</details>
-
-<details>
-<summary><b>剪辑完成不提醒？</b></summary>
-
-系统每3分钟自动扫描"剪辑中"项目，达到设定集数（`当前集数 ≥ 总集数`）才提醒。如果项目没设总集数（`total_episodes` 为0），不会触发提醒。请先在分集管理中设置总集数。
-</details>
-
-<details>
-<summary><b>数据库越来越大？</b></summary>
-
-日志自动轮转（10MB × 5 份）。SQLite 的 WAL 文件（`workbench.db-wal`）正常关闭后会自动合并。
-</details>
-
-<details>
-<summary><b>重置为干净状态？</b></summary>
-
-```bash
-del data\workbench.db data\workbench.db-shm data\workbench.db-wal
-python main.py    # 重启后自动重建表结构
-```
-</details>
-
----
-
-## 📜 依赖 & 日志
-
-### Python 依赖
-
-| 包 | 版本 | 用途 |
-|:---|:---|:---|
-| flask | ≥ 2.0 | Web 框架 |
-| waitress | ≥ 2.1 | WSGI 生产服务器（无则回退 Flask app.run） |
-| watchdog | ≥ 3.0 | Watchdog 目录监听 |
-| PyYAML | ≥ 6.0 | config.yaml 加载 |
-| openpyxl | ≥ 3.0 | Excel 模板导出 |
-| numpy | ≥ 1.20 | 数值计算（PSNR/SSIM） |
-| opencv-python | ≥ 4.5 | 视频质检（黑帧/花屏检测） |
-| Pillow | ≥ 8.0 | 图像处理 |
-
-Python 3.10+ 标准库：`subprocess`（robocopy）· `sqlite3` · `threading`（watcher）· `pathlib` · `shutil`（Shell.Application 通过 wscript 调用）
-
-### 第三方组件致谢
-
-<div align="center">
-
-[![Flask](https://img.shields.io/badge/Flask-000000?style=flat&logo=flask)](https://flask.palletsprojects.com/)
-[![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=flat&logo=opencv)](https://opencv.org/)
-[![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat&logo=sqlite)](https://www.sqlite.org/)
-
-</div>
-
----
-
-## 🗺️ 路线图
-
-- [x] **v2.0** — 全流程状态机 + 分集面板 + 视频质检 + Watchdog
-- [x] **v2.1** — 项目月份统计 + 下拉框选择 + Shell.Application 系统原生复制 + 批量回传共用进度窗口 + 按名称去重统计 + 成片/修改/交付三场景一键打开资源管理器
-- [x] **v2.2** — 性能优化（目录缓存持久化、日志治理、Watchdog 启用）+ 交付完整性检测
-- [x] **v2.3** — 异常监控 + 质检工作流自动流转 + 质检统计 + 批量质检
-- [x] **v2.4** — 分集管理持久化（模板/目标文件/历史记录）+ 人员模板 + 快捷键录制自定义
-- [x] **v2.5** — 全局搜索/唤醒系统热键（RegisterHotKey）+ 搜索定位卡片动画 + 回传进度与完成反馈
-- [x] **v2.6** — 工作量/数据看板 + Excel 分集同步 + 剪辑完成自动提醒 + NAS 路径自定义
-- [x] **v2.7** — 移动端适配 + 离线只读缓存 + 剪辑师个人视图
-- [x] **v2.8** — 任务中心/待办重构（看板 + 拖拽 + 截止日期/负责人）
-- [x] **v2.9** — 提成/绩效全链路（分集→绩效→提成）+ 个人工作量卡片 + 组长组奖
-- [x] **v3.0** — 统一统计口径（三统计端点）+ 统一分集解析器 + 前端 XSS 收尾 + 统一转义
-- [x] **v3.1** — 待办弹窗交互优化 + 交付日历增强（延迟预警/按时交付率）+ 统一编码（GBK/UTF-8）
-- [x] **v3.2** — 手机端/离线缓存/剪辑师视图 + 统一目录解析 + 数据看板增强 + 线程安全加固
-- [x] **v3.3** — 桌面端性能与UI + 移动端推送/UI/性能优化 + 日志治理 + 运行健壮性修复
-- [x] **v3.4** — 本地剪辑项目一键创建（只拉负责集素材）+ 制作部自动扫描 + 递归扫描项目识别修复 + 集号识别单源化
-
-### 下一步（规划）
-- [ ] 拆分巨型文件（deliver.py 2022 行 / app.py / enhanced_routes.py / core.js）
-- [ ] 前端引入轻量构建（Vite/esbuild）收敛全局变量 + 内联事件收尾
-- [ ] 提成 GUI 算法与主应用单源化
-- [ ] Premiere Pro CEP 插件联动（字幕自动导入）
-- [ ] 多人实时协作（WebSocket 推送状态变更）
-
----
-
-## 📄 License
-
-Released under the [MIT License](LICENSE)
-
-<div align="center">
-
-**Made with ❤️ by vhdaqd0410**
-
-[⬆️ Back to top](#-视频工作台)
-
-</div>
-
-### 隔离开发分支的验证入口
-
-带 .drama-dev 标记的本地副本使用独立 Python 环境、模拟配置与 .sandbox 目录，正式入口已禁用。运行 `.\.venv\Scripts\python.exe -X utf8 -m pytest tests -q` 可执行回归验证。新增 tests/test_safe_operations.py 覆盖在线快照、恢复演练、文件冲突、批量回传、归档边界。接口变更见 CONTEXT.md 第 8 节。
+MIT License · [vhdaqd0410](https://github.com/vhdaqd0410)
