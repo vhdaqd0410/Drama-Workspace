@@ -24,13 +24,28 @@ sync:
     - ~$*
 
 output_dir_name: 01上映单集版
-# 模板源目录按部门匹配，最后一项供其他部门使用。
-delivery_folder: data/demo/templates/000交付
+# 设置 → 交付模板。按部门创建空目录，版本可用字符串或 {name: 文件夹名, enabled: false}。
+delivery_template_prompt: false
 delivery_templates:
   - departments: ['二部']
-    source: data/demo/templates/二部_交片
+    folder_name: 000交付-二部
+    versions:
+      - '01上映单集版-有码版本'
+      - '02上映单集版-无码版本'
+      - '03有音乐有音效无字幕版本'
+      - '04无音乐无音效无字幕版本'
+      - '05无音乐无音效有字幕版本'
+      - '06.字幕文件'
+      - '07.工程截图'
   - departments: []
-    source: data/demo/templates/000交付
+    folder_name: 000交付
+    versions:
+      - '00成片'
+      - '1.有音乐无字幕版本'
+      - '2.无音乐无字幕无bgm'
+      - '3.无音乐有字幕'
+      - '4.字幕文件'
+      - '5.工程截图'
 
 fenmiaozhen:
   exclude_dept_keywords: ['二部']

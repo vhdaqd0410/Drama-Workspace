@@ -36,7 +36,7 @@ if (-not (Test-Path -LiteralPath .\backend\config.yaml)) {
 if (-not (Test-Path -LiteralPath .\plugins\commission\config.json)) {
     Copy-Item -LiteralPath .\plugins\commission\config.example.json -Destination .\plugins\commission\config.json
 }
-New-Item -ItemType Directory -Force -Path .\data\demo\production, .\data\demo\team, .\data\demo\templates\000交付, .\data\demo\templates\二部_交片 | Out-Null
+New-Item -ItemType Directory -Force -Path .\data\demo\production, .\data\demo\team | Out-Null
 ```
 
 ### 3. 启动并扫描示例项目
@@ -61,7 +61,8 @@ New-Item -ItemType Directory -Path .\data\demo\production\0001-10001-示例短�
 | `nas.group_root` | 组内工作目录，保存同步后的素材、初版、修改和交付版本 |
 | `nas.unc_map` | 按需设置盘符和共享路径的映射，如 `'N:': '\\server\production'` |
 | `output_dir_name` | 项目内的初版成片目录名 |
-| `delivery_templates` | 各部门的交付模板源目录。按顺序匹配部门关键词，空部门列表为通用模板 |
+| `delivery_templates` | 各部门的交付根目录和版本清单。按顺序匹配部门关键词，空部门列表为通用模板 |
+| `delivery_template_prompt` | 默认按部门自动建目录，设为 `true` 可在每次进入待交付时手选模板 |
 | `fenmiaozhen` | 分秒帧项目列表的部门排除词和进行中状态。默认二部走独立交付流程 |
 | `watcher.enabled` | 启用目录监听前，先核对本机的自动回传设置和目标目录 |
 
@@ -106,9 +107,13 @@ New-Item -ItemType Directory -Path .\data\demo\production\0001-10001-示例短�
 
 ## 质检与回传
 
-1. **待交付** 按部门模板准备版本，打开交付预览。缺集提示可直接定位集号和剪辑师。
+在 **设置 → 交付模板** 中可以编辑通用和二部模板，也可以复制一份给其他部门。填写交付根目录，勾选、重命名或调整版本的顺序，核对右侧的目录预览后保存。根目录与版本都用单个文件夹名。「分集与质检」「本地剪辑」等分类单独保存，设置搜索可按关键词定位。
+
+1. **待交付** 在组内项目下创建交付根目录和已启用的版本子目录。只补缺少的目录，保留已有文件。共享盘不可用或名称与文件冲突时保留原状态。交付预览按项目准备时的清单核对，缺集提示可定位集号和剪辑师。
 2. **质检** 确认实际目录和参与检测的版本。报告列出异常集数及原因，支持修复后重检。质检退回与制作部批注分开处理。
 3. **待回传** 核对报告、项目和目标目录。手动回传会显示进度，完成复制和校验后再显示 100%。遇到同名文件内容不一致会保留原件，处理冲突后可以重试。
+
+已配置的桌面 `000交付` 和 `000交付-二部` 自动使用内置目录清单，无需读取或复制桌面内容。其他旧路径模板保留原方式，点 **转为目录模板** 后按实际版本调整并保存。更新不会删除旧模板、修改既有项目或在共享盘写入额外的配置文件。新目录模板只有启用工程截图才要求 5 张，交付版本不齐或仅回传部分版本时不会自动归档。
 
 **空的同义字幕目录不会重复报缺。** 同一交付目录已有 `4.字幕文件` 存放实际 `.srt` 文件时，额外的空 `SRT` 目录不重复计缺。只有一个空字幕目录仍会提示缺件。两个目录都有文件或属于不同语种时，仍分别核对。**无音乐有字幕** 属于视频版本。
 

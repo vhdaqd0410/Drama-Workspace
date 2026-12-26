@@ -121,7 +121,7 @@ async function saveGroupRoot(){
   try{
     const d = await api('POST', '/api/config/paths', { type: 'group', path: path });
     toast(d.message || '已保存', d.ok ? 'success' : 'error');
-    if(d.ok){ loadNasPaths(); loadConfig(); }
+    if(d.ok){ if(settingsSnapshot)settingsSnapshot.cfg.group_root=path;loadNasPaths(); }
   }catch(e){ toast('保存失败: '+e.message,'error'); }
 }
 async function addProdRoot(){
@@ -313,42 +313,38 @@ function settingsValues(){
   }
   return {cfg,settings};
 }
+let prefLoaders={},prefLoaded=new Set();
+function wbLoadSettingsPart(id){
+  if(!prefLoaders[id]||prefLoaded.has(id))return;
+  prefLoaded.add(id);
+  Promise.resolve().then(prefLoaders[id]).catch(()=>prefLoaded.delete(id));
+}
 function settingsBusy(busy){
-  document.querySelectorAll('#tab-settings [onclick="saveConfig()"],#cfgAutoScan,#cfgMinToTray').forEach(el=>el.disabled=busy);
+  document.querySelectorAll('#tab-settings .pref-save,#cfgAutoScan,#cfgMinToTray,#dtSave,#dtMode,#dtSettingsReload').forEach(el=>el.disabled=busy);
+  if(!busy)dtRefresh();
 }
 async function loadConfig(){
-  if(settingsLoading||settingsSaving) return;
-  settingsLoading=true;
-  settingsBusy(true);
-  settingsSnapshot=null;
+  if(settingsLoading||settingsSaving||dtSaving)return;
+  const active=document.querySelector('#wbSettingsGroups [aria-current="page"]')?.dataset.pane||'delivery';
+  if(settingsSnapshot){wbLoadSettingsPart(active);return;}
+  settingsLoading=true;settingsBusy(true);
+  prefLoaders={sound:loadSoundConfig,nas:loadNasPaths,data:()=>loadIgnoredProjects(),general:loadAutostartStatus,pay:loadCommissionRules};
+  wbLoadSettingsPart(active);
   let baseReady=false;
   const userSettings=api('GET','/api/settings').catch(()=>null);
+  const departments=api('GET','/api/departments').catch(()=>null);
   try{
-    // /api/config 返回的是 {ok, config:{...}}，以前直接当扁平对象用，
-    // 所以 group_root / delivery_templates 全部读成 undefined，
-    // 交付模板才会总显示“还没有配置”。这里解包。
-    const _res = await api('GET','/api/config');
-    if(!_res?.ok || !_res.config) throw new Error('未取得基础配置');
+    const _res=await api('GET','/api/config');
+    if(!_res?.ok||!_res.config)throw Error('未取得基础设置');
     const cfg=_res.config;
     $('cfgGroupRoot').value=cfg.group_root||'';
     $('cfgWorkers').value=cfg.qa_workers||cfg.workers||4;
     $('cfgFfmpeg').value=cfg.ffmpeg_path||cfg.ffmpeg||'';
     $('cfgFfprobe').value=cfg.ffprobe_path||cfg.ffprobe||'';
     $('cfgNames').value=(cfg.suggested_names||cfg.fenji_names||[]).join('\n');
+    if(!dtDirty())loadDeliveryTemplates(cfg.delivery_templates||[],(await departments)?.departments||[],cfg);
     baseReady=settingsValues().cfg;
-    // 部门交付模板：结构化 + 部门下拉选项
-    try{
-      var _deptsResp = await api('GET','/api/departments');
-      var _depts = (_deptsResp && _deptsResp.departments) || [];
-      await loadDeliveryTemplates(cfg.delivery_templates || [], _depts);
-    }catch(_e){ await loadDeliveryTemplates(cfg.delivery_templates || [], []); }
-  }catch(e){}
-  // 加载提示音配置（音型映射 + 音量）
-  try{ await loadSoundConfig(); }catch(_){}
-  // 加载 NAS 路径列表（组内 + 制作部）
-  try{ await loadNasPaths(); }catch(_){}
-  // 加载「已忽略项目」清单（误删恢复）
-  try{ await loadIgnoredProjects(); }catch(_){}
+  }catch(_){}
   // 加载快捷键配置 + 启动设置
   try{
     const d = await userSettings;
@@ -385,14 +381,10 @@ async function loadConfig(){
       if(baseReady) settingsSnapshot={cfg:baseReady,settings:settingsValues().settings};
     }
   }catch(_){}
-  // 加载开机自启状态
   settingsLoading=false;
   settingsBusy(!settingsSnapshot);
   const msg=$('wbSettingsWarning');
-  if(msg) msg.hidden=!!settingsSnapshot;
-  try{ await loadAutostartStatus(); }catch(_){}
-  // 加载提成规则（卡前/卡后/助理/组长）
-  try{ await loadCommissionRules(); }catch(_){}
+  if(msg)msg.hidden=!!settingsSnapshot;
 }
 
 /* ============ 提成规则（卡前/卡后/组长 三种口径）============ */
@@ -506,11 +498,16 @@ async function toggleAutostart(){
     toast('开机自启设置失败: ' + e.message, 'error');
   }
 }
-async function saveConfig(){
-  if(!settingsSnapshot||settingsSaving) return toast('设置尚未完整加载，未提交','warning');
+async function saveConfig(group){
+  if(!settingsSnapshot||settingsSaving||dtSaving) return toast('设置尚未完整加载，未提交','warning');
   const current=settingsValues();
+  const allowed={
+    editing:['qa_workers','ffmpeg_path','ffprobe_path','suggested_names'],
+    local:['local_project_root','local_project_template','my_editor_name','pr_template_path','pr_exe_path'],
+    startup:['min_to_tray','auto_scan']
+  }[group];
   const changes=area=>Object.fromEntries(Object.entries(current[area]).filter(([key,val])=>
-    JSON.stringify(val)!==JSON.stringify(settingsSnapshot[area][key])));
+    (!allowed||allowed.includes(key)) && JSON.stringify(val)!==JSON.stringify(settingsSnapshot[area][key])));
   const cfg=changes('cfg'), settings=changes('settings');
   if(!Object.keys(cfg).length&&!Object.keys(settings).length) return toast('设置没有变化','info');
   if('qa_workers' in cfg && (!Number.isInteger(cfg.qa_workers)||cfg.qa_workers<1||!$('cfgWorkers').checkValidity()))
@@ -522,149 +519,256 @@ async function saveConfig(){
     if(Object.keys(cfg).length){
       const r=await api('POST','/api/config',cfg);
       if(!r?.ok) throw new Error(r?.message||'基础配置未保存');
-      settingsSnapshot.cfg=current.cfg; baseSaved=true;
+      Object.assign(settingsSnapshot.cfg,cfg); baseSaved=true;
     }
     if(Object.keys(settings).length){
       const r=await api('PUT','/api/settings',settings);
       if(!r?.ok) throw new Error(r?.message||'个人设置未保存');
-      settingsSnapshot.settings=current.settings;
+      Object.assign(settingsSnapshot.settings,settings);
     }
     toast('设置已保存','success');
   }catch(e){
+    if(group==='startup'){
+      $('cfgMinToTray').checked=settingsSnapshot.settings.min_to_tray==='1';
+      $('cfgAutoScan').checked=settingsSnapshot.settings.auto_scan==='1';
+    }
     toast((baseSaved?'基础配置已保存，个人设置保存失败。':'设置未保存。')+e.message,'error');
   }finally{settingsSaving=false;settingsBusy(false);}
 }
 
-// 部门交付模板
-window._dtRows = [];      // [{departments:[...], source:"..."}]
-window._dtDepts = [];
-
-async function loadDeliveryTemplates(struct, depts){
-  window._dtRows = Array.isArray(struct) ? struct.map(function(x){
-    return {
-      departments: (x.departments || []).slice(),
-      source: x.source || '',
-      exists: (x.exists !== false && !!x.source),
-      suggest: x.suggest || ''
-    };
-  }) : [];
-  window._dtDepts = Array.isArray(depts) ? depts.slice() : [];
-  renderDeliveryTemplateRows();
-}
-
-function renderDeliveryTemplateRows(){
-  var box = document.getElementById('cfgDtList');
-  if(!box){ return; }
-  if(!window._dtRows.length){
-    box.innerHTML = '<div style="font-size:12px;color:var(--text-sec);padding:8px 0">还没有配置，点下方「＋ 添加一行」</div>';
-    return;
-  }
-  var opts = ['<option value="">（通用 / 兜底）</option>'];
-  (window._dtDepts || []).forEach(function(d){
-    opts.push('<option value="' + escAttr(d) + '">' + escHtml(d) + '</option>');
-  });
-  var html = '';
-  window._dtRows.forEach(function(row, i){
-    var dept = (row.departments && row.departments[0]) || '';
-    var sel = opts.slice();
-    // 当前值不在部门列表里（比如手工填过关键词），也把它作为一个选项，避免选不住
-    var has = (window._dtDepts || []).some(function(d){ return d === dept; });
-    var extra = '';
-    var selHtml = '<option value="">（通用 / 兜底）</option>';
-    (window._dtDepts || []).forEach(function(d){
-      selHtml += '<option value="' + escAttr(d) + '"' + (d === dept ? ' selected' : '') + '>' + escHtml(d) + '</option>';
-    });
-    if(dept && !has){
-      selHtml += '<option value="' + escAttr(dept) + '" selected>' + escHtml(dept) + '（自定义）</option>';
-    }
-    html += '<div class="dt-row">'
-      +   '<select class="dt-dept" onchange="dtSetDept(' + i + ', this.value)">' + selHtml + '</select>'
-      +   '<input class="dt-path" id="dtPath' + i + '" value="' + escAttr(row.source || '') + '" placeholder="模板文件夹路径" oninput="dtSetPath(' + i + ', this.value)">'
-      +   (row.source
-            ? '<span class="dt-flag ' + (row.exists ? 'ok' : 'bad') + '">'
-              + (row.exists ? '✓ 可用' : '✕ 不存在') + '</span>'
-            : '')
-      +   '<button class="btn btn-sm" onclick="dtBrowse(' + i + ')" title="选择文件夹">📁 浏览</button>'
-      +   '<button class="btn btn-sm danger" onclick="dtRemove(' + i + ')" title="删除这一行">✕</button>'
-      + '</div>';
-    if(row.source && !row.exists && row.suggest){
-      html += '<div class="dt-sug">这个路径已不存在，是不是改成了 <b>' + escHtml(row.suggest) + '</b>？'
-        + '<button class="dt-sug-btn" onclick="dtUseSuggest(' + i + ')">↻ 用这个</button></div>';
-    }
-  });
-  box.innerHTML = html;
-}
+// 部门交付模板。选择与版本开关保存在草稿中，保存只提交模板字段。
+window._dtRows=[];
+window._dtDepts=[];
+let dtIndex=0, dtPresets={}, dtOriginal='', dtSavedRows='[]', dtSaving=false;
 
 function escAttr(s){
-  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
     .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
-function escHtml(s){ return escAttr(s); }
-
-function dtSetDept(i, v){
-  if(!window._dtRows[i]) return;
-  window._dtRows[i].departments = v ? [v] : [];
+function escHtml(s){return escAttr(s);}
+function dtIcon(name){
+  return '<svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-'+name+'"/></svg>';
 }
-function dtSetPath(i, v){
-  if(!window._dtRows[i]) return;
-  window._dtRows[i].source = v;
+function dtVersionList(raw){
+  return raw.map(v=>typeof v==='string'?{name:v,enabled:true}:{name:v.name,enabled:v.enabled!==false});
 }
-function dtRemove(i){
-  window._dtRows.splice(i, 1);
+function dtBody(){
+  const rows=_dtRows.map(r=>Array.isArray(r.versions)
+    ? {departments:r.departments,folder_name:r.folder_name,versions:r.versions}
+    : {departments:r.departments,source:r.source});
+  return {delivery_templates:rows,delivery_template_prompt:$('dtMode').value==='ask'};
+}
+function loadDeliveryTemplates(struct,depts,cfg={}){
+  _dtRows=(struct||[]).map(x=>({...x,departments:[...(x.departments||[])],
+    ...(Array.isArray(x.versions)?{versions:dtVersionList(x.versions)}:{})}));
+  _dtDepts=Array.isArray(depts)?depts.slice():[];
+  dtPresets=cfg.delivery_presets||dtPresets;
+  dtIndex=Math.max(0,_dtRows.findIndex(row=>!row.departments.length));
+  $('dtMode').value=cfg.delivery_template_prompt?'ask':'auto';
+  dtOriginal=JSON.stringify(dtBody());
+  dtSavedRows=JSON.stringify(_dtRows);
   renderDeliveryTemplateRows();
 }
-function dtUseSuggest(i){
-  var row = window._dtRows[i];
-  if(!row || !row.suggest) return;
-  row.source = row.suggest;
-  row.exists = true;
-  row.suggest = '';
-  var inp = document.getElementById('dtPath' + i);
-  if(inp) inp.value = row.source;
+function dtCurrent(){return _dtRows[dtIndex];}
+function dtDisplay(row){return row.departments.join('、')||'通用';}
+function dtToggle(index){
+  dtIndex=index;
   renderDeliveryTemplateRows();
-  toast('已填入新路径，记得点「💾 保存交付模板」', 'info', 4000);
+}
+function dtDirty(){
+  return !!dtOriginal && dtOriginal!==JSON.stringify(dtBody());
+}
+function dtIssue(){
+  const used=new Set();
+  const problem=(text,index,id)=>({text,index,id});
+  const invalid=name=>!name||name!==name.trim()||name.length>255||/^[.]|[.]$|[\\/:*?"<>|\x00-\x1f]/.test(name)||
+    /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
+  for(const [i,row] of _dtRows.entries()){
+    const label=dtDisplay(row);
+    for(const dept of row.departments.length?row.departments:['']){
+      if(used.has(dept))return problem(dept?'「'+dept+'」已设置模板，请改用其他部门。':'只能有一个通用模板，请填写适用部门。',i,'dtDept');
+      used.add(dept);
+    }
+    if(!Array.isArray(row.versions)){
+      if(!row.source?.trim())return problem('请配置模板目录。',i,'dtPath'+i);
+      continue;
+    }
+    if(invalid(row.folder_name))return problem(label+'的交付根目录需要一个有效的文件夹名。',i,'dtRoot');
+    const seen=new Set();
+    let sub=false;
+    for(const [j,v] of row.versions.entries()){
+      const field='dtV'+j;
+      if(invalid(v.name))return problem('第 '+(j+1)+' 项请输入单个文件夹名，不能填写路径。',i,field);
+      if(seen.has(v.name.toLowerCase()))return problem('版本重名「'+v.name+'」。',i,field);
+      seen.add(v.name.toLowerCase());
+      if(v.enabled && /^(?:\d+[\s.．、_-]*)?(?:字幕(?:文件)?|srt|subtitles?)$/i.test(v.name)){
+        if(sub)return problem('字幕文件和 SRT 只需勾选一项。分语种交付可单独命名。',i,field);
+        sub=true;
+      }
+    }
+    if(!row.versions.some(v=>v.enabled))return problem('请为「'+label+'」勾选至少一个交付版本。',i);
+  }
+  if(!_dtRows.length)return problem('请至少配置一个交付模板。',0);
+  return null;
+}
+function dtRefresh(){
+  if(!dtOriginal || !$('dtTabs'))return;
+  const row=dtCurrent(),dirty=dtDirty(), issue=dtIssue();
+  $('dtTabs').innerHTML=_dtRows.map((r,i)=>'<button type="button" class="dt-tab" aria-pressed="'+(i===dtIndex)+'" onclick="dtToggle('+i+')" title="'+escAttr(dtDisplay(r))+'"><span>'+escHtml(dtDisplay(r))+'</span><b>'+(r.versions?r.versions.filter(v=>v.enabled).length:'旧版')+'</b></button>').join('');
+  const warn=$('dtWarning');
+  warn.hidden=!issue;
+  warn.textContent=issue?issue.text:'';
+  if(issue && issue.index!==dtIndex){
+    const link=document.createElement('button');
+    link.type='button';link.className='btn btn-sm';link.textContent='前往修改';
+    link.onclick=()=>dtToggle(issue.index);warn.appendChild(link);
+  }
+  $('dtFeedback').textContent=dtSaving?'保存中…':dirty?'有未保存的更改':'';
+  $('dtReset').hidden=!dirty;
+  $('dtSave').disabled=dtSaving||settingsSaving||!settingsSnapshot||!dirty;
+  $('dtMode').disabled=dtSaving||settingsSaving||!settingsSnapshot;
+  $('cfgDtList').setAttribute('aria-busy','false');
+  if(!row?.versions)return;
+  const active=row.versions.filter(v=>v.enabled);
+  $('dtVersionCount').textContent=active.length+' / '+row.versions.length;
+  $('dtPreviewRoot').textContent=row.folder_name||'交付根目录';
+  $('dtPreviewList').innerHTML=active.map(v=>{
+    const kind=/截图|图像|海报|thumb/i.test(v.name)?'image':/字幕文件|^字幕$|srt|subtitle/i.test(v.name)?'sub':'clip';
+    return '<li class="dt-'+kind+'">'+dtIcon('folder')+'<span>'+escHtml(v.name||'未命名目录')+'</span></li>';
+  }).join('')||'<li class="pref-note">勾选左侧版本查看预览</li>';
+  $('dtPreviewCount').textContent=active.length+' 个目录';
+  $('dtDeptNote').textContent=row.departments.length?'部门名包含关键词即匹配，多个关键词用顿号分开。':'留空表示通用，未匹配到部门时使用。';
+  $('cfgDtList').querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+  if(issue?.index===dtIndex&&issue.id) $(issue.id)?.setAttribute('aria-invalid','true');
+}
+function dtVersionRow(v,j,n){
+  const action=(dir,glyph,title,disabled=false)=>'<button type="button" class="dt-action '+(dir===0?'dt-trash':'')+'" aria-label="'+title+'第 '+(j+1)+' 项" title="'+title+'" onclick="dtMove('+j+','+dir+')"'+(disabled?' disabled':'')+'>'+dtIcon(glyph)+'</button>';
+  return '<div class="dt-version'+(v.enabled?'':' is-off')+'">'+
+    '<input type="checkbox" aria-label="启用第 '+(j+1)+' 项" onchange="dtEnabled('+j+',this)"'+(v.enabled?' checked':'')+'>'+
+    '<input class="dt-rename" id="dtV'+j+'" type="text" autocomplete="off" aria-label="版本 '+(j+1)+' 名称" placeholder="输入版本目录名" value="'+escAttr(v.name)+'" oninput="dtCurrent().versions['+j+'].name=this.value;dtRefresh()">'+
+    '<div class="dt-actions">'+action(-1,'arrow','上移',!j)+action(1,'arrow','下移',j===n-1)+action(0,'close','移除',n===1)+'</div></div>';
+}
+function renderDeliveryTemplateRows(){
+  const box=$('cfgDtList'), row=dtCurrent();
+  if(!row){box.innerHTML='<p class="pref-note">选择「新建模板」开始配置。</p>';dtRefresh();return;}
+  const i=dtIndex;
+  const dept='<label>适用部门<input id="dtDept" class="dt-dept" type="text" list="dtDepts" autocomplete="off" placeholder="通用 · 其他部门" value="'+escAttr(row.departments.join('、'))+'" oninput="dtSetDept(this.value)"></label>'+
+    '<datalist id="dtDepts">'+_dtDepts.map(d=>'<option value="'+escAttr(d)+'"></option>').join('')+'</datalist>';
+  const remove='<button type="button" class="btn btn-sm dt-remove" onclick="dtRemove()" '+(_dtRows.length===1?'disabled':'')+'>移除模板</button>';
+  if(!row.versions){
+    box.innerHTML='<div class="dt-legacy"><strong>旧版路径模板</strong><span class="dt-flag '+(row.exists?'ok':'bad')+'">'+(row.exists?'可用':'路径已失效')+'</span>'+
+      '<div class="dt-fields">'+dept+'<label>模板路径<input id="dtPath'+i+'" value="'+escAttr(row.source)+'" oninput="dtCurrent().source=this.value;dtRefresh()"></label></div>'+
+      '<p class="pref-note">旧模板仍会复制原文件夹内的文件。转为目录模板后，可以逐项编辑，只创建空目录。</p>'+
+      '<div class="wb-tools"><button class="btn btn-sm btn-primary" onclick="dtConvert()">转为目录模板</button>'+
+      '<button class="btn btn-sm" onclick="dtBrowse('+i+')">浏览</button>'+
+      (row.suggest?'<button class="btn btn-sm" onclick="dtUseSuggest('+i+')">采用建议路径</button>':'')+remove+'</div></div>';
+    dtRefresh();return;
+  }
+  box.innerHTML='<div class="dt-fields">'+dept+'<label>交付根目录<input id="dtRoot" type="text" value="'+escAttr(row.folder_name)+'" placeholder="例如 000交付" oninput="dtCurrent().folder_name=this.value;dtRefresh()"></label></div>'+
+    '<p class="pref-note dt-note" id="dtDeptNote"></p>'+
+    '<div class="dt-editor-grid"><div class="dt-list-side">'+
+    '<div class="dt-title"><h3>交付版本</h3><small id="dtVersionCount"></small><button class="dt-add" onclick="dtAppend()">'+dtIcon('plus')+'添加版本</button></div>'+
+    '<div class="dt-list">'+row.versions.map((v,j)=>dtVersionRow(v,j,row.versions.length)).join('')+'</div>'+
+    '<div class="dt-util"><button class="btn btn-sm" onclick="dtDuplicate()">'+dtIcon("copy")+'复制为新模板</button>'+remove+'</div></div>'+
+    '<div class="dt-tree"><div class="dt-title"><h3>目录预览</h3><small id="dtPreviewCount"></small></div>'+
+    '<div class="dt-preview"><div class="dt-root">'+dtIcon('folder')+'<strong id="dtPreviewRoot"></strong></div><ul id="dtPreviewList"></ul></div>'+
+    '<div class="dt-tree-note">'+dtIcon("success")+'<span>只创建缺少的目录，已有文件保持原样。</span></div></div></div>';
+  dtRefresh();
+}
+function dtSetDept(value){
+  dtCurrent().departments=[...new Set(value.split(/[，,、;\n；]/).map(v=>v.trim()).filter(Boolean))];
+  dtRefresh();
+}
+function dtEnabled(index,el){
+  dtCurrent().versions[index].enabled=el.checked;
+  el.closest('.dt-version').classList.toggle('is-off',!el.checked);dtRefresh();
+}
+function dtMove(j,delta){
+  const list=dtCurrent().versions;
+  if(delta && list[j+delta])[list[j],list[j+delta]]=[list[j+delta],list[j]];
+  else if(!delta && list.length>1) list.splice(j,1);
+  renderDeliveryTemplateRows();
+  $('dtV'+Math.min(j+delta,list.length-1))?.focus({preventScroll:true});
+}
+function dtAppend(){
+  const list=dtCurrent().versions;
+  list.push({name:'',enabled:true});
+  renderDeliveryTemplateRows();
+  $('dtV'+(list.length-1)).focus();
+}
+function dtRemove(){
+  if(_dtRows.length<=1)return;
+  const row=dtCurrent();
+  if(!confirm('从设置中移除「'+dtDisplay(row)+'」模板？保存后生效。现有项目目录会保留。'))return;
+  _dtRows.splice(dtIndex,1);
+  dtToggle(Math.min(dtIndex,_dtRows.length-1));
+}
+function dtResetDraft(){
+  const saved=JSON.parse(dtOriginal);
+  const index=dtIndex;
+  loadDeliveryTemplates(JSON.parse(dtSavedRows),_dtDepts,saved);
+  if(index<_dtRows.length && index!==dtIndex) dtToggle(index);
+}
+function dtNew(row){
+  _dtRows.push(row);
+  dtToggle(_dtRows.length-1);
+  $('dtDept')?.focus();
 }
 function addDeliveryTemplateRow(){
-  window._dtRows.push({ departments: [], source: '' });
+  dtNew({departments:[],folder_name:'000交付',versions:dtVersionList(dtPresets['000交付']||['00成片','4.字幕文件','5.工程截图'])});
+}
+function dtDuplicate(){
+  dtNew({...dtCurrent(),departments:[],versions:dtVersionList(dtCurrent().versions)});
+}
+function dtConvert(){
+  const row=dtCurrent();
+  row.folder_name=row.source.split(/[\\/]/).filter(Boolean).at(-1)||'000交付';
+  row.versions=dtVersionList(dtPresets[row.folder_name]||dtPresets['000交付']||['00成片']);
   renderDeliveryTemplateRows();
+  toast('已带入常用版本，请按需修改后保存。','info');
 }
-
+function dtUseSuggest(i){
+  const row=_dtRows[i];
+  if(!row?.suggest)return;
+  row.source=row.suggest;row.exists=true;row.suggest='';renderDeliveryTemplateRows();
+}
 async function dtBrowse(i){
-  var row = window._dtRows[i];
-  if(!row) return;
+  const row=_dtRows[i];
   try{
-    var d = await api('POST','/api/dialog/pick_folder', {
-      initial: row.source || '',
-      title: '选择交付模板文件夹（' + ((row.departments && row.departments[0]) || '通用') + '）'
-    });
-    if(d && d.ok && d.path){
-      row.source = d.path;
-      var inp = document.getElementById('dtPath' + i);
-      if(inp) inp.value = d.path;
-      toast('已选择: ' + d.path, 'success', 4000);
-    } else if(d && d.cancelled){
-      // 取消，不提示
-    } else {
-      toast((d && d.message) || '选择失败', 'error');
+    const d=await api('POST','/api/dialog/pick_folder',{initial:row.source||'',title:'选择旧版交付模板文件夹'});
+    if(d?.ok&&d.path&&_dtRows[i]===row){
+      row.source=d.path;row.exists=true;row.suggest='';renderDeliveryTemplateRows();
     }
-  }catch(e){
-    toast('选择失败: ' + e.message, 'error');
-  }
+  }catch(e){toast('选择失败。'+e.message,'error');}
 }
-
 async function saveDeliveryTemplates(){
-  var rows = (window._dtRows || []).filter(function(r){
-    return (r.source || '').trim();
-  }).map(function(r){
-    return { departments: r.departments || [], source: (r.source || '').trim() };
-  });
+  if(dtSaving||settingsSaving||!dtDirty())return;
+  if(!settingsSnapshot){await loadConfig();return toast('已尝试重新读取设置，请确认模板后保存。','warning');}
+  const issue=dtIssue();
+  if(issue){dtToggle(issue.index);if(issue.id)$(issue.id)?.focus();return toast(issue.text,'warning');}
+  dtSaving=true;
+  const panel=document.querySelector('.dt-editor'), index=dtIndex;
+  panel.inert=true;dtRefresh();
   try{
-    await api('POST','/api/config',{ delivery_templates: rows });
-    toast('✅ 交付模板已保存（下次改成待交付时生效）','success',5000);
-    // 保存后重新从磁盘读一遍，保证界面 = 实际存储（也能尽早发现没存进去的情况）
-    try{ await loadConfig(); }catch(_e){}
+    const body=dtBody();
+    const d=await api('POST','/api/config',body);
+    if(!d?.ok)throw Error(d?.message||'请检查配置');
+    const fresh=await api('GET','/api/config');
+    if(!fresh?.ok||!fresh.config)throw Error('请重新读取配置');
+    const rows=(fresh.config.delivery_templates||[]).map(r=>r.versions?
+      {departments:r.departments,folder_name:r.folder_name,versions:dtVersionList(r.versions)}
+      :{departments:r.departments,source:r.source});
+    if(JSON.stringify(rows)!==JSON.stringify(body.delivery_templates) ||
+       fresh.config.delivery_template_prompt!==body.delivery_template_prompt)
+      throw Error('读回的模板与本次编辑不一致，请核对后重试。');
+    loadDeliveryTemplates(fresh.config.delivery_templates,_dtDepts,fresh.config);
+    dtToggle(Math.min(index,_dtRows.length-1));
+    toast('交付模板已保存，下次进入待交付时生效。','success');
   }catch(e){
-    toast('保存失败: '+e.message,'error');
+    toast('交付模板未确认保存。'+e.message,'error');
+  }finally{
+    panel.inert=false;dtSaving=false;dtRefresh();
+    if(!dtDirty()) $('dtFeedback').textContent='已保存';
   }
 }
 

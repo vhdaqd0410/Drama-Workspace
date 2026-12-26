@@ -841,8 +841,8 @@ class DeliverMixin:
 
         状态动作：
         - 设为"修改中"时，在01上映单集版目录中新建以日期命名的文件夹（如0810修改）。
-        - 设为"待交付"时，把交付文件夹模板复制到项目根目录；
-          delivery_template 可由前端弹窗指定，不传则按部门自动解析。
+        - 设为"待交付"时，先在项目根目录准备交付版本目录；
+          delivery_template 可由前端选择，不传则按部门自动解析。
         - 设为"已完成"时，自动将组内NAS项目移动到 00已完成 子目录。
         审核循环：支持"审核中 → 修改中 → 二审中 → 修改中 → 三审中..."动态递增，
         状态名含"N审中"（二审/三审/四审...），由 _next_review_status 自动推进。
@@ -860,6 +860,11 @@ class DeliverMixin:
         old_status = proj.get("custom_status", "")
         if old_status == status and (self.reviews.reviewing(status) or status == "修改中"):
             return True, "当前已是" + status
+        if status == "待交付":
+            ok, delivery_message = self._copy_delivery_folder(project_name, delivery_template)
+            if not ok:
+                return False, "交付目录准备失败，原状态已保留。" + delivery_message
+
         # 状态推进时清掉残留的同步进度文案。
         # 否则同步中途挂住（如 COM 卡死）会留下“10% 完整同步项目目录...”，
         # 即使后续手动分集、状态已改为剪辑中，界面仍一直显示那句同步中。
@@ -913,12 +918,8 @@ class DeliverMixin:
                 return True, "状态已更新为修改中，但创建修改文件夹失败: " + msg
             return True, "状态已更新为修改中，" + msg
 
-        # 设为"待交付"时，复制交付文件夹到项目根目录（可用前端指定的模板）
         if status == "待交付":
-            ok, msg = self._copy_delivery_folder(project_name, delivery_template)
-            if not ok:
-                return True, "状态已更新为待交付，但交付文件夹复制失败: " + msg
-            return True, "状态已更新为待交付，" + (msg or "交付文件夹已复制到项目根目录")
+            return True, "状态已更新为待交付，" + delivery_message
 
         # 设为"已完成"时，自动将组内NAS项目移入 00已完成 子目录
         if status == "已完成":
@@ -1008,13 +1009,58 @@ class DeliverMixin:
                 file_path=folder_path, status="error", message=str(e))
             return False, str(e)
 
-    def _copy_delivery_folder(self, project_name, template_source=None):
-        """将交付模板整个复制到项目根目录下（组内NAS侧）。
+    def _create_delivery_layout(self, project_name, project, template):
+        """只在已有组内项目下创建缺少的空目录，不读取素材，不替换任何文件。"""
+        from output_dir_util import delivery_layout, find_delivery_dir, is_subtitle_folder
 
-        template_source：用户在弹窗里指定的模板路径。传了就用它，否则由
-        output_dir_util 按「项目级 > 部门模板 > 全局」自动解析。
-        目标文件夹名 = 模板路径最后一段；目标已存在则跳过，不覆盖。
-        """
+        group = self._real_path(project["group_path"])
+        if not group.is_dir():
+            raise ValueError("组内项目目录不可用，请检查共享盘或先同步项目")
+        layout = delivery_layout(template["folder_name"], template["versions"])
+        name = layout["folder_name"]
+        if name.casefold() in {self._get_output_dir_name(project_name).casefold(), "00已完成"}:
+            raise ValueError("交付根目录不能与初版或归档目录同名")
+        old = find_delivery_dir(str(group), self.config, preferred=name)
+        if old and old.casefold() != name.casefold():
+            # 历史项目沿用已识别的交付目录，禁止把其他部门的模板拼到原交付物里。
+            self._real_path(group / old)
+            return True, f"已沿用原交付目录「{old}」，未创建另一套目录"
+        root = self._real_path(group / name)
+        if root.parent != group or (root.exists() and not root.is_dir()):
+            raise ValueError(f"交付根目录「{name}」与已有文件冲突")
+        existing = set()
+        if root.is_dir():
+            with os.scandir(root) as dirs:
+                existing = {entry.name for entry in dirs if entry.is_dir(follow_symlinks=False)}
+        subtitles = [n for n in existing if is_subtitle_folder(n)]
+        missing = []
+        for item in layout["versions"]:
+            if not item["enabled"]:
+                continue
+            child = item["name"]
+            if is_subtitle_folder(child) and subtitles:
+                # 旧模板可能只叫 SRT。保留真实目录，避免再建另一份。
+                for entry in subtitles:
+                    self._real_path(root / entry)
+                continue
+            path = self._real_path(root / child)
+            if path.parent != root or (path.exists() and not path.is_dir()):
+                raise ValueError(f"「{child}」已存在同名文件，请核对后重试")
+            if not path.is_dir():
+                missing.append(path)
+        root.mkdir(exist_ok=True)
+        for path in missing:
+            self._real_path(path).mkdir(exist_ok=True)
+        active = [v["name"] for v in layout["versions"] if v["enabled"]]
+        self.db.record_delivery_layout(project, name, active)
+        getattr(self, "_delivery_stats_cache", {}).pop(project_name, None)
+        message = f"「{name}」已创建 {len(missing)} 个版本目录" if missing else f"已沿用「{name}」的现有目录"
+        self.db.add_sync_log(project_name, "准备交付目录", "delivery_folder->group",
+                             file_path=str(root), status="success", message=message)
+        return True, message
+
+    def _copy_delivery_folder(self, project_name, template_source=None):
+        """优先按目录定义创建缺少的版本，保留已存在的文件，兼容旧路径模板。"""
         proj = self.db.get_project(project_name)
         if not proj:
             return False, "项目不存在"
@@ -1024,19 +1070,35 @@ class DeliverMixin:
             return False, "项目无组内路径"
 
         specified = (template_source or "").strip()
-        if specified:
-            # 用户明确选了模板：直接用，不再自动解析
-            tpl = {"source": specified,
-                   "folder_name": os.path.basename(specified.rstrip("\\/"))}
+        if specified.startswith("tree:"):
+            from output_dir_util import delivery_choice, normalize_delivery_templates
+            try:
+                tpl = next((item for item in normalize_delivery_templates(self.config)
+                            if delivery_choice(item) == specified), None)
+            except ValueError as exc:
+                return False, str(exc)
+            if not tpl:
+                return False, "模板已变更，请重新选择"
+            if proj.get("delivery_folder"):
+                tpl["folder_name"] = proj["delivery_folder"]
+        elif specified:
+            # 旧模板路径，兼容尚未更新的客户端。
+            from output_dir_util import legacy_desktop_layout
+            tpl = {"source": specified, "folder_name": os.path.basename(specified.rstrip("\\/")),
+                   **legacy_desktop_layout(specified)}
         else:
             try:
                 from output_dir_util import (resolve_delivery_template,
                                              resolve_delivery_folder_name)
                 tpl = resolve_delivery_template(self.db, self.config, project_name)
-            except Exception as e:
-                logger.warning("解析交付模板失败，回退全局: %s", e)
-                tpl = {"source": self._delivery_folder,
-                       "folder_name": os.path.basename(str(self._delivery_folder).rstrip("\\/"))}
+            except (OSError, ValueError) as exc:
+                return False, str(exc)
+
+        if "versions" in tpl:
+            try:
+                return self._create_delivery_layout(project_name, proj, tpl)
+            except (OSError, ValueError) as exc:
+                return False, str(exc)
 
         src = (tpl.get("source") or "").strip()
         folder_name = (tpl.get("folder_name") or "").strip()
@@ -1360,11 +1422,14 @@ class DeliverMixin:
                     if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                         raise RuntimeError("复核期间任务已中断")
                 incomplete = scope.incomplete(src_parent)
-                if skipped and not limit:
-                    total_eps = episode_number.required_total(self.db.get_project(project_name))
-                    if not self._delivery_completeness_check(src_parent, total_eps)["all_ok"]:
+                project = self.db.get_project(project_name)
+                versions = self.db.get_delivery_versions(project, Path(src_parent).name)
+                if (versions or (skipped and not limit)) and not incomplete:
+                    total_eps = episode_number.required_total(project)
+                    if not self._delivery_completeness_check(src_parent, total_eps, limit=limit,
+                                                            versions=versions)["all_ok"]:
                         incomplete = "交付文件仍未齐套"
-                if (limit or skipped) and not incomplete:
+                if (limit or skipped or versions) and not incomplete:
                     # 单选版本只完成本次拷贝，不能连同未选版本自动归档。
                     selected = {name.casefold() for name in folder_names}
                     with os.scandir(src_parent) as siblings:
@@ -1558,7 +1623,7 @@ class DeliverMixin:
                                initial=task.get("task_type") == "initial_version")
         copy_options = {"include_file": scope.include} if scope.limit else {}
         aliases = set()
-        if not scope.initial:
+        if src and not scope.initial:
             with os.scandir(src) as folders:
                 versions = {entry.name for entry in folders if entry.is_dir(follow_symlinks=False)}
             aliases = empty_subtitle_aliases(src, versions)
@@ -1570,9 +1635,20 @@ class DeliverMixin:
         if result[0] and aliases and not aliases.issubset(empty_subtitle_aliases(src, versions)):
             return False, "字幕目录内容已变化，请重新核对"
         self._checked_delivery_limit(project_name, task)
-        if scope.limit and result[0]:
-            task["missing_note"] = scope.incomplete(src)
-            task["partial"] = bool(task["missing_note"])
+        if result[0] and src:
+            incomplete = scope.incomplete(src)
+            if not scope.initial and not incomplete:
+                project = self.db.get_project(project_name)
+                required = self.db.get_delivery_versions(project, Path(src).name)
+                if required:
+                    dc = self._delivery_completeness_check(
+                        src, episode_number.required_total(project), limit=scope.limit, versions=required)
+                    if not dc["all_ok"]:
+                        names = "、".join(f["name"] for f in dc["folders"] if not f["ok"])
+                        incomplete = "交付文件仍未齐套" + ("（" + names + "）" if names else "")
+            if scope.limit or incomplete:
+                task["missing_note"] = incomplete
+                task["partial"] = bool(incomplete)
         with self._lock:
             if self._deliver_tasks.get(project_name) is not task or task["status"] != "running":
                 return False, "交付已中断"
@@ -2077,62 +2153,75 @@ class DeliverMixin:
         folder_name = self.get_delivery_folder_name(project_name)
         base = os.path.join(group_path, folder_name)
 
-        items = [
-            {"key": "成片", "label": "成片", "type": "episode", "current": 0, "total": total_episodes},
-            {"key": "有音乐", "label": "有音乐无字幕版本", "type": "episode", "current": 0, "total": total_episodes},
-            {"key": "无音乐", "label": "无音乐无bgm版本", "type": "episode", "current": 0, "total": total_episodes},
-            {"key": "字幕", "label": "字幕文件", "type": "episode", "exclude": ["无字幕"], "current": 0, "total": total_episodes},
-            {"key": "截图", "label": "工程截图", "type": "screenshot", "current": 0, "total": 5},
-        ]
+        versions = self.db.get_delivery_versions(proj, folder_name)
+        if versions:
+            dc = self._delivery_completeness_check(base, total_episodes, limit=limit, versions=versions)
+            items = []
+            found_folders = dc["base_exists"]
+            for row in dc["folders"]:
+                label = row["name"]
+                kind = _version_media(label)
+                key = "截图" if row["is_screenshot"] else ("字幕" if kind == "subtitle" else label)
+                items.append({"key": key, "label": label,
+                              "type": "screenshot" if row["is_screenshot"] else "episode",
+                              "current": row["actual"], "total": row["expected"]})
+        else:
+            items = [
+                {"key": "成片", "label": "成片", "type": "episode", "current": 0, "total": total_episodes},
+                {"key": "有音乐", "label": "有音乐无字幕版本", "type": "episode", "current": 0, "total": total_episodes},
+                {"key": "无音乐", "label": "无音乐无bgm版本", "type": "episode", "current": 0, "total": total_episodes},
+                {"key": "字幕", "label": "字幕文件", "type": "episode", "exclude": ["无字幕"], "current": 0, "total": total_episodes},
+                {"key": "截图", "label": "工程截图", "type": "screenshot", "current": 0, "total": 5},
+            ]
 
-        found_folders = set()
-        if os.path.isdir(base):
-            try:
-                names = os.listdir(base)
-                empty_aliases = empty_subtitle_aliases(base, names)
-                for name in names:
-                    if name in empty_aliases:
-                        continue
-                    full = os.path.join(base, name)
-                    if not os.path.isdir(full):
-                        continue
-                    low = name.lower()
-                    matched_idx = -1
-                    for idx, it in enumerate(items):
-                        if it.get("exclude"):
-                            skip = False
-                            for ex in it["exclude"]:
-                                if ex.lower() in low:
-                                    skip = True
-                                    break
-                            if skip:
-                                continue
-                        matches = it["key"].lower() in low
-                        if it["key"] == "字幕":
-                            matches = _version_media(name) == "subtitle"
-                        if matches:
-                            matched_idx = idx
-                            break
-                    if matched_idx >= 0:
-                        found_folders.add(name)
-                        item = items[matched_idx]
-                        kind = "subtitle" if item["key"] == "字幕" else ("video" if limit else None)
-                        if item["type"] == "screenshot":
-                            kind = None
-                        item["current"] = _delivery_counts(full, kind, total_episodes, limit)[0]
-            except OSError:
-                pass
+            found_folders = set()
+            if os.path.isdir(base):
+                try:
+                    names = os.listdir(base)
+                    empty_aliases = empty_subtitle_aliases(base, names)
+                    for name in names:
+                        if name in empty_aliases:
+                            continue
+                        full = os.path.join(base, name)
+                        if not os.path.isdir(full):
+                            continue
+                        low = name.lower()
+                        matched_idx = -1
+                        for idx, it in enumerate(items):
+                            if it.get("exclude"):
+                                skip = False
+                                for ex in it["exclude"]:
+                                    if ex.lower() in low:
+                                        skip = True
+                                        break
+                                if skip:
+                                    continue
+                            matches = it["key"].lower() in low
+                            if it["key"] == "字幕":
+                                matches = _version_media(name) == "subtitle"
+                            if matches:
+                                matched_idx = idx
+                                break
+                        if matched_idx >= 0:
+                            found_folders.add(name)
+                            item = items[matched_idx]
+                            kind = "subtitle" if item["key"] == "字幕" else ("video" if limit else None)
+                            if item["type"] == "screenshot":
+                                kind = None
+                            item["current"] = _delivery_counts(full, kind, total_episodes, limit)[0]
+                except OSError:
+                    pass
 
         # 综合完成率（只算项目已设置了 total_episodes 的 episode 项 + 截图）
         checked_items = [it for it in items if it["type"] == "screenshot" or it["total"] > 0]
-        total_cur = sum(min(it["current"], it["total"]) if limit else it["current"] for it in checked_items)
+        total_cur = sum(min(it["current"], it["total"]) if limit or versions else it["current"] for it in checked_items)
         total_max = sum(it["total"] for it in checked_items)
         overall_pct = round(total_cur / total_max * 100) if total_max > 0 else 0
-        if limit and total_cur < total_max:
+        if (limit and total_cur < total_max) or (versions and not dc["all_ok"]):
             overall_pct = min(99, overall_pct)
 
         result = {
-            "found": len(found_folders) > 0,
+            "found": bool(found_folders),
             "total_episodes": total_episodes,
             "scope_limit": limit,
             "items": items,

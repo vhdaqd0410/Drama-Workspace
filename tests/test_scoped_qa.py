@@ -378,3 +378,46 @@ def test_qa_rechecks_stale_srt_choice_for_the_same_version(tmp_path, tmp_db, qa,
     assert report["srt_folder"] == prefix + "4.字幕文件"
     assert report["srt_count"] == 2 and report["consistent"]
     assert list((root / "SRT").iterdir()) == []
+
+
+@pytest.mark.parametrize("limit", [0, 2])
+def test_template_batch_qa_includes_custom_versions_and_missing_subtitles(tmp_path, tmp_db, qa, limit):
+    if not limit:
+        tmp_db.set_leader_scope(NAME, 2, 0)
+        tmp_db.set_episodes(NAME, 2, 0)
+    root = tmp_path / "新交片"
+    versions = ["00成片", "1.无字幕", "推广版", "4.字幕文件", "5.工程截图"]
+    tmp_db.record_delivery_layout(tmp_db.get_project(NAME), root.name, versions)
+    for folder in versions[:3]:
+        _put(root, folder, "01.mp4", "02.mp4")
+    _put(root, "5.工程截图", "123.png")
+    _run(qa, root)
+    extra = qa.get_last_result(NAME)["extra_data"]
+    assert extra["srt_folder"] == "4.字幕文件" and not extra["consistent"]
+    assert extra["file_counts"] == {f: 2 for f in versions[:3]}
+    assert "推广版" in extra["skip_hardsub_folders"]
+    assert not (root / "4.字幕文件").exists()
+
+
+def test_custom_no_subtitle_judgment_still_checks_video_quality(tmp_path, qa, monkeypatch):
+    folders = ["00成片", "推广版"]
+    for folder in folders:
+        _put(tmp_path, folder, "01.mp4")
+    monkeypatch.setattr(detection, "get_video_duration", lambda *_: 12)
+    monkeypatch.setattr(detection, "get_video_fps", lambda *_: 25)
+    monkeypatch.setattr(detection, "detect_ending_black_frames", lambda *_: [])
+    monkeypatch.setattr(detection, "check_version_durations", lambda paths: (True, dict.fromkeys(paths, 12)))
+    judged = []
+    def subtitle(path, *args, **kwargs):
+        judged.append(Path(path).parent.name)
+        return dict(found_positive=True, avg_density=10)
+    monkeypatch.setattr(detection, "check_hard_subtitle", subtitle)
+    monkeypatch.setattr(detection, "compare_versions_by_framediff", lambda *_: dict(usable=False))
+    monkeypatch.setattr(detection, "_isolated_video", lambda base, vfile, info, token:
+                        detection.process_single_video(base, vfile, info, cancel_token=token))
+    rows, _ = detection.run_detection_batch(str(tmp_path), dict(
+        cp_folder="00成片", hardsub_folders=folders, skip_hardsub_folders=["推广版"], workers=1))
+    assert judged == ["00成片"]
+    assert set(rows[0]["black_frames"]) == set(folders)
+    assert set(rows[0]["duration_check"]) == set(folders)
+    assert set(rows[0]["fps_check"]) == set(folders)

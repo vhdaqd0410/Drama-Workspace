@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import detection
 import episode_number
-from output_dir_util import unique_subtitle_folder
+from output_dir_util import is_screenshot_folder, is_subtitle_folder, unique_subtitle_folder
 
 logger = logging.getLogger("qa_toolkits")
 
@@ -90,7 +90,12 @@ REPORT_CSS = r"""
 def scoped_files(path, extensions, limit):
     """按集号索引文件，保留同集多个候选，避免重复集抵消缺集。"""
     by_ep = {}
-    with os.scandir(path) as entries:
+    try:
+        scan = os.scandir(path)
+    except FileNotFoundError:
+        # 模板要求的目录缺失时在报告中逐集提示，不创建目录。
+        return by_ep
+    with scan as entries:
         for entry in entries:
             if not entry.name.lower().endswith(extensions):
                 continue
@@ -102,7 +107,19 @@ def scoped_files(path, extensions, limit):
     return by_ep
 
 
-def auto_detect_folders(base, scope_limit=0, *, preview=True):
+def project_versions(db, project, base):
+    """只为已登记的项目交付根目录补充版本。手选其他同名文件夹保持独立。"""
+    if not project or not project.get('delivery_folder') or not project.get('id'):
+        return ()
+    root = project['delivery_folder']
+    norm = lambda p: os.path.normcase(os.path.abspath(p))
+    for key in ('group_path', 'production_path'):
+        if project.get(key) and norm(os.path.join(project[key], root)) == norm(base):
+            return db.get_delivery_versions(project, root)
+    return ()
+
+
+def auto_detect_folders(base, scope_limit=0, *, preview=True, versions=()):
     """扫描项目目录，返回完整的文件夹布局与数量统计。
 
     返回:
@@ -263,7 +280,7 @@ def auto_detect_folders(base, scope_limit=0, *, preview=True):
     else:
         out["cp_match_auto"] = True
 
-    if not hardsub_matches:
+    if not hardsub_matches and not versions:
         for f in available:
             if f != cp_match and f != srt_match:
                 try:
@@ -284,6 +301,27 @@ def auto_detect_folders(base, scope_limit=0, *, preview=True):
         except OSError:
             pass
 
+    unspecified = set()
+    if versions:
+        from deliver import _version_media
+        real = {n.casefold(): n for n in entries}
+        for requested in versions:
+            f = real.get(requested.casefold(), requested)
+            if is_screenshot_folder(f):
+                continue
+            if _version_media(f) == "subtitle":
+                if not srt_match or (is_subtitle_folder(f) and not is_subtitle_folder(srt_match)):
+                    srt_match = f
+                continue
+            if f == cp_match or f in cp_like_matches or f in hardsub_matches:
+                continue
+            if any(k in f for k in ("有字幕", "带字幕", "硬字幕", "成片", "无码", "有码")):
+                cp_like_matches.append(f)
+            else:
+                hardsub_matches.append(f)
+                if "无字幕" not in f:
+                    # 自定义名称不能推断是否应有硬字幕。保留数量、黑帧和时长核对。
+                    unspecified.add(f)
     out["cp_folder"] = cp_match
     out["srt_folder"] = srt_match
 
@@ -356,7 +394,7 @@ def auto_detect_folders(base, scope_limit=0, *, preview=True):
         if f in cp_like:
             rules[f] = "cp"
         else:
-            rules[f] = "nohardsub"
+            rules[f] = "none" if f in unspecified else "nohardsub"
     out["version_rules_default"] = rules
     out["all_video_folders"] = all_video_sorted
 

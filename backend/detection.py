@@ -866,6 +866,9 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
     #   对比精度也更好：完全相同的画面时刻，差异只能来自字幕叠加
     if info.get('opt_hardsubs'):
         t_hs = time.perf_counter()
+        # 不判字幕的版本也不能充当其他版本的帧差参照。时长、帧率、黑帧仍全检。
+        skipped = set(info.get('skip_hardsub_folders') or ())
+        subtitle_folders = [f for f in all_video_folders if f not in skipped]
         cp_hs = None
         cp_hs_ts_for_compare = None  # 传给无字幕版的定点时间戳
 
@@ -873,7 +876,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         for _cpf in cp_like_folders:
             if cancel_token and cancel_token.cancelled:
                 break
-            if _cpf not in all_video_folders:
+            if _cpf not in subtitle_folders:
                 continue
             hpath = _version_path(_cpf)
             if not os.path.exists(hpath):
@@ -917,7 +920,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
 
         frame_diff_by_folder = {}  # {folder: compare_versions_by_framediff result}
         cp_path_for_diff = _version_path(cp_folder)
-        for hf in all_video_folders:
+        for hf in subtitle_folders:
             if hf in cp_like_folders:
                 continue  # 成片性质版本(成片/无码版)不参与"无字幕"帧差对比
             if cancel_token and cancel_token.cancelled:
@@ -960,13 +963,13 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         # 一样用无字幕版做像素级对照：有差异=确实有字幕(正常)，完全一致=缺字幕(异常)。
         cp_like_frame_diff = {}  # {cp_like_folder: {ns_folder: fd}}
         for _clf in cp_like_folders:
-            if _clf == cp_folder:
+            if _clf == cp_folder or _clf not in subtitle_folders:
                 continue
             _clf_path = _version_path(_clf)
             if not os.path.exists(_clf_path) or not fd_timestamps:
                 continue
             _per_ns = {}
-            for _nsf in all_video_folders:
+            for _nsf in subtitle_folders:
                 if _nsf in cp_like_folders:
                     continue
                 _nsf_path = _version_path(_nsf)
@@ -981,7 +984,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         # 收集各版本密度（定点对比：用 avg_density 对比，多帧平均更稳）
         cp_density = (cp_hs or {}).get('avg_density', 0)
         no_sub_densities = {}
-        for f in all_video_folders:
+        for f in subtitle_folders:
             if f not in cp_like_folders and f in result['hard_sub']:
                 no_sub_densities[f] = result['hard_sub'][f].get('avg_density', 0)
         max_no_sub = max(no_sub_densities.values()) if no_sub_densities else 0
@@ -1000,7 +1003,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         #        但CP没字幕时所有NS看起来也都一样，这种场景不能定罪NS）
         #   帧差法不可用 → 回退到密度法
         # ================================================================
-        fd_results = {hf: frame_diff_by_folder.get(hf) for hf in all_video_folders
+        fd_results = {hf: frame_diff_by_folder.get(hf) for hf in subtitle_folders
                       if hf != cp_folder and hf in frame_diff_by_folder}
 
         usable_fds = {hf: f for hf, f in fd_results.items() if f and f['usable']}
@@ -1012,7 +1015,7 @@ def process_single_video(base, vfile, info, cache=None, cancel_token=None):
         MIN_HARDSUB_GAP_FOR_CONFIRM = 0.5
         FALLBACK_RATIO_THRESHOLD = 0.82
 
-        for hf in all_video_folders:
+        for hf in subtitle_folders:
             if hf not in result['hard_sub']:
                 continue
             hs = result['hard_sub'][hf]
@@ -1410,6 +1413,7 @@ def run_detection_batch(base, opts, cache=None, cancel_token=None,
         'cp_folder': cp_folder,
         'cp_like_folders': cp_like_folders,
         'hardsub_folders': hardsub_only,
+        'skip_hardsub_folders': opts.get('skip_hardsub_folders') or [],
         'all_video_folders': all_video_folders,
         'width': width, 'height': height,
         'fps': fps,

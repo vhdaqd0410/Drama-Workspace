@@ -5,7 +5,7 @@ import re
 import logging
 from datetime import datetime
 from scan import _natural_key
-from output_dir_util import empty_subtitle_aliases
+from output_dir_util import empty_subtitle_aliases, is_screenshot_folder, is_subtitle_folder
 from deliver import _delivery_counts, _included, _version_media, next_revision_folder_name
 import episode_number
 
@@ -179,7 +179,10 @@ class PreviewMixin:
             #   subpath="000交付" -> 扫描真实 000交付 下的子文件夹
             #   subpath="000交付/xxx" -> 继续深入
             if not subpath:
-                dc = self._delivery_completeness_check(base, result["total_episodes"], editor_map, limit=limit)
+                versions = self.db.get_delivery_versions(proj, folder_name)
+                dc = self._delivery_completeness_check(base, result["total_episodes"], editor_map,
+                                                       limit=limit, versions=versions)
+                result["screenshot_expected"] = dc["screenshot_expected"]
                 result["delivery_check"] = dc
                 if os.path.isdir(base):
                     result["folders"].append({
@@ -244,7 +247,7 @@ class PreviewMixin:
 
         return []
 
-    def _delivery_completeness_check(self, base, total_episodes, editor_map=None, *, limit=0):
+    def _delivery_completeness_check(self, base, total_episodes, editor_map=None, *, limit=0, versions=()):
         """检测交付文件夹完整性。
         返回 dict: {
             folders: [...], all_ok, total_episodes, screenshot_expected, base_exists
@@ -252,8 +255,8 @@ class PreviewMixin:
         每个 folder 额外含 present_episodes（已有集号列表）和
         missing_episodes（缺失集号列表，含该集剪辑师 editor）。
         """
-        SCREENSHOT_KEYWORDS = ("截图", "screenshot", "thumbnail", "thumb")
         SCREENSHOT_EXPECTED = 5
+        needs_screenshot = not versions or any(map(is_screenshot_folder, versions))
         editor_map = editor_map or {}
 
         check = {
@@ -261,7 +264,7 @@ class PreviewMixin:
             "all_ok": False,
             "total_episodes": total_episodes or 0,
             "scope_limit": limit,
-            "screenshot_expected": SCREENSHOT_EXPECTED,
+            "screenshot_expected": SCREENSHOT_EXPECTED if needs_screenshot else 0,
             "base_exists": os.path.isdir(base),
         }
 
@@ -278,18 +281,22 @@ class PreviewMixin:
 
         results = []
         empty_aliases = empty_subtitle_aliases(base, entries)
-        for name in entries:
-            if name in empty_aliases:
-                continue
+        folders = [n for n in entries if n not in empty_aliases and os.path.isdir(os.path.join(base, n))]
+        if versions:
+            # 版本目录即使被移走也要提示缺失。已有 SRT / 字幕文件仅核对实际的那一份。
+            by_name = {n.casefold(): n for n in folders}
+            subtitle = next((n for n in folders if is_subtitle_folder(n)), None)
+            required = [by_name.get(n.casefold()) or (subtitle if is_subtitle_folder(n) else None) or n
+                        for n in versions]
+            folders = list(dict.fromkeys([*required, *folders]))
+        for name in folders:
             full = os.path.join(base, name)
-            if not os.path.isdir(full):
-                continue
-
-            is_screenshot = any(k in name.lower() for k in SCREENSHOT_KEYWORDS)
+            is_screenshot = is_screenshot_folder(name)
             expected = SCREENSHOT_EXPECTED if is_screenshot else total
 
             kind = None if is_screenshot else _version_media(name)
-            file_count, present_eps, duplicates = _delivery_counts(full, kind, total, limit)
+            file_count, present_eps, duplicates = _delivery_counts(
+                full, kind, total, total if versions and not is_screenshot else limit)
             ok = file_count >= expected > 0 and not duplicates
 
             # 成片和字幕按集定位，截图只核对文件数。
@@ -317,7 +324,7 @@ class PreviewMixin:
         check["all_ok"] = (
             len(results) > 0
             and all(f["ok"] for f in results)
-            and any(f["is_screenshot"] for f in results)
+            and (not needs_screenshot or any(f["is_screenshot"] for f in results))
             and any(not f["is_screenshot"] and _version_media(f["name"]) == "video" for f in results)
         )
         return check

@@ -135,11 +135,15 @@ class QAEngine:
                 logger.warning("项目 %s 已有质检任务在运行", project_name)
                 return False
 
-        limit = episode_number.scope_limit(db.get_project(project_name))
-        # 批量质检也要识别嵌套的版本目录。前端只提供选项，检查范围始终从项目读取。
-        if limit and not folder_layout and not (opts or {}).get("cp_folder"):
+        project = db.get_project(project_name)
+        limit = episode_number.scope_limit(project)
+        # 批量质检也读取该项目的交付版本，与手动预扫描一致。
+        if not folder_layout and not (opts or {}).get("cp_folder"):
             import qa_toolkits
-            folder_layout = qa_toolkits.auto_detect_folders(project_path, scope_limit=limit, preview=False)
+            versions = qa_toolkits.project_versions(db, project, project_path)
+            if limit or versions:
+                folder_layout = qa_toolkits.auto_detect_folders(
+                    project_path, scope_limit=limit, preview=False, versions=versions)
         if not folder_layout or (not folder_layout.get("cp_folder") and not (opts or {}).get("cp_folder")):
             folder_layout = self._detect_folder_layout(project_path)
         # 2. 用 opts 覆盖 folder_layout 中的版本选择
@@ -161,6 +165,9 @@ class QAEngine:
         # 把 opts 合并进去（worker 再用）
         merged_opts = dict(opts) if opts else {}
         merged_opts.setdefault('workers', workers)
+        merged_opts.setdefault('skip_hardsub_folders', [
+            key for key, rule in (folder_layout.get("version_rules_default") or {}).items() if rule == "none"
+        ])
         merged_opts['episode_limit'] = limit
         if only_files:
             merged_opts['only_files'] = list(only_files)

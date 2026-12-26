@@ -20,9 +20,12 @@
     为避免错乱，解析时先看项目下已存在哪个候选目录，存在就沿用，
     只在都没有时才按部门模板新建。
 """
+import hashlib
+import json
 import os
 import re
 import stat
+from pathlib import PureWindowsPath
 
 DEFAULT_DELIVERY_NAME = "000交付"
 
@@ -34,6 +37,10 @@ _FOLDER_METADATA = {"desktop.ini", "thumbs.db", ".ds_store"}
 
 def is_subtitle_folder(name):
     return bool(_SUBTITLE_ALIAS.fullmatch(name.strip()))
+
+
+def is_screenshot_folder(name):
+    return any(key in name.lower() for key in ("截图", "screenshot", "thumbnail", "thumb"))
 
 
 def empty_subtitle_aliases(root, names):
@@ -90,10 +97,62 @@ def _folder_name_of(path):
     return os.path.basename(p) if p else ""
 
 
-def normalize_delivery_templates(config):
-    """把 delivery_templates 配置归一成 [{departments:[...], source:"..."}]。
+def delivery_name(value, label="目录名"):
+    """只接受一个 Windows 目录名，不允许路径、驱动器、设备别名或隐藏目录。"""
+    if (not isinstance(value, str) or not value or value != value.strip() or value.startswith(".")
+            or value.endswith(".") or len(value.encode("utf-16-le")) > 510
+            or re.search(r'[/\\:*?"<>|\x00-\x1f]', value) or PureWindowsPath(value).is_reserved()):
+        raise ValueError(f"{label}无效，请填写单层文件夹名")
+    return value
 
-    兼容两种写法：
+
+def delivery_versions(raw):
+    """短格式用字符串，设置页另存启用状态，关闭的版本可再次勾选。"""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("请至少添加一个交付版本")
+    seen, result = set(), []
+    for i, item in enumerate(raw, 1):
+        if isinstance(item, str):
+            item = {"name": item}
+        if not isinstance(item, dict) or not isinstance(item.get("enabled", True), bool):
+            raise ValueError(f"第 {i} 个版本格式无效")
+        name = delivery_name(item.get("name"), f"第 {i} 个版本名称")
+        if name.casefold() in seen:
+            raise ValueError(f"版本名重复「{name}」")
+        seen.add(name.casefold())
+        result.append({"name": name, "enabled": item.get("enabled", True)})
+    enabled = [item["name"] for item in result if item["enabled"]]
+    if not enabled:
+        raise ValueError("请至少勾选一个交付版本")
+    if sum(is_subtitle_folder(n) for n in enabled) > 1:
+        raise ValueError("字幕文件和 SRT 只需启用一个。如需分语种，请填写具体语种。")
+    return result
+
+
+def delivery_layout(name, versions):
+    return {"folder_name": delivery_name(name, "交付根目录"), "versions": delivery_versions(versions)}
+
+
+# 旧版随桌面两套模板使用的目录结构。只比较旧配置中的名称，不访问桌面。
+DELIVERY_PRESETS = {
+    "000交付": ("00成片", "1.有音乐无字幕版本", "2.无音乐无字幕无bgm", "3.无音乐有字幕",
+                "4.字幕文件", "5.工程截图"),
+    "000交付-二部": ("01上映单集版-有码版本", "02上映单集版-无码版本", "03有音乐有音效无字幕版本",
+                     "04无音乐无音效无字幕版本", "05无音乐无音效有字幕版本", "06.字幕文件", "07.工程截图"),
+}
+
+
+def legacy_desktop_layout(source):
+    path = PureWindowsPath(source)
+    if path.parent.name.casefold() in ("desktop", "桌面") and path.name in DELIVERY_PRESETS:
+        return delivery_layout(path.name, list(DELIVERY_PRESETS[path.name]))
+    return {}
+
+
+def normalize_delivery_templates(config):
+    """按部门整理版本目录定义，兼容历史路径模板。
+
+    新版列表用 departments、folder_name 和 versions。兼容两种旧写法：
       - 列表：[{departments: ["二部"], source: "D:\\二部_交片"}, ...]
       - 字典：{"二部": "D:\\二部_交片", "": "D:\\000交付"}   （空键 = 兜底）
     """
@@ -114,15 +173,31 @@ def normalize_delivery_templates(config):
             if not isinstance(depts, (list, tuple)):
                 depts = []
             depts = [str(d).strip() for d in depts if str(d or "").strip()]
-            if src or depts:
-                items.append({"departments": depts, "source": src})
+            if "versions" in e:
+                layout = delivery_layout(e.get("folder_name"), e["versions"])
+                items.append({"departments": depts, "source": src, **layout})
+            elif src or depts:
+                items.append({"departments": depts, "source": src, **legacy_desktop_layout(src)})
     elif isinstance(raw, dict):
         for k, v in raw.items():
             src = str(v or "").strip()
             key = str(k or "").strip()
             if src or key:
-                items.append({"departments": [key] if key else [], "source": src})
+                items.append({"departments": [key] if key else [], "source": src, **legacy_desktop_layout(src)})
+    if not items:
+        src = str(config.get("delivery_folder") or "").strip()
+        layout = legacy_desktop_layout(src) if src else {}
+        if layout:
+            items.append({"departments": [], "source": src, **layout})
     return items
+
+
+def delivery_choice(item):
+    """用当前目录定义标识一次选择，避免设置变动后套用同位置的其他模板。"""
+    if "versions" not in item:
+        return item.get("source", "")
+    definition = [item["folder_name"], item["versions"], item["departments"]]
+    return "tree:" + hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()[:24]
 
 
 def pick_delivery_template(config, department):
@@ -149,7 +224,7 @@ def all_delivery_folder_names(config):
         if g:
             names.append(g)
     for it in normalize_delivery_templates(config):
-        n = _folder_name_of(it.get("source"))
+        n = it.get("folder_name") or _folder_name_of(it.get("source"))
         if n:
             names.append(n)
     if DEFAULT_DELIVERY_NAME not in names:
@@ -215,19 +290,21 @@ def resolve_delivery_template(db, config, project_name):
 
     # 1. 项目级覆盖：只覆盖文件夹名，模板源仍用全局交付模板
     custom = str(proj.get("delivery_folder") or "").strip()
+    tpl = pick_delivery_template(config, proj.get("department"))
+    if tpl and "versions" in tpl:
+        return dict(tpl, folder_name=custom or tpl["folder_name"])
     if custom:
         g = str((config or {}).get("delivery_folder") or "").strip() if isinstance(config, dict) else ""
         return {"source": g, "folder_name": custom}
 
-    # 2. 部门模板
-    tpl = pick_delivery_template(config, proj.get("department"))
+    # 2. 旧版部门模板
     if tpl and tpl.get("source"):
         name = _folder_name_of(tpl.get("source")) or DEFAULT_DELIVERY_NAME
         return {"source": tpl["source"], "folder_name": name}
 
     # 3. 全局
     g = str((config or {}).get("delivery_folder") or "").strip() if isinstance(config, dict) else ""
-    return {"source": g, "folder_name": _folder_name_of(g) or DEFAULT_DELIVERY_NAME}
+    return {"source": g, "folder_name": _folder_name_of(g) or DEFAULT_DELIVERY_NAME, **legacy_desktop_layout(g)}
 
 
 def find_delivery_dir(base, config, preferred=""):

@@ -848,6 +848,35 @@ class Database:
                 (str(folder_name or "").strip(), name),
             )
 
+    def record_delivery_layout(self, project, folder_name, versions):
+        """记录本次准备交付时的版本，不改项目表结构，也不在共享盘放标记文件。"""
+        key = f"delivery-layout/{project['id']}"
+        value = json.dumps({"folder_name": folder_name, "versions": versions}, ensure_ascii=False)
+        with self.get_conn() as conn:
+            updated = conn.execute(
+                "UPDATE projects SET delivery_folder=? WHERE id=? AND name=? AND COALESCE(delivery_folder,'')=?",
+                (folder_name, project["id"], project["name"], project.get("delivery_folder") or ""),
+            )
+            if not updated.rowcount:
+                raise ValueError("项目交付目录已改变，请刷新后重试")
+            conn.execute("""INSERT INTO app_settings(key, value) VALUES(?, ?)
+                            ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (key, value))
+
+    def get_delivery_versions(self, project, folder_name):
+        """旧项目没有记录时保持原检查规则。按项目 ID 隔离重名项目。"""
+        if not project or not project.get("delivery_folder") or not project.get("id"):
+            return ()
+        with self.get_conn() as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key=?",
+                               (f"delivery-layout/{project['id']}",)).fetchone()
+        if not row:
+            return ()
+        saved = json.loads(row[0])
+        if saved["folder_name"].casefold() != folder_name.casefold():
+            return ()
+        from output_dir_util import delivery_versions
+        return tuple(v["name"] for v in delivery_versions(saved["versions"]) if v["enabled"])
+
     def get_episode_plan(self, name):
         p = self.get_project(name)
         if not p:
@@ -1239,7 +1268,7 @@ class Database:
         """返回全部用户设置 dict。"""
         try:
             with self.get_conn() as conn:
-                rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
+                rows = conn.execute("SELECT key, value FROM app_settings WHERE key NOT GLOB 'delivery-layout/*'").fetchall()
                 return {r[0]: r[1] for r in rows}
         except Exception:
             return {}

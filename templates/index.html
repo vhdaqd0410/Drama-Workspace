@@ -2242,6 +2242,191 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
  .status-picker,.sp-opt,.sp-opt :is(i,svg),.tabs.ready .tab-indicator,.tab-panel.active,#statsRow .wb-number-change,#overviewCharts:not([hidden]),#projectGrid .flow-more[open]>div,.st-menu,.card-scope-pop,.modal-overlay,.modal-overlay>.modal,#fm-review[open],#fm-review[open]::backdrop,.toast-container .toast,.toast-container .toast.is-leaving{animation:none!important;transition:none!important}
 }
 [data-wb-motion=quiet] #fm-review[open]::backdrop{animation:none}
+/* 设置页按任务切换。使用看板主题色，范围限定在设置面板内。 */
+#tab-settings{--pref-accent:var(--blue);--pref-paper:var(--card);--pref-wash:color-mix(in srgb,var(--blue) 8%,var(--card));--pref-shadow:0 2px 5px #182b4e06;--pref-muted:var(--text-sec)}
+#tab-settings [hidden]{display:none!important}
+#tab-settings :is(input,button,select,textarea){font-family:inherit}
+#tab-settings :is(input,textarea,select){min-width:0}
+#tab-settings button{cursor:pointer}
+#tab-settings button:disabled{cursor:default;opacity:.52}
+.pref-shell{display:grid;grid-template-columns:218px minmax(0,1fr);align-items:start;gap:32px;max-width:1240px;margin:2px auto 40px}
+.pref-sidebar,.pref-card,.pref-extra{background:var(--pref-paper);border:1px solid var(--border);border-radius:16px;box-shadow:var(--pref-shadow)}
+.pref-sidebar{position:sticky;top:calc(var(--header-height,58px) + 68px);padding:17px 12px 14px;max-height:calc(100dvh - var(--header-height,58px) - 84px);overflow:auto;scrollbar-width:thin}
+.pref-side-title{display:flex;align-items:center;color:var(--text);gap:9px;padding:1px 9px 16px;font-size:18px;font-weight:650}
+.pref-side-title svg{width:19px;height:19px;color:var(--pref-accent)}
+.pref-search{display:flex;gap:7px;align-items:center;border-radius:9px;background:var(--wb-soft);border:1px solid transparent;padding:0 10px;color:var(--text-sec)}
+.pref-search:focus-within{border-color:var(--blue);background:var(--card)}
+#tab-settings #wbSettingsQuery{outline:0;flex:1;width:100%;min-width:0;height:34px;padding:0;border:none;box-shadow:none;background:transparent;color:var(--text)}
+#prefCompact{display:none}
+.pref-caption{padding:19px 11px 6px;font-size:11.5px;color:var(--text-sec);font-weight:600}
+.pref-link{display:flex;align-items:center;gap:11px;background:none;border:0;padding:10px 12px;margin-top:2px;border-radius:9px;text-align:left;width:100%;color:var(--text);font-size:13.5px;line-height:20px;transition:color .15s,background .15s}
+.pref-link .wb-icon{width:17px;height:17px;color:var(--text-sec)}
+.pref-link:hover,.dt-action:hover:not(:disabled){background:var(--wb-soft)}
+.pref-link[aria-current=page]{background:var(--pref-wash);color:var(--pref-accent);font-weight:600}
+.pref-link[aria-current=page] .wb-icon{color:inherit}
+.pref-link[aria-current=page]::after{content:'';height:6px;width:6px;background:currentColor;border-radius:50%;margin-left:auto}
+.pref-main,.pref-pane,.pref-card,.pref-header>div,.dt-list-side,.dt-tree{min-width:0}
+.pref-main{padding-top:2px}
+.pref-pane{display:grid;gap:15px;animation:wb-reveal .18s var(--wb-float,ease-out)}
+.pref-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:3px;flex-wrap:wrap}
+.pref-header h2{font-size:23px;line-height:1.35;font-weight:650;letter-spacing:-.45px;margin:0 0 5px;color:var(--text)}
+.pref-header p,.pref-note,.dt-tree-note{font-size:12.5px;line-height:1.65;margin:0;color:var(--text-sec)}
+.pref-tools,.dt-title,.dt-util,.dt-actions,.dt-foot,.dt-top,#dtTabs,.pref-navtools,.dt-root{display:flex;align-items:center;gap:10px}
+.pref-navtools .pref-search{flex:1;min-width:0}
+.pref-tools:empty{display:none}
+.pref-tools .btn{height:36px;padding:0 16px;border-radius:9px;font-weight:600}
+#dtFeedback{font-size:12px;color:var(--text-sec)}
+#dtSave[disabled]{background:var(--wb-soft);border-color:var(--border);color:var(--text-sec);opacity:1;box-shadow:none}
+.pref-card:not(.dt-editor),#wbSettingsEmpty{padding:22px 24px}
+#tab-settings .pref-card h3{font-size:15px;line-height:1.5;color:var(--text);letter-spacing:0;font-weight:600;margin:0;border:0;padding:0}
+.pref-content{margin-top:16px;font-size:13px}
+.pref-content>.form-group:last-child{margin-bottom:0}
+.pref-content .form-group input:not([type=checkbox]),.pref-content .form-group textarea,#tab-settings .pref-content select,#tab-settings .pref-motion select,#prefCompact,#tab-settings #dtMode,#tab-settings .dt-fields input{
+ border:1px solid var(--border);border-radius:8px;padding:8px 11px;background:var(--card);color:var(--text);font-size:13px;height:auto;line-height:1.4}
+#tab-settings input::placeholder,#tab-settings textarea::placeholder{color:var(--wb-muted,var(--text-sec));opacity:.92}
+.pref-content .form-group label{font-size:13px;color:var(--text);font-weight:500}
+.pref-content input[type=checkbox],.dt-version input[type=checkbox]{accent-color:var(--blue);cursor:pointer;width:16px;height:16px}
+.pref-start .form-group+.form-group,.pref-keys .form-group+.form-group{border-top:1px solid var(--wb-line);padding-top:16px}
+.pref-start .form-group label input[type=checkbox]{order:2;margin-left:auto;appearance:none;width:36px!important;height:21px!important;border:0;border-radius:20px;background:color-mix(in srgb,var(--text-sec) 40%,var(--card));padding:3px;cursor:pointer;transition:background .16s;flex-shrink:0}
+.pref-start input[type=checkbox]:before{content:'';display:block;width:15px;height:15px;border-radius:50%;box-shadow:0 1px 3px #0002;background:white;transition:transform .18s}
+.pref-start .form-group label input[type=checkbox]:checked{background:var(--blue)}
+.pref-start input[type=checkbox]:checked:before{transform:translateX(15px)}
+.pref-start input[type=checkbox]:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.pref-start .form-group label{justify-content:space-between}
+.pref-start .form-group>div{padding-left:0}
+.pref-local .form-group{display:grid;grid-template-columns:1fr auto;gap:6px 8px}
+.pref-local .form-group label{grid-column:1/-1;margin:0}
+.pref-qa .pref-content{display:grid;grid-template-columns:120px repeat(2,minmax(0,1fr));column-gap:16px}
+.pref-qa .pref-content>div:last-child{grid-column:1/-1}
+.pref-showcase{display:flex;gap:16px}
+.pref-theme{border:1px solid var(--border);border-radius:11px;overflow:hidden;background:var(--card);color:var(--text);width:178px;padding:5px}
+.pref-theme>i{display:flex;gap:6px;align-items:flex-start;background:linear-gradient(#fdfdff 22%,#eff3fa 22%);border:1px solid #e6ebf3;border-radius:7px;height:74px;padding:23px 8px 8px}
+.pref-theme>i i{background:#fff;width:33%;height:100%;border-top:4px solid #3684f7;border-radius:3px;opacity:.95}
+.pref-theme>i i:nth-child(2){border-color:#27c189}
+.pref-theme>i i:last-child{border-color:#faad47}
+.t-dark>i{background:linear-gradient(#242e42 22%,#10141c 22%);border-color:#2a3546}
+.t-dark>i i{background:#303b52}
+.pref-theme span{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:8px 6px 3px}
+.pref-theme .wb-icon{opacity:0}
+.pref-theme[aria-pressed=true]{border-color:var(--blue);color:var(--blue);box-shadow:0 0 0 2px var(--pref-wash)}
+.pref-theme[aria-pressed=true] .wb-icon{opacity:1}
+.pref-motion{display:flex;align-items:center;gap:20px;margin-top:20px}
+.pref-extra{align-self:start}
+#tab-settings .pref-extra>summary{padding:16px 24px}
+#tab-settings .pref-extra>.sset-body{padding:18px 24px}
+#tab-settings .pref-sound #sndRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:3px 24px}
+#tab-settings .pref-nas .form-group>div,#tab-settings .pref-void .pref-content>div{flex-wrap:wrap}
+#tab-settings .pref-nas .form-group>div>input[type=text]:first-child{min-width:125px}
+#tab-settings .pref-nas input[type=checkbox]{padding:0}
+#tab-settings .pref-nas #prodRootsList>div{background:var(--wb-soft)!important;border-color:var(--border)!important;border-radius:8px!important;padding:8px 10px!important}
+#tab-settings .pref-void #ignoredProjList{overflow:auto;max-height:390px}
+.dt-top{justify-content:space-between;padding:12px 22px;border-bottom:1px solid var(--wb-line);min-width:0}
+#dtTabs{min-width:0;flex-wrap:wrap;gap:5px}
+.dt-tab,.dt-action,.dt-add{display:inline-flex;align-items:center;font-size:13px;background:none;border:0;border-radius:8px;gap:8px;padding:8px 14px;color:var(--text-sec);font-weight:500}
+.dt-tab:hover{color:var(--text);background:var(--wb-soft)}
+.dt-tab[aria-pressed=true]{background:var(--pref-wash);color:var(--pref-accent);font-weight:600}
+.dt-tab span{max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dt-tab b{font-size:11px;font-weight:600;padding:0 6px;line-height:18px;border-radius:6px;background:var(--wb-soft)}
+.dt-tab[aria-pressed=true] b{background:var(--card)}
+.dt-new{flex-shrink:0}
+.dt-new .wb-icon,.dt-add .wb-icon,.dt-util .wb-icon{height:14px;width:14px}
+#cfgDtList{padding:20px 24px}
+#cfgDtList[aria-busy=true]{min-height:310px}
+.dt-fields{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+#tab-settings .dt-fields label{display:grid;gap:6px;font-weight:500;font-size:12.5px;color:var(--text);min-width:0}
+#tab-settings .dt-fields input{width:100%;max-width:none;min-width:0;flex:1;box-sizing:border-box}
+#tab-settings .dt-fields input:focus,#tab-settings .dt-rename:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px var(--pref-wash);background:var(--card)}
+.dt-note{font-size:11.5px;margin:6px 0 18px}
+.dt-editor-grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(280px,1fr);gap:28px;align-items:stretch;padding-top:18px;border-top:1px solid var(--wb-line)}
+.dt-title{min-height:30px;margin-bottom:9px}
+.dt-title small{font-size:11.5px;background:var(--wb-soft);color:var(--text-sec);border-radius:6px;line-height:20px;padding:0 7px}
+.dt-add{font-weight:550;color:var(--blue);font-size:12px;margin-left:auto;padding:5px 7px;gap:4px}
+.dt-add:hover{background:var(--pref-wash)}
+.dt-list{background:var(--card);border:1px solid var(--border);border-radius:11px}
+.dt-version{display:flex;align-items:center;gap:9px;padding:5px 10px 5px 14px;transition:background .16s;min-width:0}
+.dt-version+.dt-version{border-top:1px solid var(--wb-line)}
+.dt-version:hover{background:var(--wb-layer)}
+.dt-version:first-child{border-radius:10px 10px 0 0}
+.dt-version:last-child{border-radius:0 0 10px 10px}
+#tab-settings .dt-version .dt-rename{background:transparent;border:1px solid transparent;outline:0;min-width:0;width:0;flex:1;height:30px;font-size:13px;padding:4px 6px;border-radius:6px;color:var(--text)}
+#tab-settings .dt-version.is-off .dt-rename{color:var(--text-sec);opacity:.7}
+#tab-settings .dt-version:hover .dt-rename{background:var(--card);border-color:var(--border)}
+#tab-settings .dt-version .dt-rename:focus{background:var(--card);border-color:var(--blue);opacity:1;box-shadow:0 0 0 2px var(--pref-wash)}
+.dt-actions{gap:1px}
+.dt-action{height:25px;width:23px;justify-content:center;padding:0;color:var(--text-sec);border-radius:6px;opacity:.7}
+.dt-version:hover .dt-action:not(:disabled),.dt-version:focus-within .dt-action:not(:disabled){opacity:1}
+.dt-action:hover:not(:disabled){color:var(--blue);background:var(--pref-wash)}
+.dt-trash:hover:not(:disabled),.dt-remove:hover:not(:disabled){color:var(--red);background:var(--wb-rose-bg)}
+.dt-action svg{width:14px;height:14px}
+.dt-action:first-child svg{transform:rotate(-90deg)}
+.dt-action:nth-child(2) svg{transform:rotate(90deg)}
+#tab-settings .dt-action:disabled{opacity:.2}
+.dt-util{margin-top:13px;flex-wrap:wrap}
+.dt-util .btn{font-size:12px}
+.dt-remove{margin-left:auto;color:var(--text-sec);background:none;border-color:transparent}
+.dt-tree{display:flex;flex-direction:column;align-self:stretch;border-radius:12px;background:var(--wb-layer,var(--wb-soft));border:1px solid var(--wb-line);padding:15px 19px 16px;min-width:0}
+.dt-tree .dt-title{margin-bottom:14px;justify-content:space-between}
+.dt-tree .dt-title small{background:var(--card);border:1px solid var(--wb-line)}
+.dt-root,.dt-preview li{display:flex;gap:9px;align-items:center;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.dt-root svg,.dt-preview li svg{color:var(--wb-sky);width:17px;height:17px;fill:color-mix(in srgb,currentColor 14%,transparent)}
+.dt-root svg{width:19px;height:19px;color:var(--blue)}
+.dt-preview ul{list-style:none;margin:5px 0 15px 9px;padding:0}
+.dt-preview li{position:relative;padding:7px 0 7px 25px;min-height:33px;line-height:1.5;color:var(--text)}
+.dt-preview li:before,.dt-preview li:after{content:'';background:color-mix(in srgb,var(--text-sec) 30%,transparent);position:absolute;left:0}
+.dt-preview li:before{top:0;width:1px;height:100%}
+.dt-preview li:last-child:before{height:50%}
+.dt-preview li:after{top:50%;width:15px;height:1px}
+.dt-preview .dt-image svg{color:var(--wb-violet)}
+.dt-preview .dt-sub svg{color:var(--wb-mint)}
+.dt-tree-note{margin-top:auto;border-top:1px solid var(--wb-line);display:flex;gap:7px;padding-top:13px;font-size:12px;align-items:flex-start}
+.dt-tree-note svg{margin-top:2px;color:var(--wb-mint);width:15px;height:15px}
+.dt-foot{padding:14px 24px;border-top:1px solid var(--wb-line);flex-wrap:wrap;font-size:12.5px;color:var(--text-sec)}
+#tab-settings #dtMode{font-size:12.5px;padding:6px 9px}
+#dtReset{margin-left:auto}
+#dtWarning{margin:0 24px 15px;background:var(--wb-rose-bg);color:var(--red);border-radius:8px;font-size:13px;padding:9px 12px}
+#dtWarning button{margin-left:10px}
+#tab-settings input[aria-invalid=true]{border-color:var(--red)!important}
+.dt-legacy .dt-flag{margin-left:10px}
+.dt-legacy .dt-fields,.dt-legacy p{margin:14px 0}
+.dtm-item .dtm-versions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.dtm-versions span{padding:3px 7px;background:var(--wb-soft);border-radius:6px;font-size:11.5px;overflow-wrap:anywhere;color:var(--text-sec)}
+.dtm-foot{background:var(--card);border-color:var(--border)}
+@media(max-height:830px) and (min-width:961px){
+ .pref-shell{margin-top:0}.pref-pane{gap:10px}
+ .pref-header h2{font-size:21px;margin-bottom:2px}
+ .pref-sidebar{padding-block:12px}.pref-side-title{padding-bottom:12px}
+ .dt-top,.dt-foot{padding:8px 18px}#cfgDtList{padding:13px 18px}
+ .dt-tab{padding-block:6px}.dt-note{margin:4px 0 10px}
+ .dt-editor-grid{padding-top:11px}.dt-version{padding-block:3px}
+ .dt-tree{padding-block:10px}.dt-title,.dt-tree .dt-title{margin-bottom:6px}
+ .dt-preview li{min-height:28px;padding-block:4px}.dt-preview ul{margin-block:4px 8px}
+ .dt-tree-note{padding-top:8px}.dt-util{margin-top:9px}
+}
+@media(max-width:1160px){
+ .pref-shell{grid-template-columns:186px minmax(0,1fr);gap:20px}
+ .dt-editor-grid{gap:16px;grid-template-columns:minmax(0,1.18fr) minmax(244px,1fr)}
+ .dt-tree{padding:13px 14px}
+ .dt-version{padding-left:10px;gap:5px}
+ #cfgDtList{padding:17px 18px}
+}
+@media(max-width:960px){
+ .pref-shell{grid-template-columns:minmax(0,1fr);gap:16px}
+ .pref-sidebar{position:static;display:flex;align-items:center;gap:15px;padding:10px 15px}
+ .pref-side-title{padding:0}
+ .pref-navtools{flex:1;min-width:0}
+ #prefCompact{display:block;flex:1;max-width:190px}
+ #wbSettingsGroups{display:none}
+}
+@media(max-width:700px){
+ .dt-fields,.dt-editor-grid,.pref-qa .pref-content{grid-template-columns:minmax(0,1fr);gap:12px}
+ .pref-header{gap:10px}.pref-side-title{display:none}
+ .dt-top,#cfgDtList,.dt-foot,.pref-card:not(.dt-editor){padding:14px}
+ .dt-tab{padding:6px}
+ .dt-new{padding:6px 8px}
+ .dt-version{gap:3px}
+}
+@media(prefers-reduced-motion:reduce){.pref-pane{animation:none}}
+[data-wb-motion=quiet] .pref-pane{animation:none}
 </style>
 </head>
 <body>
@@ -2775,61 +2960,109 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
   </div>
 </div>
 
-<div class="tab-panel" id="tab-settings" role="tabpanel" aria-labelledby="wb-tab-settings">
-  <div class="wb-tools wb-settings-head">
-    <input id="wbSettingsQuery" type="search" placeholder="查找设置，例如 备份、路径、通知" oninput="wbSettingsFilter(this.value)">
-    <div id="wbSettingsGroups" class="wb-tools"></div>
-    <button class="btn btn-sm" onclick="openDataCenter()">数据中心</button>
-    <button class="btn btn-sm btn-primary" onclick="saveConfig()">保存设置</button>
+<div class="tab-panel" id="tab-settings" role="tabpanel" aria-labelledby="wb-tab-settings"><div class="pref-shell"><aside class="pref-sidebar"><div class="pref-side-title"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg>设置</div><div class="pref-navtools"><label class="pref-search"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-search"/></svg><input type="search" id="wbSettingsQuery" placeholder="搜索设置" aria-label="搜索设置" oninput="wbSettingsFilter(this.value)"></label><select id="prefCompact" aria-label="设置分类"><option value="delivery">交付模板</option><option value="editing">分集与质检</option><option value="nas">NAS 路径</option><option value="local">本地剪辑</option><option value="pay">提成规则</option><option value="general">外观与启动</option><option value="sound">通知与提示音</option><option value="keys">快捷键</option><option value="data">数据与恢复</option></select></div><nav id="wbSettingsGroups" aria-label="设置分类">
+<div class="pref-caption">工作流</div>
+<button type="button" class="pref-link" data-pane="delivery" aria-controls="pref-delivery" aria-current="page"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-box"/></svg><span>交付模板</span></button>
+<button type="button" class="pref-link" data-pane="editing" aria-controls="pref-editing" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-qa"/></svg><span>分集与质检</span></button>
+<button type="button" class="pref-link" data-pane="nas" aria-controls="pref-nas" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-server"/></svg><span>NAS 路径</span></button>
+<button type="button" class="pref-link" data-pane="local" aria-controls="pref-local" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-film"/></svg><span>本地剪辑</span></button>
+<button type="button" class="pref-link" data-pane="pay" aria-controls="pref-pay" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-report"/></svg><span>提成规则</span></button>
+<div class="pref-caption">工作台</div>
+<button type="button" class="pref-link" data-pane="general" aria-controls="pref-general" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-dashboard"/></svg><span>外观与启动</span></button>
+<button type="button" class="pref-link" data-pane="sound" aria-controls="pref-sound" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bell"/></svg><span>通知与提示音</span></button>
+<button type="button" class="pref-link" data-pane="keys" aria-controls="pref-keys" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bolt"/></svg><span>快捷键</span></button>
+<button type="button" class="pref-link" data-pane="data" aria-controls="pref-data" ><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-history"/></svg><span>数据与恢复</span></button>
+</nav></aside><div class="pref-main"><div id="wbSettingsWarning" role="alert" class="qa-failure-summary" hidden>设置未完整读取，保存已暂停。<button class="btn btn-sm" onclick="loadConfig()">重新读取</button></div><div id="wbSettingsEmpty" class="pref-card" hidden>没有找到匹配项。<button class="btn btn-sm" onclick="wbClearSettingsSearch()">清空搜索</button></div>
+<section class="pref-pane" data-tags="部门 交片 交付件 模版 字幕 SRT 工程截图 文件夹 版本" id="pref-delivery" aria-labelledby="pref-delivery-title" ><div class="pref-header"><div><h2 id="pref-delivery-title">部门交付模板</h2><p>进入「待交付」时，按所选版本在组内项目中创建目录。</p></div><div class="pref-tools"><span id="dtFeedback" role="status"></span><button class="btn btn-primary" id="dtSave" onclick="saveDeliveryTemplates()" disabled><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>保存交付模板</button></div></div><div class="pref-card dt-editor">
+  <div class="dt-top">
+    <div id="dtTabs" role="group" aria-label="切换部门模板"></div>
+    <button type="button" class="btn btn-sm dt-new" onclick="addDeliveryTemplateRow()"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-plus"/></svg>新建模板</button>
   </div>
-  <div id="wbSettingsWarning" class="qa-failure-summary" hidden>设置未完整读取，保存已暂停。<button class="btn btn-sm" onclick="loadConfig()">重新读取</button></div>
-  <div id="wbSettingsEmpty" class="wb-muted" hidden>没有找到匹配的设置，请换个关键词。</div>
-  <div class="settings-grid">
-    <div class="settings-group-title">外观与动效</div>
-    <div class="wb-sheet wb-tools" style="padding:14px 18px">
-      <label for="wbMotion">界面动效</label>
-      <select id="wbMotion" onchange="wbSetMotion(this.value)"><option value="full">流畅 · 扫光与过渡</option><option value="quiet">精简 · 减少动画</option></select>
-      <small class="wb-muted">立即生效，仅保存在当前设备</small>
-    </div>
-    <div class="settings-group-title">通知与提示音</div>
-    <details class="sset" open>
-      <summary><span>🔔 通知测试</span></summary>
-      <div class="sset-body">
+  <div id="cfgDtList" aria-busy="true"><p class="pref-note">正在读取模板…</p></div>
+  <p id="dtWarning" role="alert" hidden></p>
+  <div class="dt-foot">
+    <label for="dtMode">进入待交付时</label>
+    <select id="dtMode" onchange="dtRefresh()" disabled><option value="auto">按部门自动创建</option><option value="ask">每次手动选模板</option></select>
+    <button type="button" class="btn btn-sm" id="dtReset" onclick="dtResetDraft()" hidden>撤销更改</button>
+  </div>
+</div></section>
 
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
-        工作台在质检完成 / 成片回传完成 / 交付完成 / 剪辑同步完成时会自动发通知。<br>
-        这里可以手动触发一条，确认通知到底能不能弹出来。
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-sm btn-primary" onclick="testNotify('bubble')">💬 测试通知（推荐）</button>
-        <button class="btn btn-sm" onclick="testNotify('toast')">📢 测试系统通知</button>
-        <button class="btn btn-sm" onclick="testNotify('both')">🔔 两个都发</button>
-        </div>
-        <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
-        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border,#e5e5ea)">
-          <div style="font-size:12px;color:var(--text-sec);margin-bottom:6px">按真实事件类型测试（右下角气泡 + 对应提示音）：</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="btn btn-sm" onclick="testNotifyKind('qa')">🔍 质检完成</button>
-            <button class="btn btn-sm" onclick="testNotifyKind('deliver')">📦 回传完成</button>
-            <button class="btn btn-sm" onclick="testNotifyKind('delivery')">🎬 交付完成</button>
-            <button class="btn btn-sm" onclick="testNotifyKind('done')">✂️ 剪辑完成</button>
-            <button class="btn btn-sm" onclick="testNotifyKind('error')" style="color:#c5221f;border-color:#f5c6c4">⚠️ 失败</button>
-          </div>
-        </div>
-      </div>
-    </details>
-    <details class="sset" open>
-      <summary><span>🎵 气泡和提示音</span></summary>
-      <div class="sset-body">
+<section class="pref-pane" data-tags="人员 质检 检测 QA 线程 名单" id="pref-editing" aria-labelledby="pref-editing-title" hidden><div class="pref-header"><div><h2 id="pref-editing-title">分集与质检</h2><p>管理常用剪辑师和本机的视频检测参数。</p></div><div class="pref-tools"><button type="button" class="btn btn-primary pref-save" onclick="saveConfig('editing')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>保存分集与质检</button></div></div><div class="pref-card "><h3>分集候选名单</h3><div class="pref-content"><div class="form-group"><label for="cfgNames">每行一个名字，分集选人时会优先显示。团队名单保持不变。</label><textarea id="cfgNames" rows="4" placeholder="输入常用剪辑师姓名"></textarea></div></div></div><div class="pref-card pref-qa"><h3>质检参数</h3><div class="pref-content"><div class="form-group"><label>并行线程数</label><input type="number" id="cfgWorkers" value="4" min="1" max="32"></div>
+        <div class="form-group"><label>ffmpeg 路径</label><input type="text" id="cfgFfmpeg" placeholder="默认从 PATH 自动检测"></div>
+        <div class="form-group"><label>ffprobe 路径</label><input type="text" id="cfgFfprobe" placeholder="默认从 PATH 自动检测"></div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:6px">留空时从系统 PATH 自动查找 ffmpeg 和 ffprobe。</div></div></div></section>
 
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+<section class="pref-pane" data-tags="群晖 网盘 组盘 共享盘 路径 同步 制作部" id="pref-nas" aria-labelledby="pref-nas-title" hidden><div class="pref-header"><div><h2 id="pref-nas-title">NAS 路径</h2><p>设置组内工作目录和制作部的素材、交付位置。</p></div><div class="pref-tools"></div></div><div class="pref-card pref-nas"><h3>网络存储</h3><div class="pref-content"><div class="form-group">
+        <label>组内工作目录</label>
+        <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="cfgGroupRoot" placeholder="选择组内文件夹" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgGroupRoot','浏览组内 NAS')" title="浏览选择文件夹"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg></button>
+        <button class="btn btn-sm btn-primary" onclick="saveGroupRoot()">保存</button>
+        </div>
+        <div id="groupRootStatus" style="font-size:11px;color:#86868b;margin-top:4px"></div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label>制作部目录</label>
+        <div id="prodRootsList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+        <div style="display:flex;gap:6px">
+        <input type="text" id="newProdRoot" placeholder="选择新的制作部文件夹" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('newProdRoot','浏览制作部 NAS')" title="浏览选择文件夹"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg></button>
+        <input type="text" id="newProdLabel" placeholder="部门标签(可选)" style="width:130px">
+        <button class="btn btn-sm btn-primary" onclick="addProdRoot()">＋ 添加</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--text-sec)">
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" id="newProdRecursive" checked> 项目在子文件夹中（递归扫描）
+        </label>
+        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;display:none" id="prodRecursiveDepthWrap">
+        深度 <input type="number" id="newProdDepth" value="3" min="1" max="6" style="width:50px;padding:2px 4px">
+        </label>
+        </div>
+        </div></div></div></section>
+
+<section class="pref-pane" data-tags="Premiere Pro PR 项目盘 模板 剪辑师" id="pref-local" aria-labelledby="pref-local-title" hidden><div class="pref-header"><div><h2 id="pref-local-title">本地剪辑项目</h2><p>在本机准备剪辑工程和个人负责的素材。</p></div><div class="pref-tools"><button type="button" class="btn btn-primary pref-save" onclick="saveConfig('local')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-save"/></svg>保存本地配置</button></div></div><div class="pref-card pref-local"><h3>项目与工程</h3><div class="pref-content"><div class="form-group"><label>本地项目盘根目录</label><input type="text" id="cfgLocalRoot" placeholder="例如 D:\剪辑项目（本地项目文件夹都建在这里）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalRoot','选择本地项目盘')" title="浏览选择文件夹"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg></button></div>
+        <div class="form-group"><label>项目模板文件夹</label><input type="text" id="cfgLocalTemplate" placeholder="例如 D:\项目模板（可选，复制其结构到新项目）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalTemplate','选择项目模板文件夹')" title="浏览选择文件夹"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg></button></div>
+        <div class="form-group"><label>我的剪辑师名</label><input type="text" id="cfgMyEditor" placeholder="填写分集表中的姓名"></div>
+        <div class="form-group"><label>PR 模板工程文件</label><input type="text" id="cfgPrTemplate" placeholder="例如 F:\AI--模版.prproj（留空用默认）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgPrTemplate','选择 PR 模板工程所在文件夹')" title="浏览选择文件夹"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg></button></div>
+        <div class="form-group"><label>PR 可执行文件</label><input type="text" id="cfgPrExe" placeholder="例如 C:\Program Files\Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe（留空自动探测）"></div>
+        <p class="pref-note">从项目卡创建本地项目时会带入你负责的素材和剧本。设置 PR 模板后，将按项目名生成工程副本。</p></div></div></section>
+
+<section class="pref-pane" data-tags="绩效 计件 奖金 工资 金额 卡前 卡后 组长" id="pref-pay" aria-labelledby="pref-pay-title" hidden><div class="pref-header"><div><h2 id="pref-pay-title">提成规则</h2><p>与提成工具共用，保存后两处一起生效。</p></div><div class="pref-tools"></div></div><div class="pref-card pref-pay"><h3>每集与每部提成（元）</h3><div class="pref-content"><div id="commissionRulesBox" style="display:flex;flex-direction:column;gap:10px"></div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+        <button class="btn btn-sm btn-primary" onclick="saveCommissionRules()">保存提成规则</button>
+        <button class="btn btn-sm" onclick="loadCommissionRules()">重新载入</button>
+        <span id="commissionRulesStatus" style="font-size:12px;color:var(--text-sec)"></span>
+        </div></div></div></section>
+
+<section class="pref-pane" data-tags="深色 浅色 夜间 白天 皮肤 扫光 动效 开机 托盘 自动扫描" id="pref-general" aria-labelledby="pref-general-title" hidden><div class="pref-header"><div><h2 id="pref-general-title">外观与启动</h2><p>主题和动效在当前设备立即生效。</p></div><div class="pref-tools"></div></div><div class="pref-card "><h3>主题与动效</h3><div class="pref-content"><div class="pref-showcase"><button class="pref-theme t-light" type="button" aria-pressed="false" data-theme-choice="light"><i aria-hidden="true"><i></i><i></i><i></i></i><span>浅色<svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-done"/></svg></span></button><button class="pref-theme t-dark" type="button" aria-pressed="false" data-theme-choice="dark"><i aria-hidden="true"><i></i><i></i><i></i></i><span>深色<svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-done"/></svg></span></button></div><div class="pref-motion"><label for="wbMotion">界面动效</label><select id="wbMotion" onchange="wbSetMotion(this.value)"><option value="full">流畅 · 扫光与过渡</option><option value="quiet">精简 · 减少动画</option></select></div></div></div><div class="pref-card pref-start"><h3>启动行为</h3><div class="pref-content"><div class="form-group">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgAutostart" onchange="toggleAutostart()" style="width:16px;height:16px">
+        <b>开机自动启动</b>
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">登录 Windows 后自动在后台启动工作台（可托盘运行）。</div>
+        <div id="autostartStatus" style="font-size:11px;margin-top:4px"></div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgMinToTray" onchange="saveConfig('startup')" style="width:16px;height:16px">
+        开机自启时最小化到托盘
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">仅在登录 Windows 后自动启动时生效。手动打开工作台会显示主窗口。</div>
+        </div>
+        <div class="form-group" style="margin-top:12px">
+        <label style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" id="cfgAutoScan" onchange="saveConfig('startup')" style="width:16px;height:16px">
+        启动时自动扫描 NAS
+        </label>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动后自动开始扫描进行中的项目，无需手动刷新。</div>
+        </div></div></div></section>
+
+<section class="pref-pane" data-tags="弹窗 声音 铃声 气泡 音量 试听" id="pref-sound" aria-labelledby="pref-sound-title" hidden><div class="pref-header"><div><h2 id="pref-sound-title">通知与提示音</h2><p>按事件试听提示音，在保存前预览气泡样式。</p></div><div class="pref-tools"></div></div><div class="pref-card pref-sound"><h3>声音与气泡</h3><div class="pref-content"><div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
         <div class="wb-tools">
-            <button class="btn btn-sm btn-primary" onclick="applySoundSet('mist')">清响 · 新音色</button>
+            <button class="btn btn-sm btn-primary" onclick="applySoundSet('mist')">清响音色</button>
             <button class="btn btn-sm" onclick="applySoundSet('classic')">经典音色</button>
             <span id="soundDraft" role="status">选择后点保存生效</span>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:8px 12px;background:#f7f8fa;border-radius:8px">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding:8px 12px;background:var(--wb-soft);border-radius:8px">
         <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
         <input type="checkbox" id="sndEnabled" style="width:15px;height:15px"> 启用提示音
         </label>
@@ -2852,219 +3085,76 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
         </div>
         <div style="display:flex;gap:8px;margin-top:12px">
         <button class="btn btn-sm btn-primary" onclick="saveSoundConfig()">保存气泡和提示音</button>
-        <button class="btn btn-sm" onclick="loadSoundConfig()">↩ 重新载入</button>
+        <button class="btn btn-sm" onclick="loadSoundConfig()">重新载入</button>
+        </div></div></div><details class="sset pref-extra"><summary><span>发送测试通知</span></summary><div class="sset-body"><div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
+        测试通知会在当前电脑弹出。
         </div>
-      </div>
-    </details>
-
-    <div class="settings-group-title">工作流</div>
-    <details class="sset" open>
-      <summary><span>📦 部门交付模板</span></summary>
-      <div class="sset-body">
-
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px;line-height:1.7">
-        项目状态改为「待交付」时，会把对应的模板文件夹复制到项目目录。不同部门可用不同模板。<br>
-        复制到项目下的文件夹名 = 模板路径的最后一段（如 二部_交片）。<br>
-        部门选「（通用 / 兜底）」的那一行，在没匹配到部门时使用。
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" onclick="testNotify('bubble')">桌面气泡</button>
+        <button class="btn btn-sm" onclick="testNotify('toast')">系统通知</button>
+        <button class="btn btn-sm" onclick="testNotify('both')">两个都发</button>
         </div>
-        <div id="cfgDtList"></div>
-        <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn btn-sm" onclick="addDeliveryTemplateRow()">＋ 添加一行</button>
-        <button class="btn btn-sm btn-primary" onclick="saveDeliveryTemplates()">💾 保存交付模板</button>
-        <button class="btn btn-sm" onclick="loadConfig()">↩ 重新载入</button>
-        <span style="font-size:11px;color:var(--text-sec)">没配置时默认用全局交付目录</span>
-        </div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>👤 分集默认</span></summary>
-      <div class="sset-body">
-
-        <div class="form-group"><label>建议剪辑师名字 (每行一个)</label>
-          <div style="font-size:11.5px;color:var(--text-sec);margin:4px 0 8px;line-height:1.6">
-            作用：分集页选人员时的「快捷候选名单」。真正的人员以「团队」页为准，这里只是把常用的几个名字提前列出来，省得每次手动输入。留空不影响使用。
+        <div id="notifyTestResult" style="font-size:11.5px;color:var(--text-sec);margin-top:8px"></div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border,#e5e5ea)">
+          <div style="font-size:12px;color:var(--text-sec);margin-bottom:6px">按事件测试气泡和提示音</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-sm" onclick="testNotifyKind('qa')">质检完成</button>
+            <button class="btn btn-sm" onclick="testNotifyKind('deliver')">回传完成</button>
+            <button class="btn btn-sm" onclick="testNotifyKind('delivery')">交付完成</button>
+            <button class="btn btn-sm" onclick="testNotifyKind('done')">剪辑完成</button>
+            <button class="btn btn-sm" onclick="testNotifyKind('error')" style="color:#c5221f;border-color:#f5c6c4">失败</button>
           </div>
-          <textarea id="cfgNames"></textarea></div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>⚡ 快捷键设置</span></summary>
-      <div class="sset-body">
+        </div></div></details></section>
 
-        <div class="form-group">
-        <label>🌐 全局搜索项目</label>
+<section class="pref-pane" data-tags="热键 键盘 呼出 分秒帧 唤醒" id="pref-keys" aria-labelledby="pref-keys-title" hidden><div class="pref-header"><div><h2 id="pref-keys-title">快捷键</h2><p>选择要调整的操作，再按下新的组合键。</p></div><div class="pref-tools"></div></div><div class="pref-card pref-keys"><h3>快捷操作</h3><div class="pref-content"><div class="form-group">
+        <label>全局搜索项目</label>
         <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="cfgGlobalSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+S" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('global')">
-        <button class="btn btn-sm" onclick="startKeyRecord('global')">🎹 录制</button>
+        <input type="text" id="cfgGlobalSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+S" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:var(--card);cursor:pointer" onclick="startKeyRecord('global')">
+        <button class="btn btn-sm" onclick="startKeyRecord('global')">录制</button>
         <button class="btn btn-sm danger" onclick="clearKeyRecord('global')" title="恢复默认">✕</button>
         </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">点击「录制」后按下想要的组合键（如 Ctrl+Alt+Z）。软件在后台时从任意程序可唤起搜索框。⚠️ 重启软件生效。</div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从其他应用唤起项目搜索，重启工作台后生效。</div>
         </div>
         <div class="form-group" style="margin-top:12px">
-        <label>📄 页面内搜索</label>
+        <label>页面内搜索</label>
         <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="cfgSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+K/F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('page')">
-        <button class="btn btn-sm" onclick="startKeyRecord('page')">🎹 录制</button>
+        <input type="text" id="cfgSearchShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+K/F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:var(--card);cursor:pointer" onclick="startKeyRecord('page')">
+        <button class="btn btn-sm" onclick="startKeyRecord('page')">录制</button>
         <button class="btn btn-sm danger" onclick="clearKeyRecord('page')" title="恢复默认">✕</button>
         </div>
         <div style="font-size:11px;color:var(--text-sec);margin-top:4px">软件窗口内搜索，录制后立即生效，支持模糊搜索</div>
         </div>
         <div class="form-group" style="margin-top:12px">
-        <label>🪟 全局唤醒窗口</label>
+        <label>全局唤醒窗口</label>
         <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="cfgWakeupShortcut" readonly placeholder="点击下方按钮录制，或默认自动选择" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('wakeup')">
-        <button class="btn btn-sm" onclick="startKeyRecord('wakeup')">🎹 录制</button>
+        <input type="text" id="cfgWakeupShortcut" readonly placeholder="点击下方按钮录制，或默认自动选择" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:var(--card);cursor:pointer" onclick="startKeyRecord('wakeup')">
+        <button class="btn btn-sm" onclick="startKeyRecord('wakeup')">录制</button>
         <button class="btn btn-sm danger" onclick="clearKeyRecord('wakeup')" title="恢复默认">✕</button>
         </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">窗口隐藏到托盘后，从任意程序按此快捷键唤回窗口。⚠️ 重启软件生效。</div>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从托盘唤回主窗口，重启工作台后生效。</div>
         </div>
         <div class="form-group" style="margin-top:12px">
-        <label>🔗 分秒帧窗口</label>
+        <label>分秒帧窗口</label>
         <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="cfgFmShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:#fff;cursor:pointer" onclick="startKeyRecord('fm')">
-        <button class="btn btn-sm" onclick="startKeyRecord('fm')">🎹 录制</button>
+        <input type="text" id="cfgFmShortcut" readonly placeholder="点击下方按钮录制，或默认 Ctrl+Alt+F" style="flex:1;padding:8px;border:1px solid var(--bg-border);border-radius:6px;background:var(--card);cursor:pointer" onclick="startKeyRecord('fm')">
+        <button class="btn btn-sm" onclick="startKeyRecord('fm')">录制</button>
         <button class="btn btn-sm danger" onclick="clearKeyRecord('fm')" title="恢复默认">✕</button>
         </div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。⚠️ 重启软件生效。</div>
-        </div>
-      </div>
-    </details>
+        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">从任意程序按此快捷键直接叫出分秒帧窗口（已开着就唤回，不会跳回首页）。重启软件生效。</div>
+        </div></div></div></section>
 
-    <div class="settings-group-title">基础配置</div>
-    <details class="sset">
-      <summary><span>🏢 NAS 路径</span></summary>
-      <div class="sset-body">
-
-        <div class="form-group">
-        <label>组内 NAS（group_root）</label>
-        <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="cfgGroupRoot" placeholder="例如 O:\AI漫剧剪辑一组" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgGroupRoot','浏览组内 NAS')" title="浏览选择文件夹">📁</button>
-        <button class="btn btn-sm btn-primary" onclick="saveGroupRoot()">💾 保存</button>
-        </div>
-        <div id="groupRootStatus" style="font-size:11px;color:#86868b;margin-top:4px"></div>
-        </div>
-        <div class="form-group" style="margin-top:12px">
-        <label>制作部 NAS（production_roots）</label>
-        <div id="prodRootsList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
-        <div style="display:flex;gap:6px">
-        <input type="text" id="newProdRoot" placeholder="添加新路径，如 N:\AI漫剧二部中转" style="flex:1"><button class="btn btn-sm" type="button" onclick="pickFolderInto('newProdRoot','浏览制作部 NAS')" title="浏览选择文件夹">📁</button>
-        <input type="text" id="newProdLabel" placeholder="部门标签(可选)" style="width:130px">
-        <button class="btn btn-sm btn-primary" onclick="addProdRoot()">＋ 添加</button>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--text-sec)">
-        <label style="display:flex;align-items:center;gap:4px;cursor:pointer">
-        <input type="checkbox" id="newProdRecursive" checked> 项目在子文件夹中（递归扫描）
-        </label>
-        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;display:none" id="prodRecursiveDepthWrap">
-        深度 <input type="number" id="newProdDepth" value="3" min="1" max="6" style="width:50px;padding:2px 4px">
-        </label>
-        </div>
-        </div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>🔧 QA 设置</span></summary>
-      <div class="sset-body">
-
-        <div class="form-group"><label>质检并行线程（Workers）</label><input type="number" id="cfgWorkers" value="4" min="1" max="32"></div>
-        <div class="form-group"><label>ffmpeg 路径（留空=自动检测）</label><input type="text" id="cfgFfmpeg" placeholder="默认从 PATH 自动检测"></div>
-        <div class="form-group"><label>ffprobe 路径（留空=自动检测）</label><input type="text" id="cfgFfprobe" placeholder="默认从 PATH 自动检测"></div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 ffmpeg/ffprobe 一般无需填写，系统会从 PATH 自动检测；仅在异常时手动指定。</div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>🚀 启动设置</span></summary>
-      <div class="sset-body">
-
-        <div class="form-group">
-        <label style="display:flex;align-items:center;gap:8px">
-        <input type="checkbox" id="cfgAutostart" onchange="toggleAutostart()" style="width:16px;height:16px">
-        <b>开机自动启动</b>
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">登录 Windows 后自动在后台启动工作台（可托盘运行）。</div>
-        <div id="autostartStatus" style="font-size:11px;margin-top:4px"></div>
-        </div>
-        <div class="form-group" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px">
-        <input type="checkbox" id="cfgMinToTray" onchange="saveConfig()" style="width:16px;height:16px">
-        开机自启时最小化到托盘
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">仅在登录 Windows 后自动启动时生效。手动打开工作台会显示主窗口。</div>
-        </div>
-        <div class="form-group" style="margin-top:12px">
-        <label style="display:flex;align-items:center;gap:8px">
-        <input type="checkbox" id="cfgAutoScan" onchange="saveConfig()" style="width:16px;height:16px">
-        启动时自动扫描 NAS
-        </label>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:4px">启动后自动开始扫描进行中的项目，无需手动刷新。</div>
-        </div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>📁 本地剪辑项目</span></summary>
-      <div class="sset-body">
-
-        <div class="form-group"><label>本地项目盘根目录</label><input type="text" id="cfgLocalRoot" placeholder="例如 D:\剪辑项目（本地项目文件夹都建在这里）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalRoot','选择本地项目盘')" title="浏览选择文件夹">📁</button></div>
-        <div class="form-group"><label>项目模板文件夹</label><input type="text" id="cfgLocalTemplate" placeholder="例如 D:\项目模板（可选，复制其结构到新项目）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgLocalTemplate','选择项目模板文件夹')" title="浏览选择文件夹">📁</button></div>
-        <div class="form-group"><label>我的剪辑师名</label><input type="text" id="cfgMyEditor" placeholder="例如 张大军（用于匹配分集分配里我负责的集数）"></div>
-        <div class="form-group"><label>PR 模板工程文件</label><input type="text" id="cfgPrTemplate" placeholder="例如 F:\AI--模版.prproj（留空用默认）"><button class="btn btn-sm" type="button" onclick="pickFolderInto('cfgPrTemplate','选择 PR 模板工程所在文件夹')" title="浏览选择文件夹">📁</button></div>
-        <div class="form-group"><label>PR 可执行文件</label><input type="text" id="cfgPrExe" placeholder="例如 C:\Program Files\Adobe\Adobe Premiere Pro 2025\Adobe Premiere Pro.exe（留空自动探测）"></div>
-        <div style="font-size:11px;color:var(--text-sec);margin-top:6px">💡 选择项目后点「📁 创建本地项目」，会在本地项目盘创建同名项目文件夹，复制模板结构，拉取你负责集数的抽卡素材/粗剪（扁平放入 01原素材），剧本文件扁平放入「剧本」文件夹，并复制 PR 模板工程改名后用 PR 打开。</div>
-      </div>
-    </details>
-
-    <div class="settings-group-title">数据与规则</div>
-    <details class="sset">
-      <summary><span>💰 提成规则</span></summary>
-      <div class="sset-body">
-
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:10px">卡前/卡后/助理/组长的提成计算方法。此处修改与「提成工具」共用同一份配置（plugins/commission/config.json），改完两边同时生效。金额单位：元，集数单位：集。</div>
-        <div id="commissionRulesBox" style="display:flex;flex-direction:column;gap:10px"></div>
-        <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
-        <button class="btn btn-sm btn-primary" onclick="saveCommissionRules()">💾 保存提成规则</button>
-        <button class="btn btn-sm" onclick="loadCommissionRules()">↻ 重新载入</button>
-        <span id="commissionRulesStatus" style="font-size:12px;color:var(--text-sec)"></span>
-        </div>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>💾 数据备份</span></summary>
-      <div class="sset-body">
-
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份，保留最近 7 份自动快照。手动备份单独保留，恢复演练生成副本并保留当前运行库。</div>
-        <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">🛡️ 打开备份/恢复</button>
-      </div>
-    </details>
-    <details class="sset">
-      <summary><span>📴 离线只读模式</span></summary>
-      <div class="sset-body">
-
-        <div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
-        <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">📴 切换离线模式</button>
-      </div>
-    </details>
-
-    <div class="settings-group-title">其他</div>
-    <details class="sset">
-      <summary><span>🚫 作废与已忽略项目</span></summary>
-      <div class="sset-body">
-
-        <div style="font-size:11px;color:var(--text-sec);margin-bottom:8px">
+<section class="pref-pane" data-tags="备份 归档 恢复 还原 离线 数据中心 忽略 删除 作废 迁移" id="pref-data" aria-labelledby="pref-data-title" hidden><div class="pref-header"><div><h2 id="pref-data-title">数据与恢复</h2><p>管理本机快照，查看或恢复作废项目。</p></div><div class="pref-tools"></div></div><div class="pref-card "><h3>数据备份</h3><div class="pref-content"><div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">每日自动备份，保留最近 7 份自动快照。手动备份单独保留，恢复演练生成副本并保留当前运行库。</div>
+        <button class="btn btn-sm btn-primary" onclick="openBackupDialog()">打开备份/恢复</button> <button class="btn btn-sm" onclick="openDataCenter()">数据中心</button></div></div><div class="pref-card pref-void"><h3>作废与已忽略项目</h3><div class="pref-content"><div style="font-size:11px;color:var(--text-sec);margin-bottom:8px">
         作废项目保留原分集，恢复后重新计入绩效。扫描会跳过此清单。
-        <b>若「NAS上还在」显示为是，说明目录实际没删掉</b>，点「恢复」即可让它重新出现在项目列表。
+        恢复前请核对 NAS 上的项目目录。，点「恢复」即可让它重新出现在项目列表。
         </div>
         <div id="ignoredProjList" style="font-size:12px">加载中...</div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
-        <button class="btn btn-sm" onclick="loadIgnoredProjects()">🔄 刷新清单</button>
+        <button class="btn btn-sm" onclick="loadIgnoredProjects()">刷新清单</button>
         <span id="ignoredProjStatus" style="font-size:12px;color:var(--text-sec)"></span>
-        </div>
-      </div>
-    </details>
-    <div class="panel settings-section" style="grid-column:1/-1;display:flex;gap:10px;justify-content:flex-end">
-      <button class="btn" onclick="migrateOld()">📦 迁移旧数据</button>
-      <button class="btn btn-primary" onclick="saveConfig()">保存设置</button>
-    </div>
-  </div>
+        </div></div></div><div class="pref-card "><h3>离线查看</h3><div class="pref-content"><div style="font-size:12px;color:var(--text-sec);margin-bottom:8px">NAS 盘断开时，可切换到离线模式查看最近一次缓存的项目列表/状态/分集/待办（只读）。</div>
+        <button class="btn btn-sm btn-primary" onclick="if(window.WB)WB.toggleOffline()">切换离线模式</button></div></div><details class="sset pref-extra"><summary><span>迁移旧版数据</span></summary><div class="sset-body"><button class="btn btn-sm" onclick="migrateOld()">迁移旧数据</button></div></details></section>
+</div></div>
 </div>
 </div>
 
@@ -3169,7 +3259,7 @@ window.onerror = function(msg, url, line, col, err){
 </script>
 <script src="/static/js/wb-shared.js?v=20261226finish3"></script>
 <script src="/static/js/wb-features.js?v=20261219review2"></script>
-<script src="/static/js/workbench-ui.js?v=20261226home5"></script>
+<script src="/static/js/workbench-ui.js?v=20261226tree1"></script>
 <script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/workflow.js?v=20261226review1"></script>
@@ -3182,14 +3272,14 @@ window.onerror = function(msg, url, line, col, err){
 <script src="/static/js/fenji-init.js?v=20261226review1"></script>
 <script src="/static/js/fenji-assign.js?v=20261226finish3"></script>
 <script src="/static/js/qa.js?v=20261226finish3"></script>
-<script src="/static/js/team.js?v=20261223void"></script>
+<script src="/static/js/team.js?v=20261226tree1"></script>
 <script src="/static/js/deliverables.js?v=20261226review1"></script>
 <script src="/static/js/deliver-events.js?v=20261226review1"></script>
 <script src="/static/js/deliver-batch.js?v=20261226review1"></script>
 <script src="/static/js/preview.js?v=20260815m"></script>
 <script src="/static/js/fenmiaozhen.js?v=20261226review1"></script>
 <script src="/static/js/status-menu.js?v=20261226review1"></script>
-<script src="/static/js/delivery-template-picker.js?v=20261130dt"></script>
+<script src="/static/js/delivery-template-picker.js?v=20261226tree1"></script>
 <script src="/static/js/custom-projects.js?v=20261224rounds"></script>
 <script src="/static/js/command-palette.js?v=20261219work2"></script>
 <script src="/static/js/backup.js?v=20261219work2"></script>

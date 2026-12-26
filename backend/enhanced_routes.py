@@ -412,8 +412,10 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         if not p or not _os.path.isdir(p):
             return jsonify({"ok": False, "message": "路径不存在"}), 400
         suggested_name = data.get("project_name") or qa_toolkits.auto_fill_project_name(p)
-        limit = episode_number.scope_limit(db.get_project(suggested_name))
-        layout = qa_toolkits.auto_detect_folders(p, scope_limit=limit) if limit else qa_toolkits.auto_detect_folders(p)
+        project = db.get_project(suggested_name)
+        limit = episode_number.scope_limit(project)
+        versions = qa_toolkits.project_versions(db, project, p)
+        layout = qa_toolkits.auto_detect_folders(p, scope_limit=limit, versions=versions)
         return jsonify({"ok": True, "layout": layout, "project_name_suggest": suggested_name})
 
     @app.route("/api/qa/preview_frame", methods=["POST"])
@@ -485,6 +487,7 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             # 兜底：前端可能不传 hardsub_folders（data.get 返回 None），
             # 若为 None 让 qa_engine 用扫描出的默认值，避免遍历 None 崩溃
             'hardsub_folders': data.get('hardsub_folders') or [],
+            'skip_hardsub_folders': data.get('skip_hardsub_folders') or [],
             'srt_folder': data.get('srt_folder'),
             'opt_blackframes': bool(data.get('opt_blackframes', True)),
             'opt_hardsubs': bool(data.get('opt_hardsubs', True)),
@@ -912,79 +915,54 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
 
     @app.route("/api/project/<path:name>/delivery_templates", methods=["GET"])
     def project_delivery_templates(name):
-        """列出可选的交付模板，供「改为待交付」时弹窗选择。
-
-        每项带 exists（项目目录下是否已存在同名目录）与 is_default（按部门自动推荐）。
-        """
-        try:
-            from backend.app import sync_engine as _se
-            from output_dir_util import (normalize_delivery_templates, all_delivery_folder_names)
-        except Exception as e:
-            return jsonify(ok=False, msg=str(e)), 500
-
-        proj = _se.db.get_project(name) or {}
-        # 优先读磁盘最新配置（每次保存后即使重载失败，这里也能拿到新值）
-        try:
-            cfg = _yaml_cfg() or (_se.config or {})
-        except Exception:
-            cfg = _se.config or {}
+        """按部门推荐，直接返回目录定义的选择标识。手动模式同时返回可选项。"""
+        from output_dir_util import (delivery_choice, legacy_desktop_layout, normalize_delivery_templates,
+                                     suggest_renamed_template)
+        proj = db.get_project(name) or {}
+        cfg = _yaml_cfg() or getattr(sync_engine, "config", {})
         gp = (proj.get("group_path") or "").strip()
         dept = (proj.get("department") or "").strip()
-
-        # 候选模板：config 里配的部门模板；都没配时用全局 delivery_folder 兼顾
         items = []
-        for it in normalize_delivery_templates(cfg):
-            src = (it.get("source") or "").strip()
-            if not src:
-                continue
-            depts = it.get("departments") or []
-            matched = any(d and d in dept for d in depts) if depts else False
-            _exists = _os.path.isdir(src)
-            item = {
-                "source": src,
-                "folder_name": _os.path.basename(src.rstrip("\\/")),
-                "departments": depts,
-                "matched": matched,
-                "is_default": bool(depts) and matched,
-                # 模板目录本身是否还在（用户可能改了名/移了位置）
-                "source_exists": _exists,
-            }
-            if not _exists:
-                # 失效时给一个改名后的候选项，让用户确认而不是直接失败
-                try:
-                    from output_dir_util import suggest_renamed_template
-                    _sug = suggest_renamed_template(src)
-                    if _sug:
-                        item["suggest_source"] = _sug
-                        item["suggest_folder_name"] = _os.path.basename(_sug.rstrip("\\/"))
-                except Exception:
-                    pass
-            items.append(item)
-        if not items:
-            g = (cfg.get("delivery_folder") or "").strip()
-            if g:
-                items.append({
-                    "source": g,
-                    "folder_name": _os.path.basename(g.rstrip("\\/")),
-                    "departments": [], "matched": True, "is_default": True,
-                    "source_exists": _os.path.isdir(g),
-                })
 
-        # 没任何部门模板时，把兜底（departments 为空）项也当默认
-        if items and not any(x["is_default"] for x in items):
-            for x in items:
-                if not x["departments"]:
-                    x["is_default"] = True
-                    break
+        def option(it):
+            src = it.get("source", "")
+            folders = [v["name"] for v in it.get("versions", []) if v["enabled"]]
+            depts = it.get("departments", [])
+            matched = any(d in dept for d in depts)
+            title = it.get("folder_name") or _os.path.basename(src.rstrip("\\/"))
+            exists = bool(folders) or bool(src and _os.path.isdir(src))
+            item = dict(folder_name=title, versions=folders, departments=depts, matched=matched,
+                        is_default=False, source_exists=exists, choice=delivery_choice(it),
+                        source="" if folders else src, exists=False)
+            if not exists and src:
+                suggested = suggest_renamed_template(src)
+                if suggested:
+                    item.update(suggest_source=suggested,
+                                suggest_folder_name=_os.path.basename(suggested.rstrip("\\/")))
+            return item
 
-        for x in items:
-            exists = False
-            if gp and _os.path.isdir(gp):
-                exists = _os.path.isdir(_os.path.join(gp, x["folder_name"]))
-            x["exists"] = exists
-
-        return jsonify(ok=True, project=name, department=dept,
-                       group_path=gp, items=items)
+        try:
+            for it in normalize_delivery_templates(cfg):
+                if it.get("source") or it.get("versions"):
+                    items.append(option(it))
+            if not items:
+                src = str(cfg.get("delivery_folder") or "").strip()
+                if src:
+                    items.append(option(dict(departments=[], source=src, **legacy_desktop_layout(src))))
+        except (ValueError, OSError) as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        selected = next((x for x in items if x["matched"]), None)
+        if selected is None:
+            selected = next((x for x in items if not x["departments"]), None)
+        auto = ""
+        if selected:
+            selected["is_default"] = True
+            if selected["versions"] and not cfg.get("delivery_template_prompt"):
+                auto = selected["choice"]
+        if not auto and gp:
+            for item in items:
+                item["exists"] = _os.path.isdir(_os.path.join(gp, item["folder_name"]))
+        return jsonify(ok=True, project=name, department=dept, group_path=gp, items=items, auto_choice=auto)
 
     @app.route("/api/dialog/pick_folder", methods=["POST"])
     def api_pick_folder():
@@ -1073,27 +1051,20 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     _lines.append("%s=%s" % (_k or "", _v or ""))
             flat["delivery_templates_text"] = "\n".join(_lines)
             # 结构化返回，给设置页的下拉式编辑器用（比文本更好操作）
+            from output_dir_util import (DELIVERY_PRESETS, normalize_delivery_templates,
+                                         suggest_renamed_template)
             _struct = []
-            for it in (_tpls if isinstance(_tpls, list) else []):
-                if not isinstance(it, dict):
-                    continue
-                _ds = it.get("departments") or []
-                if isinstance(_ds, str):
-                    _ds = [_ds]
-                _src = (it.get("source") or "").strip()
-                _row = {"departments": [str(d) for d in _ds if d],
-                        "source": _src,
-                        # 设置页直接显示模板是否可用，不必等到用的时候才发现
-                        "exists": bool(_src and _os.path.isdir(_src))}
-                if _src and not _row["exists"]:
-                    try:
-                        from output_dir_util import suggest_renamed_template
-                        _sg = suggest_renamed_template(_src)
-                        if _sg:
-                            _row["suggest"] = _sg
-                    except Exception:
-                        pass
+            for it in normalize_delivery_templates(cfg):
+                src = it["source"]
+                if "versions" in it:
+                    _row = {**it, "exists": True, "source": ""}
+                else:
+                    _row = {**it, "exists": bool(src and _os.path.isdir(src))}
+                    if src and not _row["exists"]:
+                        _row["suggest"] = suggest_renamed_template(src)
                 _struct.append(_row)
+            flat["delivery_template_prompt"] = bool(cfg.get("delivery_template_prompt"))
+            flat["delivery_presets"] = DELIVERY_PRESETS
             flat["delivery_templates"] = _struct
             flat["delivery_folder"] = cfg.get("delivery_folder") or ""
             return jsonify({"ok": True, "config": flat})
@@ -1106,10 +1077,16 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         data = request.get_json(silent=True) or {}
         try:
             cfg = _editable_config()
-            cfg.setdefault("nas", {})
-            cfg.setdefault("qa", {})
-            cfg.setdefault("paths", {})
-            cfg.setdefault("fenji", {})
+            if "delivery_template_prompt" in data:
+                if not isinstance(data["delivery_template_prompt"], bool):
+                    raise ValueError("请选择交付模板匹配方式")
+                cfg["delivery_template_prompt"] = data["delivery_template_prompt"]
+            if "group_root" in data:
+                cfg.setdefault("nas", {})
+            if any(key in data for key in ("qa_workers", "ffmpeg_path", "ffprobe_path")):
+                cfg.setdefault("qa", {})
+            if "suggested_names" in data:
+                cfg.setdefault("fenji", {})
 
             if "group_root" in data:
                 cfg["nas"]["group_root"] = (data.get("group_root") or "").strip()
@@ -1130,18 +1107,33 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
                     cfg["fenji"]["suggested_names"] = [n.strip() for n in names.split("\n") if n.strip()]
 
             # 部门交付模板：优先收结构化的（设置页下拉形式），兼容旧的多行文本
-            if "delivery_templates" in data and isinstance(data.get("delivery_templates"), list):
-                items = []
-                for it in data.get("delivery_templates"):
+            if "delivery_templates" in data:
+                from output_dir_util import delivery_layout
+                if not isinstance(data["delivery_templates"], list):
+                    raise ValueError("交付模板格式无效")
+                if not data["delivery_templates"]:
+                    raise ValueError("请至少配置一个交付模板")
+                items, assigned = [], set()
+                for it in data["delivery_templates"]:
                     if not isinstance(it, dict):
-                        continue
-                    src = str(it.get("source") or "").strip()
+                        raise ValueError("交付模板格式无效")
                     depts = it.get("departments") or []
                     if isinstance(depts, str):
                         depts = [depts]
-                    depts = [str(d).strip() for d in depts if str(d or "").strip()]
-                    if src:
-                        items.append({"departments": depts, "source": src})
+                    if not isinstance(depts, list) or any(not isinstance(d, str) for d in depts):
+                        raise ValueError("请检查适用部门")
+                    depts = list(dict.fromkeys(d.strip() for d in depts if d.strip()))
+                    for dept in depts or [""]:
+                        if dept in assigned:
+                            raise ValueError(f"「{dept or '通用'}」已有交付模板，请检查适用部门")
+                        assigned.add(dept)
+                    if "versions" in it:
+                        tree = delivery_layout(it.get("folder_name"), it["versions"])
+                        items.append({"departments": depts, **tree})
+                    elif isinstance(it.get("source"), str) and it["source"].strip():
+                        items.append({"departments": depts, "source": it["source"].strip()})
+                    else:
+                        raise ValueError("请配置交付版本")
                 cfg["delivery_templates"] = items
             elif "delivery_templates_text" in data:
                 txt = str(data.get("delivery_templates_text") or "")
@@ -1175,6 +1167,8 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
             except Exception as _re:
                 _logger.warning("重载配置失败（重启软件后可恢复）: %s", _re)
             return jsonify({"ok": True})
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
         except Exception as e:
             return jsonify({"ok": False, "message": str(e)}), 500
 
@@ -1778,6 +1772,8 @@ def _register_enhanced_routes(app, db, qa_engine=None, sync_engine=None):
         data = request.get_json(silent=True) or {}
         saved = {}
         for k, v in data.items():
+            if k.startswith("delivery-layout/"):
+                continue
             db.set_setting(k, v)
             saved[k] = v
         return jsonify(ok=True, saved=saved)

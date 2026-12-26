@@ -16,6 +16,7 @@ function wbChangeTheme(){
   root.dataset.wbTheme=root.dataset.wbTheme==='dark'?'light':'dark';
   try{ localStorage.setItem('wbDesktopTheme',root.dataset.wbTheme); }catch(_){}
   wbThemeLabel();
+  wbSettingsTheme();
   window.WB?.moveTabIndicator?.();
 }
 async function wbRefresh(button){
@@ -59,41 +60,79 @@ function wbSkeletonMetrics(n){
     `<div>${wbSkeletonLine('58%')}${wbSkeletonLine('36%',24)}</div>`.repeat(n)+'</div>';
 }
 
+// 设置分区只切换显隐，保留表单节点和未提交的修改。
+let wbSettingsPage='delivery', wbSettingsReturnedTo='';
+function wbShowSettings(id, scroll=false){
+  const pane=document.getElementById('pref-'+id);
+  if(!pane) return;
+  wbSettingsPage=id;
+  document.querySelectorAll('#tab-settings .pref-pane').forEach(el=>el.hidden=el!==pane);
+  document.querySelectorAll('#wbSettingsGroups [data-pane]').forEach(el=>{
+    if(el.dataset.pane===id) el.setAttribute('aria-current','page');
+    else el.removeAttribute('aria-current');
+  });
+  document.getElementById('prefCompact').value=id;
+  if(scroll && window.scrollY>0) window.scrollTo({top:0,behavior:'instant'});
+  if(typeof wbLoadSettingsPart==='function') wbLoadSettingsPart(id);
+}
 function wbSettingsFilter(text){
-  const q=text.trim().toLowerCase();
-  const groups=document.querySelectorAll('#tab-settings .settings-group-title');
-  let any=false;
-  for(const title of groups){
-    let count=0;
-    for(let row=title.nextElementSibling;row&&!row.classList.contains('settings-group-title');row=row.nextElementSibling){
-      if(row.querySelector('[onclick="saveConfig()"]')) continue;
-      const content=title.textContent+' '+row.textContent+' '+Array.from(row.querySelectorAll('input')).map(el=>el.placeholder).join(' ');
-      row.hidden=!!q && !content.toLowerCase().includes(q);
-      if(!row.hidden) count++;
-      if(row.tagName==='DETAILS'){
-        if(q && !row.hasAttribute('data-open-before-search')) row.dataset.openBeforeSearch=String(row.open);
-        if(q && !row.hidden) row.open=true;
-        if(!q && row.hasAttribute('data-open-before-search')){
-          row.open=row.dataset.openBeforeSearch==='true';
-          delete row.dataset.openBeforeSearch;
-        }
-      }
-    }
-    title.hidden=!!q && !count;
-    any=any || !!count;
+  const terms=String(text||'').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if(terms.length && !wbSettingsReturnedTo) wbSettingsReturnedTo=wbSettingsPage;
+  const hits=[];
+  for(const link of document.querySelectorAll('#wbSettingsGroups [data-pane]')){
+    const id=link.dataset.pane, pane=document.getElementById('pref-'+id);
+    const values=Array.from(pane.querySelectorAll('input,textarea')).map(el=>el.placeholder+' '+el.value);
+    const index=[link.textContent,pane.dataset.tags,pane.textContent,...values].join(' ').toLowerCase();
+    link.hidden=!terms.every(q=>index.includes(q));
+    const option=document.querySelector('#prefCompact option[value="'+id+'"]');
+    if(option) option.hidden=link.hidden;
+    if(!link.hidden) hits.push(id);
   }
-  document.getElementById('wbSettingsEmpty').hidden=any || !q;
+  document.querySelectorAll('#wbSettingsGroups .pref-caption').forEach(label=>{
+    let visible=false;
+    for(let el=label.nextElementSibling;el?.matches('[data-pane]');el=el.nextElementSibling) visible=visible||!el.hidden;
+    label.hidden=!visible;
+  });
+  const empty=document.getElementById('wbSettingsEmpty');
+  empty.hidden=!!hits.length;
+  if(!hits.length){
+    document.querySelectorAll('#tab-settings .pref-pane').forEach(el=>el.hidden=true);
+    document.getElementById('prefCompact').selectedIndex=-1;
+    return;
+  }
+  const back=!terms.length&&wbSettingsReturnedTo;
+  if(!terms.length) wbSettingsReturnedTo='';
+  wbShowSettings(back || (hits.includes(wbSettingsPage)?wbSettingsPage:hits[0]),true);
+}
+function wbClearSettingsSearch(){
+  document.getElementById('wbSettingsQuery').value='';
+  wbSettingsFilter('');
+}
+function wbSettingsTheme(){
+  const current=document.documentElement.dataset.wbTheme==='dark'?'dark':'light';
+  document.querySelectorAll('#pref-general [data-theme-choice]').forEach(el=>{
+    el.setAttribute('aria-pressed',String(el.dataset.themeChoice===current));
+  });
+}
+function wbChooseSettings(id){
+  if(document.getElementById('wbSettingsQuery').value){
+    wbSettingsReturnedTo=id;
+    wbClearSettingsSearch();
+  }else wbShowSettings(id,true);
 }
 wbThemeLabel();
-document.querySelectorAll('#tab-settings .settings-group-title').forEach(title=>{
-  const btn=document.createElement('button');
-  btn.className='btn btn-sm'; btn.textContent=title.textContent;
-  btn.onclick=()=>{
-    document.getElementById('wbSettingsQuery').value='';
-    wbSettingsFilter('');
-    title.scrollIntoView({block:'start'});
-  };
-  document.getElementById('wbSettingsGroups').appendChild(btn);
+wbSettingsTheme();
+document.getElementById('wbSettingsGroups')?.addEventListener('click',event=>{
+  const link=event.target.closest('[data-pane]');
+  if(link) wbChooseSettings(link.dataset.pane);
+});
+document.getElementById('wbSettingsQuery')?.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();wbClearSettingsSearch();}
+  if(event.key==='Enter' && document.getElementById('wbSettingsEmpty').hidden) wbChooseSettings(wbSettingsPage);
+});
+document.getElementById('prefCompact')?.addEventListener('change',event=>wbChooseSettings(event.target.value));
+document.querySelectorAll('#pref-general [data-theme-choice]').forEach(btn=>{
+  btn.addEventListener('click',()=>{ if(btn.getAttribute('aria-pressed')!=='true') wbChangeTheme(); });
 });
 
 // 只在切页和尺寸变化时读取导航尺寸，不在后台数据刷新时重复布局。
