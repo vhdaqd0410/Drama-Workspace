@@ -126,3 +126,24 @@ assert.equal(fjEnv.fjPersonColors().get('乙'),hues.get('剪辑1'));
 assert.match(fjSrc.slice(fjSrc.indexOf('function fjDrawMap(')),/fjPersonColors\(people\)/);
 assert.match(fjSrc.slice(fjSrc.indexOf('function fjRenderPreview(')),/colors\.get\(name\)/);
 console.log('PASS shared non-red hues for map, sorted preview and distribution');
+
+const head=template.slice(template.indexOf('<div class="header">'),template.indexOf('id="wbTaskDock"'));
+const board=template.slice(template.indexOf('id="tab-dashboard"'),template.indexOf('id="tab-fenji"'));
+const labels=source=>source.replace(/<[^>]*>/g,'');
+for(const text of ['📋 项目看板','📑 分集管理','🔍 质检中心','📊 月度报告','✂️ 剪辑师','🔗 分秒帧','📜 任务中心','⚙️ 设置'])assert.ok(labels(head).includes(text),text);
+for(const text of ['📅 月份','📂 部门','🏷','📊 排序'])assert.ok(labels(board).includes(text),text);
+assert.ok(core.includes('🎯 ')&&core.includes('sectionHeaderStyle')&&labels(core.slice(core.indexOf('const batchRefreshBtn ='),core.indexOf('const moreBtn = hasMore'))).includes('🔄 一键刷新进度'));
+assert.ok(core.includes('background:#fff3cd;color:#856404;border:1px solid #ffe08a'));
+assert.ok(template.includes('.card-progress-fill.missing { background: linear-gradient(90deg, #ff9500, #ff3b30); }'));
+assert.ok(template.includes(':where([data-wb-theme=dark]) #projectGrid .card-progress-fill.missing{background:linear-gradient(92deg'));
+assert.match(template,/:root\[data-wb-theme=dark\] \.wb-sun\{display:none\}/);
+assert.match(template,/:root:not\(\[data-wb-theme=dark\]\) \.wb-sun\+svg\.wb-icon\{display:none\}/);
+console.log('PASS classic colored dashboard, toolbar, month, group headings and output meter');
+
+const source=core.slice(core.indexOf('let activeStatusPicker=null'),core.indexOf('function qaBadgeHTML'));
+assert.match(source,/window\.scrollY!==startY/);
+console.log('PASS ignore late scroll from a dialog without a page movement');
+
+assert.ok(core.includes('<span class="wb-sun" aria-hidden="true">✅ </span>国内'));
+assert.ok(template.includes(':where([data-wb-theme=dark]) #projectGrid .assign-person :is(.assign-done,.assign-unknown,.assign-missing){white-space:nowrap}'));
+console.log('PASS dark domestic flag and assignment wrapping');

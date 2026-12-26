@@ -6,7 +6,7 @@ async function batchRefreshSection(sectionKey, btn){
   const names = [...new Set((sec.projects || []).map(p => p.name))];
   if (names.length === 0) { toast('没有可刷新的项目', 'warning'); return; }
 
-  const label=btn.querySelector?.('span')||btn;
+  const label=btn.querySelector?.('.section-refresh-label')||btn;
   const oldText = label.textContent;
   btn.disabled = true;
   const CONCURRENCY = 6;

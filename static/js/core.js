@@ -870,7 +870,14 @@ function toggleStatusPicker(anchor){
   for(const event of ['focusin','pointerdown','contextmenu'])document.addEventListener(event,outside,opts);
   window.addEventListener('resize',close,opts);
   window.addEventListener('blur',close,{signal:events.signal});
-  window.addEventListener('scroll',e=>{if(!panel.contains(e.target))close();},opts);
+  // 模板弹窗关闭后可能补发上一帧的滚动事件，不要误关刚打开的状态面板。
+  const startX=window.scrollX, startY=window.scrollY;
+  window.addEventListener('scroll',e=>{
+    if(panel.contains(e.target))return;
+    if(e.target===document){
+      if(window.scrollY!==startY || window.scrollX!==startX)close();
+    }else if(e.target?.contains?.(anchor))close();
+  },opts);
   const choices=[...panel.querySelectorAll('[data-choice]')];
   const current=panel.querySelector('[aria-pressed="true"]') || choices[0];
   window.addEventListener('keydown',e=>{
@@ -1718,8 +1725,8 @@ function projectCardHTML(p){
   const _s = String(p.custom_status||'').trim(), _d = String(p.delivery_status||'').trim(), _t = Number(p.total_episodes||0);
   const _isShell = (!_s || _s==='待同步') && (!_d || _d==='pending') && _t===0;
   const month = (!_isShell && p.project_month)
-    ? `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" title="点击修改月份">${WB.icon('calendar')}${WB.escHtml(p.project_month)}</span>`
-    : (_isShell ? '' : `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" title="点击设置月份">${WB.icon('calendar')}未设月份</span>`);
+    ? `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" style="background:#fff3cd;color:#856404;border:1px solid #ffe08a;cursor:pointer" title="点击修改月份"><span class="wb-sun" aria-hidden="true">📅 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-calendar"/></svg>${WB.escHtml(p.project_month)}</span>`
+    : (_isShell ? '' : `<span class="dept-badge card-month" onclick="setProjectMonth('${pname}')" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="点击设置月份"><span class="wb-sun" aria-hidden="true">📅 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-calendar"/></svg>未设月份</span>`);
   let openBtns = '';
   const isGroup = p.project_type === 'group' || p.source_path;
   const hasGroup = !!p.group_path;
@@ -1760,7 +1767,7 @@ function projectCardHTML(p){
   return`<div class="card" data-phase="${WB.escHtml(WB.flow.stage(p))}">
     <div class="card-stripe ${badge.cls}"></div>
     <div class="card-head">
-      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button type="button" class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" title="复制项目名" aria-label="复制项目名">${WB.icon('copy')}</button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记">国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">查剪辑</button></div>
+      <div class="card-title-line">${bulkChk}<span class="card-title-name" title="${pnameAttr}" data-project-name="${pnameAttr}">${pnameAttr}</span><button type="button" class="card-copy-btn" onclick="event.stopPropagation();copyProjectName('${jsq(p.name)}')" title="复制项目名" aria-label="复制项目名"><span class="wb-sun" aria-hidden="true">📋</span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-copy"/></svg></button>${(() => { const _dom = p.is_domestic ? 1 : 0; return _dom ? '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',1)" style="background:#e8f5e9;color:#2e7d32;border:1px solid #c8e6c9;cursor:pointer" title="国内项目（统计为 AI真人），点击取消标记"><span class="wb-sun" aria-hidden="true">✅ </span>国内</span>' : '<span class="dept-badge" onclick="toggleDomestic(\'' + jsq(p.name) + '\',0)" style="background:#f0f0f5;color:#999;border:1px dashed #ccc;cursor:pointer" title="海外项目，点击标记为国内（统计为 AI真人）">海外</span>'; })()}<button class="btn btn-sm ep-search-btn" onclick="searchEpisodeEditor('${jsq(p.name)}')" title="按集号检索该集剪辑师">查剪辑</button></div>
       <div class="card-meta-line"><button type="button" class="leader-flag" data-project="${pnameAttr}" data-scope="${limit}" data-total="${Number(p.total_episodes)||0}" aria-haspopup="dialog" aria-expanded="false" title="选择整剧或自定前几集，联动输出、质检、回传及组长提成" onclick="event.stopPropagation();toggleCardScope(this)">${leaderFlagLabel(limit)}</button>${dept}${month}<button type="button" class="badge editable-badge ${badge.cls}" aria-label="项目状态，${WB.escHtml(WB.flow.label(p))}" aria-haspopup="dialog" aria-expanded="false" data-project="${pnameAttr}" value="${WB.escHtml(_st)}" data-prev="${WB.escHtml(_st)}" onclick="toggleStatusPicker(this)" oncontextmenu="activeStatusPicker?.close();return statusContextMenu(event, this, '${jsq(p.name)}')" title="左键改状态，右键定位文件"><span>${WB.escHtml(WB.flow.label(p))}</span><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     </div>
     ${WB.flow.next(p,cached)}
@@ -2305,8 +2312,15 @@ function renderDashboard(filtersOnly){
 
     // 组内NAS section 高亮（本部门进行中，最常看）
     const isGroupActive = sec.key === 'group_active';
-    const sectionIcon = isGroupActive ? 'server' : (sec.type==='completed'?'done':'folder');
-    const sectionTitle=String(sec.name||'').replace(/^(?:🟢|✅|🏢|📁|📂)\s*/u,'');
+    const sectionHeaderStyle = isGroupActive
+      ? 'background:linear-gradient(135deg,#f0f7ff,#e3eefb);'
+      : '';
+    const titlePrefix = isGroupActive ? '🎯 ' : (sec.type==='completed' ? '✅ ' : '');
+
+    const sectionIcon=isGroupActive?'server':sec.type==='completed'?'done':'folder';
+    const [symbol]=String(sec.name||'').match(/^(?:🟢|✅|🏢|📁|📂)\s*/u)||[''];
+    const sectionText=String(sec.name||'').slice(symbol.length);
+
     const limit=sectionLimits.get(sec.key) || (isGroupActive ? 36 : _LAZY_BATCH);
     if(where>=limit){
       const [located]=projs.splice(where,1);
@@ -2320,16 +2334,16 @@ function renderDashboard(filtersOnly){
     const batchRefreshBtn = (sec.key === 'group_active' && projs.length > 0)
       ? `<button class="btn btn-sm section-refresh-btn"
                  onclick="event.stopPropagation(); batchRefreshSection('${sec.key}', this)"
-                 title="批量扫描目录，刷新本组所有项目的输出进度">${WB.icon('refresh')}<span>一键刷新进度</span></button>`
+                 title="批量扫描目录，刷新本组所有项目的输出进度"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">🔄 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-refresh"/></svg><span class="section-refresh-label">一键刷新进度</span></span></button>`
       : '';
     const moreBtn = hasMore
       ? `<div style="text-align:center;padding:12px"><button class="btn btn-sm" onclick="expandSectionLazy('${sec.key}', this)">加载更多 · 还剩 ${projs.length - renderCount} 个项目</button></div>`
       : '';
     return `
     <div class="section-block ${collapsed}" data-section-key="${sec.key}" data-filtered="${filtered}">
-      <div class="section-header" onclick="toggleSection('${sec.key}')">
+      <div class="section-header" onclick="toggleSection('${sec.key}')" style="${sectionHeaderStyle}">
         <span class="section-arrow">${arrow}</span>
-        <span class="section-title">${WB.icon(sectionIcon)}${WB.escHtml(sectionTitle)}</span>
+        <span class="section-title"><span class="wb-sun" aria-hidden="true">${titlePrefix}${WB.escHtml(symbol)}</span>${WB.icon(sectionIcon)}${WB.escHtml(sectionText)}</span>
         ${batchRefreshBtn}
         <span class="section-count">${projs.length} 个项目${hasMore?' (首次显示 '+renderCount+')':''}</span>
       </div>

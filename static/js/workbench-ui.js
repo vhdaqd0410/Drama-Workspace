@@ -16,6 +16,7 @@ function wbChangeTheme(){
   root.dataset.wbTheme=root.dataset.wbTheme==='dark'?'light':'dark';
   try{ localStorage.setItem('wbDesktopTheme',root.dataset.wbTheme); }catch(_){}
   wbThemeLabel();
+  window.WB?.moveTabIndicator?.();
 }
 async function wbRefresh(button){
   if(!button || button.disabled) return;
@@ -108,7 +109,8 @@ document.querySelectorAll('#tab-settings .settings-group-title').forEach(title=>
   function move(){
     const active=bar.querySelector('.tab.active');
     if(!active || !active.offsetWidth)return;
-    const x=active.offsetLeft+10, width=active.offsetWidth-20;
+    const inset=document.documentElement.dataset.wbTheme==='dark'?10:0;
+    const x=active.offsetLeft+inset, width=active.offsetWidth-inset*2;
     indicator.style.transform=`translateX(${x}px) scaleX(${Math.max(1,width)})`;
     if(!bar.classList.contains('has-indicator')){
       bar.classList.add('has-indicator');

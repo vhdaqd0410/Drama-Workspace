@@ -1911,11 +1911,16 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
 }
 </style>
 <style id="wb-finish">
+/* 首页彩色图标自带文字说明，深色使用同一动作的轮廓图标。 */
+:root:not([data-wb-theme=dark]) .wb-sun+svg.wb-icon{display:none}
+:root[data-wb-theme=dark] .wb-sun{display:none}
+:root[data-wb-theme=dark] .wb-home-label{display:contents}
+@media(max-width:768px){.card-copy-btn{cursor:pointer;border:0;background:none}}
 /* 共用轮廓和文字层级。桌面各面板沿用同一套状态、焦点和动效。 */
 .wb-icon{width:16px;height:16px;display:inline-block;vertical-align:-.18em;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 :root{--wb-float:cubic-bezier(.18,.83,.23,1);--wb-press:cubic-bezier(.27,.02,.22,1);--wb-accent:#2163cf}
 @media(min-width:769px){
-:root:not([data-wb-theme=dark]){
+:root:not([data-wb-theme=dark]) :is(.tab-panel:not(#tab-dashboard),.toast-container,#fm-review){
   --bg:#f5f5f7;--card:#fff;--text:#182337;--text-sec:#627187;--blue:#225fc6;--blue-hover:#1c50aa;--blue-light:#eaf2ff;
   --green:#12835e;--red:#c9384e;--orange:#b96705;--border:#e2e7ef;--wb-line:#e8ecf2;--wb-panel:#f5f7fb;
   --wb-border:#dfe5ee;--wb-soft:#f5f7fb;--wb-track:#e9edf4;--wb-muted:#66768a;--wb-mint:#087b59;
@@ -1929,122 +1934,125 @@ button.wb-project-link:hover{text-decoration:underline;text-underline-offset:3px
   --wb-layer:#161e2b;--wb-dim:#96a8c2;--wb-key:#96c3ff;--wb-panel:#212c3d;--wb-soft:#222d3e;
   --shadow:0 1px 4px #0002,0 0 0 1px #34405499;--shadow-lg:0 14px 36px #0005,0 0 0 1px #42526c;
 }
-body:not(.mobile-mode){font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
+body:not(.mobile-mode) .tab-panel:not(#tab-dashboard){font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
 body:not(.mobile-mode) :is(button,[role=button],.tab,summary,input,select,textarea):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.header{box-shadow:none;border-color:var(--wb-line);padding-block:12px;z-index:101}
-.logo{gap:10px;font-weight:650;letter-spacing:.01em}
-.logo-icon-img{margin:0;width:27px;height:27px}
-.header-right{gap:8px}
-.header .btn-icon,#wbRefresh{height:34px;border-radius:10px}
-.header .btn-icon{width:34px;border:1px solid transparent;color:var(--text-sec)}
-.header .btn-icon .wb-icon{width:18px;height:18px}
-.header .btn-icon:hover{background:var(--wb-soft);border-color:var(--border);color:var(--blue);box-shadow:none}
-.header .btn-icon:hover svg{transform:translateY(-1px)}
-.header .btn-icon svg{transition:transform .2s var(--wb-float)}
-.header #wbRefresh{margin:0 6px 0 2px;min-width:82px}
-.header .h-search input{width:clamp(185px,18vw,268px);height:34px;border-radius:10px;background:var(--wb-soft);border-color:transparent}
-.header .h-search input:focus{outline:none;background:var(--card);border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 12%,transparent)}
-.header .h-search svg{color:var(--text-sec)}
-#notifBadge:not([style*="display:none"]){box-shadow:0 0 0 2px var(--card)}
-.tabs{top:var(--header-height,57px);isolation:isolate;padding-block:0;gap:5px;z-index:99;scrollbar-width:none;box-shadow:0 1px 0 rgba(0,0,0,.03)}
-.tabs .tab{flex:none;gap:8px;padding:14px clamp(10px,1.15vw,18px) 13px;outline-offset:-4px;position:relative;border-radius:8px 8px 0 0}
-.tabs .tab .wb-icon{width:17px;height:17px}
-.tabs .tab:not(.active):hover{background:linear-gradient(transparent,var(--wb-panel));color:var(--text)}
-:root .tabs .tab.active{font-weight:600;color:var(--blue)}
-.tabs.has-indicator .tab.active{border-bottom-color:transparent}
+.tabs{top:var(--header-height,58px)}
+/* 首页沿用原导航、工具栏、筛选和项目卡，整宽下划线跟随切页。 */
+:root .tabs.has-indicator .tab.active{border-bottom-color:transparent}
 .tabs.has-indicator .tab::after{display:none}
-.tab-indicator{position:absolute;left:0;bottom:0;height:3px;width:1px;border-radius:6px 6px 0 0;background:var(--blue);transform-origin:left center;pointer-events:none}
+.tab-indicator{position:absolute;left:0;bottom:0;height:2px;width:1px;background:var(--blue);transform-origin:left center;pointer-events:none}
 .tabs.ready .tab-indicator{transition:transform .29s var(--wb-float)}
-/* 按原工作台保留五张概览卡，局部锁定原字号、配色和阴影。 */
-#statsRow{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:normal;color:var(--text)}
-:root:not([data-wb-theme=dark]) #statsRow{
- --blue:#0071e3;--green:#34c759;--orange:#ff9f0a;--card:#fff;--text:#1d1d1f;--text-sec:#6e6e73;
- --shadow:0 1px 3px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04)
-}
+#statsRow .stat-card{transition:box-shadow .18s,scale .14s}
+#statsRow .stat-card:active{scale:.99}
+#showMonthCharts::after{transition:transform .22s var(--wb-float)}
+/* 浅色沿用原项目标签。两套图标共用同一个点击目标，切换时不刷新数据。 */
+#projectGrid .card-copy-btn{flex:0 0 auto;margin-left:6px;padding:1px 6px;font-size:11px;line-height:1.5;background:#f5f5f7;color:#6e6e73;border:1px solid #e5e5ea;border-radius:5px;cursor:pointer;opacity:.6}
+#projectGrid .card-copy-btn:hover{opacity:1;background:#e8f0fe;color:#0071e3}
+:root[data-wb-theme=dark] #projectGrid .card-copy-btn{opacity:1;margin-left:0}
+:root[data-wb-theme=dark] body:not(.mobile-mode){font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:0}
+:where([data-wb-theme=dark]) .header{box-shadow:none;border-color:var(--wb-line);padding-block:12px;z-index:101}
+:where([data-wb-theme=dark]) .logo{gap:10px;font-weight:650;letter-spacing:.01em}
+:where([data-wb-theme=dark]) .logo-icon-img{margin:0;width:27px;height:27px}
+:where([data-wb-theme=dark]) .header-right{gap:8px}
+:where([data-wb-theme=dark]) .header .btn-icon,:where([data-wb-theme=dark]) #wbRefresh{height:34px;border-radius:10px}
+:where([data-wb-theme=dark]) .header .btn-icon{width:34px;border:1px solid transparent;color:var(--text-sec)}
+:where([data-wb-theme=dark]) .header .btn-icon .wb-icon{width:18px;height:18px}
+:where([data-wb-theme=dark]) .header .btn-icon:hover{background:var(--wb-soft);border-color:var(--border);color:var(--blue);box-shadow:none}
+:where([data-wb-theme=dark]) .header .btn-icon:hover svg{transform:translateY(-1px)}
+:where([data-wb-theme=dark]) .header .btn-icon svg{transition:transform .2s var(--wb-float)}
+:where([data-wb-theme=dark]) .header #wbRefresh{margin:0 6px 0 2px;min-width:82px}
+:where([data-wb-theme=dark]) .header .h-search input{width:clamp(185px,18vw,268px);height:34px;border-radius:10px;background:var(--wb-soft);border-color:transparent}
+:where([data-wb-theme=dark]) .header .h-search input:focus{outline:none;background:var(--card);border-color:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 12%,transparent)}
+:where([data-wb-theme=dark]) .header .h-search svg{color:var(--text-sec)}
+:where([data-wb-theme=dark]) #notifBadge:not([style*="display:none"]){box-shadow:0 0 0 2px var(--card)}
+:where([data-wb-theme=dark]) .tabs{top:var(--header-height,57px);isolation:isolate;padding-block:0;gap:5px;z-index:99;scrollbar-width:none;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+:where([data-wb-theme=dark]) .tabs .tab{flex:none;gap:8px;padding:14px clamp(10px,1.15vw,18px) 13px;outline-offset:-4px;position:relative;border-radius:8px 8px 0 0}
+:where([data-wb-theme=dark]) .tabs .tab .wb-icon{width:17px;height:17px}
+:where([data-wb-theme=dark]) .tabs .tab:not(.active):hover{background:linear-gradient(transparent,var(--wb-panel));color:var(--text)}
+:root:where([data-wb-theme=dark]) .tabs .tab.active{font-weight:600;color:var(--blue)}
+:root:where([data-wb-theme=dark]) .tabs.has-indicator .tab.active{border-bottom-color:transparent}
+:where([data-wb-theme=dark]) .tab-indicator{position:absolute;left:0;bottom:0;height:3px;width:1px;border-radius:6px 6px 0 0;background:var(--blue);transform-origin:left center;pointer-events:none}
+:where([data-wb-theme=dark]) #statsRow{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:normal;color:var(--text)}
 :root[data-wb-theme=dark] #statsRow{
  --card:#1a202c;--text:#eef2f9;--text-sec:#acb8ca;--shadow:0 0 0 1px #2b3545,0 3px 10px #090c121a
 }
-#statsRow .stat-card{transition:box-shadow .18s,scale .14s}
-#statsRow .stat-card:active{scale:.99}
-.flow-summary{padding:8px 12px;position:relative;z-index:1}
-#flowQueue button{font-size:13px;font-weight:500;height:32px;transition:background-color .18s,color .18s,transform .14s}
-#flowQueue button b{border-radius:6px;min-width:19px;line-height:18px;background:var(--wb-soft);font-weight:600}
-#flowQueue button:not(:disabled):hover{background:var(--blue-light)}
-#flowQueue button[aria-pressed=true]{background:var(--wb-accent);box-shadow:0 2px 5px #2067c627}
-
-#flowQueue>span{color:var(--wb-dim);opacity:.7}
-#filterBar{padding:9px 16px 10px;gap:17px;margin-bottom:14px}
-#filterBar label{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:500;color:var(--text-sec)}
-#filterBar label .wb-icon{width:15px;height:15px;color:var(--wb-dim)}
-#filterBar select{border:1px solid var(--border);border-radius:8px;background-color:var(--wb-layer);font-weight:450;color:var(--text);cursor:pointer;height:31px;transition:background-color .15s,border-color .15s}
-#filterBar select:hover{border-color:color-mix(in srgb,var(--blue) 35%,var(--border));background-color:var(--card)}
-#filterBar select:focus-visible{outline-offset:0}
-#wbScan{border-radius:8px}
-#showMonthCharts::after{transition:transform .22s var(--wb-float)}
-
-#projectGrid .section-block{background:var(--wb-layer);border-color:var(--wb-border);margin-bottom:16px}
-#projectGrid .section-header{border-radius:13px 13px 0 0;background:var(--card);border-color:var(--wb-line);gap:8px;padding:10px 14px;transition:background .2s}
-#projectGrid .section-header:hover{background:var(--wb-soft)}
-#projectGrid .section-collapsed .section-header{border-bottom:0;border-radius:13px}
-#projectGrid .section-title{display:inline-flex;gap:7px;align-items:center;font-weight:600;font-size:14px}
-#projectGrid .section-title svg{color:var(--wb-sky);width:17px;height:17px}
-#projectGrid .section-count{background:none;color:var(--text-sec);padding:2px 4px}
-#projectGrid .section-refresh-btn{display:inline-flex;align-items:center;gap:5px;background:none;color:var(--blue);border-radius:7px;font-weight:500;margin-left:3px;padding:4px 9px;font-size:12px;border:0}
-#projectGrid .section-refresh-btn svg{width:14px;height:14px}
-#projectGrid .section-refresh-btn:not(:disabled):hover{background:var(--blue-light);box-shadow:none}
-#projectGrid .section-refresh-btn:disabled{color:var(--text-sec);cursor:progress}
-#projectGrid .section-refresh-btn:disabled svg{animation:spin 1s linear infinite}
-#projectGrid .section-body{padding:14px}
-#projectGrid .section-body .grid{gap:14px}
-#projectGrid .card{border-radius:13px;border:1px solid var(--wb-border);box-shadow:0 2px 5px #0c244207;transition:border-color .19s,box-shadow .23s}
-#projectGrid .card:hover,#projectGrid .card:focus-within{transform:none;border-color:color-mix(in srgb,var(--blue) 32%,var(--wb-border));box-shadow:0 4px 12px #0a24550d,0 1px 3px #0a245505}
-#projectGrid .card.search-highlight{border-color:var(--wb-gold)}
-#projectGrid .card-stripe{width:3px;top:17px;height:17px;left:-1px;border-radius:0 2px 2px 0;bottom:auto;background:var(--wb-dim)}
-#projectGrid .card-stripe.fenji{background:#6688d8}
-#projectGrid .card-stripe.jianji{background:#e3973e}
-#projectGrid .card-stripe.daijiaofu{background:#42acb8}
-#projectGrid .card-stripe.shenhe{background:#9568d6}
-#projectGrid .card-stripe.xiugai{background:#e96b86}
-#projectGrid .card-stripe.zhijian{background:#e3973e}
-#projectGrid .card-stripe:is(.jiaofu,.completed){background:#21ac86}
-#projectGrid .card-head{gap:8px;margin-bottom:7px}
-#projectGrid .card-title-name{letter-spacing:.004em;font-weight:650;line-height:1.4}
-#projectGrid .card-copy-btn{appearance:none;display:grid;place-items:center;flex:none;background:none;color:var(--text-sec);width:23px;height:23px;padding:0;cursor:pointer;border:0;border-radius:6px}
-#projectGrid .card-copy-btn svg{width:14px;height:14px}
-#projectGrid .card-copy-btn:hover{color:var(--blue);background:var(--blue-light)}
-#projectGrid .card-title-line .dept-badge{font-size:11px;padding:2px 5px;margin:0;border-radius:5px;line-height:15px}
-#projectGrid .card-title-line .dept-badge[style*="dashed"]{color:var(--text-sec)!important;background:var(--wb-soft)!important;border:1px solid transparent!important}
-#projectGrid .card-title-line .ep-search-btn{background:var(--blue-light);color:var(--blue);border:1px solid transparent;font-weight:550;border-radius:7px}
-#projectGrid .card-title-line .ep-search-btn:hover{border-color:currentColor}
-#projectGrid .card-meta-line button.editable-badge{border-radius:7px;min-height:24px}
-#projectGrid .card-meta-line button.editable-badge.jianji{background:var(--wb-gold-bg);color:var(--wb-gold)}
-#projectGrid .card-meta-line button.editable-badge.xiugai{background:var(--wb-rose-bg);color:var(--wb-rose)}
-#projectGrid .card-meta-line button.editable-badge.shenhe{background:var(--wb-violet-bg);color:var(--wb-violet)}
-#projectGrid .card-meta-line button.editable-badge:is(.jiaofu,.completed){background:var(--wb-mint-bg);color:var(--wb-mint)}
-#projectGrid .card-meta-line button.editable-badge.fenji{background:var(--wb-sky-bg);color:var(--wb-sky)}
-#projectGrid .card-meta-line .leader-flag[data-scope="0"]{color:var(--text-sec);background:var(--card);border-color:var(--wb-border)}
-#projectGrid .card-meta-line .leader-flag:is(:hover,[aria-expanded=true]){border-color:var(--blue);color:var(--blue)}
-#projectGrid .card-meta-line .dept-badge{border:0!important;border-radius:5px;background:var(--wb-soft)!important;color:var(--text-sec)!important;font-weight:500;letter-spacing:0}
-#projectGrid .card-meta-line .dept-badge.card-month{padding:3px 4px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;background:transparent!important}
-#projectGrid .card-month .wb-icon{width:13px;height:13px;stroke-width:1.7}
-#projectGrid .card-meta-line .card-month:hover{background:var(--blue-light)!important;color:var(--blue)!important}
-#projectGrid .card-progress-bar{height:5px;border-radius:6px}
-#projectGrid .card-progress-fill{transition:width .4s var(--wb-float)}
-#projectGrid .card-progress-fill.missing{background:linear-gradient(92deg,#588dea,#3879dd)}
-#projectGrid .card-progress-fill:not(.sync-fill)::after{display:none}
-#projectGrid .card-progress-text{line-height:1.45}
-#projectGrid .ep-missing-summary:is(.has-missing,.ok){border:0;background:var(--wb-mint-bg);color:var(--wb-mint);padding:6px 9px}
-#projectGrid .ep-missing-summary.has-missing{background:var(--wb-rose-bg);color:var(--wb-rose)}
-#projectGrid .episode-actions button.ep-detail-btn{display:inline-flex;align-items:center;gap:4px;border-radius:6px;transition:color .15s,background-color .16s,border-color .16s}
-#projectGrid .episode-actions .wb-icon{width:13px;height:13px}
-#projectGrid .episode-actions button[data-action]:hover{color:var(--blue);opacity:1;background:var(--blue-light);border-color:color-mix(in srgb,var(--blue) 36%,transparent)}
-#projectGrid .assign-summary{background:var(--wb-layer);border-radius:7px}
-#projectGrid .card-actions .card-open-group button.btn{color:var(--text-sec);font-weight:500}
-#projectGrid .card-actions .card-open-group button.btn:hover{color:var(--blue);background:var(--blue-light);border-color:transparent}
-#projectGrid .flow-next,#projectGrid .fmr-strip{border-radius:8px;min-height:33px}
-#projectGrid button.flow-action.is-primary{background:var(--wb-accent);border-color:var(--wb-accent);box-shadow:0 1px 3px #12316a10}
-#projectGrid button.flow-action.is-primary:hover{background:#1751af;border-color:#1751af}
-
+:where([data-wb-theme=dark]) .flow-summary{padding:8px 12px;position:relative;z-index:1}
+:where([data-wb-theme=dark]) #flowQueue button{font-size:13px;font-weight:500;height:32px;transition:background-color .18s,color .18s,transform .14s}
+:where([data-wb-theme=dark]) #flowQueue button b{border-radius:6px;min-width:19px;line-height:18px;background:var(--wb-soft);font-weight:600}
+:where([data-wb-theme=dark]) #flowQueue button:not(:disabled):hover{background:var(--blue-light)}
+:where([data-wb-theme=dark]) #flowQueue button[aria-pressed=true]{background:var(--wb-accent);box-shadow:0 2px 5px #2067c627}
+:where([data-wb-theme=dark]) #flowQueue>span{color:var(--wb-dim);opacity:.7}
+:where([data-wb-theme=dark]) #filterBar{padding:9px 16px 10px;gap:17px;margin-bottom:14px}
+:where([data-wb-theme=dark]) #filterBar label{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:500;color:var(--text-sec)}
+:where([data-wb-theme=dark]) #filterBar label .wb-icon{width:15px;height:15px;color:var(--wb-dim)}
+:where([data-wb-theme=dark]) #filterBar select{border:1px solid var(--border);border-radius:8px;background-color:var(--wb-layer);font-weight:450;color:var(--text);cursor:pointer;height:31px;transition:background-color .15s,border-color .15s}
+:where([data-wb-theme=dark]) #filterBar select:hover{border-color:color-mix(in srgb,var(--blue) 35%,var(--border));background-color:var(--card)}
+:where([data-wb-theme=dark]) #filterBar select:focus-visible{outline-offset:0}
+:where([data-wb-theme=dark]) #wbScan{border-radius:8px}
+:where([data-wb-theme=dark]) #showMonthCharts::after{transition:transform .22s var(--wb-float)}
+:where([data-wb-theme=dark]) #projectGrid .section-block{background:var(--wb-layer);border-color:var(--wb-border);margin-bottom:16px}
+:where([data-wb-theme=dark]) #projectGrid .section-header{border-radius:13px 13px 0 0;background:var(--card);border-color:var(--wb-line);gap:8px;padding:10px 14px;transition:background .2s}
+:where([data-wb-theme=dark]) #projectGrid .section-header:hover{background:var(--wb-soft)}
+:where([data-wb-theme=dark]) #projectGrid .section-collapsed .section-header{border-bottom:0;border-radius:13px}
+:where([data-wb-theme=dark]) #projectGrid .section-title{display:inline-flex;gap:7px;align-items:center;font-weight:600;font-size:14px}
+:where([data-wb-theme=dark]) #projectGrid .section-title svg{color:var(--wb-sky);width:17px;height:17px}
+:where([data-wb-theme=dark]) #projectGrid .section-count{background:none;color:var(--text-sec);padding:2px 4px}
+:where([data-wb-theme=dark]) #projectGrid .section-refresh-btn{display:inline-flex;align-items:center;gap:5px;background:none;color:var(--blue);border-radius:7px;font-weight:500;margin-left:3px;padding:4px 9px;font-size:12px;border:0}
+:where([data-wb-theme=dark]) #projectGrid .section-refresh-btn svg{width:14px;height:14px}
+:where([data-wb-theme=dark]) #projectGrid .section-refresh-btn:not(:disabled):hover{background:var(--blue-light);box-shadow:none}
+:where([data-wb-theme=dark]) #projectGrid .section-refresh-btn:disabled{color:var(--text-sec);cursor:progress}
+:where([data-wb-theme=dark]) #projectGrid .section-refresh-btn:disabled svg{animation:spin 1s linear infinite}
+:where([data-wb-theme=dark]) #projectGrid .section-body{padding:14px}
+:where([data-wb-theme=dark]) #projectGrid .section-body .grid{gap:14px}
+:where([data-wb-theme=dark]) #projectGrid .card{border-radius:13px;border:1px solid var(--wb-border);box-shadow:0 2px 5px #0c244207;transition:border-color .19s,box-shadow .23s}
+:where([data-wb-theme=dark]) #projectGrid .card:hover,:where([data-wb-theme=dark]) #projectGrid .card:focus-within{transform:none;border-color:color-mix(in srgb,var(--blue) 32%,var(--wb-border));box-shadow:0 4px 12px #0a24550d,0 1px 3px #0a245505}
+:where([data-wb-theme=dark]) #projectGrid .card.search-highlight{border-color:var(--wb-gold)}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe{width:3px;top:17px;height:17px;left:-1px;border-radius:0 2px 2px 0;bottom:auto;background:var(--wb-dim)}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.fenji{background:#6688d8}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.jianji{background:#e3973e}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.daijiaofu{background:#42acb8}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.shenhe{background:#9568d6}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.xiugai{background:#e96b86}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe.zhijian{background:#e3973e}
+:where([data-wb-theme=dark]) #projectGrid .card-stripe:is(.jiaofu,.completed){background:#21ac86}
+:where([data-wb-theme=dark]) #projectGrid .card-head{gap:8px;margin-bottom:7px}
+:where([data-wb-theme=dark]) #projectGrid .card-title-name{letter-spacing:.004em;font-weight:650;line-height:1.4}
+:where([data-wb-theme=dark]) #projectGrid .card-copy-btn{appearance:none;display:grid;place-items:center;flex:none;background:none;color:var(--text-sec);width:23px;height:23px;padding:0;cursor:pointer;border:0;border-radius:6px}
+:where([data-wb-theme=dark]) #projectGrid .card-copy-btn svg{width:14px;height:14px}
+:where([data-wb-theme=dark]) #projectGrid .card-copy-btn:hover{opacity:1;color:var(--blue);background:var(--blue-light)}
+:where([data-wb-theme=dark]) #projectGrid .card-title-line .dept-badge{font-size:11px;padding:2px 5px;margin:0;border-radius:5px;line-height:15px}
+:where([data-wb-theme=dark]) #projectGrid .card-title-line .dept-badge[style*="dashed"]{color:var(--text-sec)!important;background:var(--wb-soft)!important;border:1px solid transparent!important}
+:where([data-wb-theme=dark]) #projectGrid .card-title-line .ep-search-btn{background:var(--blue-light);color:var(--blue);border:1px solid transparent;font-weight:550;border-radius:7px}
+:where([data-wb-theme=dark]) #projectGrid .card-title-line .ep-search-btn:hover{border-color:currentColor}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge{border-radius:7px;min-height:24px}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge.jianji{background:var(--wb-gold-bg);color:var(--wb-gold)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge.xiugai{background:var(--wb-rose-bg);color:var(--wb-rose)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge.shenhe{background:var(--wb-violet-bg);color:var(--wb-violet)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge:is(.jiaofu,.completed){background:var(--wb-mint-bg);color:var(--wb-mint)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line button.editable-badge.fenji{background:var(--wb-sky-bg);color:var(--wb-sky)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line .leader-flag[data-scope="0"]{color:var(--text-sec);background:var(--card);border-color:var(--wb-border)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line .leader-flag:is(:hover,[aria-expanded=true]){border-color:var(--blue);color:var(--blue)}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line .dept-badge{border:0!important;border-radius:5px;background:var(--wb-soft)!important;color:var(--text-sec)!important;font-weight:500;letter-spacing:0}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line .dept-badge.card-month{padding:3px 4px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;background:transparent!important}
+:where([data-wb-theme=dark]) #projectGrid .card-month .wb-icon{width:13px;height:13px;stroke-width:1.7}
+:where([data-wb-theme=dark]) #projectGrid .card-meta-line .card-month:hover{background:var(--blue-light)!important;color:var(--blue)!important}
+:where([data-wb-theme=dark]) #projectGrid .card-progress-bar{height:5px;border-radius:6px}
+:where([data-wb-theme=dark]) #projectGrid .card-progress-fill{transition:width .4s var(--wb-float)}
+:where([data-wb-theme=dark]) #projectGrid .card-progress-fill.missing{background:linear-gradient(92deg,#588dea,#3879dd)}
+:where([data-wb-theme=dark]) #projectGrid .card-progress-fill:not(.sync-fill)::after{display:none}
+:where([data-wb-theme=dark]) #projectGrid .card-progress-text{line-height:1.45}
+:where([data-wb-theme=dark]) #projectGrid .ep-missing-summary:is(.has-missing,.ok){border:0;background:var(--wb-mint-bg);color:var(--wb-mint);padding:6px 9px}
+:where([data-wb-theme=dark]) #projectGrid .ep-missing-summary.has-missing{background:var(--wb-rose-bg);color:var(--wb-rose)}
+:where([data-wb-theme=dark]) #projectGrid .episode-actions button.ep-detail-btn{display:inline-flex;align-items:center;gap:4px;border-radius:6px;transition:color .15s,background-color .16s,border-color .16s}
+:where([data-wb-theme=dark]) #projectGrid .episode-actions .wb-icon{width:13px;height:13px}
+:where([data-wb-theme=dark]) #projectGrid .episode-actions button[data-action]:hover{color:var(--blue);opacity:1;background:var(--blue-light);border-color:color-mix(in srgb,var(--blue) 36%,transparent)}
+:where([data-wb-theme=dark]) #projectGrid .assign-summary{background:var(--wb-layer);border-radius:7px}
+:where([data-wb-theme=dark]) #projectGrid .card-actions .card-open-group button.btn{color:var(--text-sec);font-weight:500}
+:where([data-wb-theme=dark]) #projectGrid .card-actions .card-open-group button.btn:hover{color:var(--blue);background:var(--blue-light);border-color:transparent}
+:where([data-wb-theme=dark]) #projectGrid .flow-next,:where([data-wb-theme=dark]) #projectGrid .fmr-strip{border-radius:8px;min-height:33px}
+:where([data-wb-theme=dark]) #projectGrid button.flow-action.is-primary{background:var(--wb-accent);border-color:var(--wb-accent);box-shadow:0 1px 3px #12316a10}
+:where([data-wb-theme=dark]) #projectGrid button.flow-action.is-primary:hover{background:#1751af;border-color:#1751af}
+:where([data-wb-theme=dark]) #projectGrid .assign-person :is(.assign-done,.assign-unknown,.assign-missing){white-space:nowrap}
 /* 面板与反馈。只在实际切换、弹出或数据变化时播放。 */
 :is(.qa-card,.wb-sheet,.wb-metrics>*,.month-nav,.fj-chip-wrap){border-radius:13px}
 .qa-card-title,.fj-section-title,.settings-group-title{font-weight:600;letter-spacing:0}
@@ -2060,8 +2068,8 @@ body:not(.mobile-mode) :is(button,[role=button],.tab,summary,input,select,textar
 .wb-person-card[role=button]:hover{outline:0;box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 40%,var(--border)),0 5px 16px #112d600e}
 #tab-settings .settings-group-title{color:var(--text-sec);font-size:13px}
 #tab-settings .settings-group-title:after{background:var(--wb-line)}
-#fm-review,.modal-overlay>.modal,.status-picker,.st-menu,.card-scope-pop{border-radius:15px}
-#fm-review header,.status-picker .sp-head{letter-spacing:0}
+#fm-review,.modal-overlay>.modal,.st-menu,.card-scope-pop{border-radius:15px}
+#fm-review header{letter-spacing:0}
 #fm-review header h2{font-weight:650}
 .sp-opt{transition:background-color .14s,color .14s,border-color .14s,scale .15s var(--wb-float)}
 .sp-opt i{transition:scale .22s var(--wb-float)}
@@ -2090,9 +2098,7 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
 @media(max-width:930px){
  #statsRow .stat-icon{width:30px;height:30px;border-radius:9px}
  #filterBar select{min-width:0}
- #filterBar label .wb-icon{display:none}
 }
-
 /* 分集、质检、月报 */
 #tab-fenji .fenji-wrap{grid-template-columns:minmax(0,1fr) clamp(310px,28.5vw,442px);gap:16px;align-items:start}
 #tab-fenji .panel{container-type:inline-size;min-width:0;border-radius:13px}
@@ -2125,7 +2131,6 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
 #tab-fenji .fj-bottom{flex-wrap:wrap}
 #tab-fenji .fj-bottom .btn:last-child{margin-left:auto;background:var(--wb-mint-bg);color:var(--wb-mint);border-color:transparent;font-weight:600}
 #tab-fenji .fj-bottom .btn:last-child:hover{border-color:currentColor}
-
 @container(max-width:885px){
  #tab-fenji .fj-actions-line .btn .wb-icon{display:none}
  #tab-fenji .fj-actions-line .btn{padding-inline:6px}
@@ -2171,22 +2176,20 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
 #dashSkeleton .dash-sk-stats{gap:12px;margin-bottom:12px;grid-template-columns:repeat(5,minmax(0,1fr))}
 #dashSkeleton .dash-sk-stat{height:68.4px;padding:11px 16px;min-width:0}
 #dashSkeleton .sk-ico{width:37px;height:37px;border-radius:10px}
-#dashSkeleton .dash-sk-filter{margin-bottom:14px;height:52px;border:0;border-top:1px solid var(--wb-line);border-radius:0 0 12px 12px}
+#dashSkeleton .dash-sk-filter{margin-bottom:13px;height:50px;border:0;border-top:1px solid var(--wb-line);border-radius:0 0 12px 12px}
 #dashSkeleton .dash-sk-filter .sk-select{height:30px;width:12%}
-#dashSkeleton .sk-head{height:43px;background:var(--card);border-radius:13px 13px 0 0}
-#dashSkeleton .sk-grid{padding:14px;background:var(--wb-layer)}
-#projectGrid .section-body .grid,#dashSkeleton .sk-grid{grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr))}
+#dashSkeleton .sk-head{height:42px;background:var(--card);border-radius:13px 13px 0 0}
+#dashSkeleton .sk-grid{grid-template-columns:repeat(auto-fill,minmax(min(360px,100%),1fr));gap:16px;padding:16px 20px}
 #dashSkeleton .sk-card{padding:18px 15px;gap:12px;min-height:334px;content-visibility:auto;contain-intrinsic-size:auto 300px}
 #dashSkeleton .sk-l1{width:59%}
 #dashSkeleton .sk-next{height:33px}
 #dashSkeleton .sk-line{height:5px}
 #dashSkeleton .sk-output{height:41px}
 #dashSkeleton .sk-team{margin-top:auto;height:48px}
-#projectGrid .assign-person :is(.assign-done,.assign-unknown,.assign-missing){white-space:nowrap}
 @media(max-width:1250px){
  #filterBar{gap:10px}
- #filterBar label .wb-icon{display:none}
  #filterBar select{min-width:0;padding-inline:7px}
+ :root[data-wb-theme=dark] #filterBar label svg.wb-icon{display:none}
  #filterBar .filter-spacer{display:none}
 }
 @media(max-width:1150px){
@@ -2216,7 +2219,6 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
  #dashSkeleton .dash-sk-flow i{width:50%}
  #dashSkeleton .sk-chart-switch{display:none}
 }
-
 }
 .toast-container{pointer-events:none;max-height:calc(100vh - 36px)}
 @media(min-width:1240px){
@@ -2312,7 +2314,7 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
   <div class="header-left"><div class="logo"><img class="logo-icon-img" src="/static/img/icon_64.png" alt="">视频工作台</div></div>
   <div class="header-right">
     <button class="btn btn-icon" onclick="toggleTaskCard()" title="显示/隐藏桌面浮窗" id="btnTaskCard"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" stroke="none" opacity=".85"/></svg></button>
-    <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)" aria-label="全局搜索 (Ctrl+K)"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-find"/></svg></button>
+    <button class="btn btn-icon" onclick="openSearchModal()" title="全局搜索 (Ctrl+K)" aria-label="全局搜索 (Ctrl+K)"><span class="wb-sun" aria-hidden="true">🔍</span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-find"/></svg></button>
     <div class="h-search">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       <input id="globalSearch" type="text" placeholder="搜索项目..." aria-label="搜索项目">
@@ -2324,21 +2326,21 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
     <button class="btn btn-icon" id="wbTheme" onclick="wbChangeTheme()" aria-label="切换深色模式" title="切换深色模式">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path class="moon" d="M21 14a9 9 0 0 1-11-11 9.25 9.25 0 1 0 11 11Z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g></svg>
     </button>
-    <button class="btn btn-icon" onclick="showTeam()" title="团队" aria-label="团队"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-team"/></svg></button>
-    <button class="btn btn-icon" onclick="openNotifications()" title="通知中心" aria-label="通知中心" style="position:relative"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bell"/></svg><span id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px;background:var(--red);color:#fff;font-size:10px;font-weight:600;border-radius:50%;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px"></span></button>
-    <button class="btn btn-icon" onclick="switchTab('settings')" title="设置" aria-label="设置"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg></button>
+    <button class="btn btn-icon" onclick="showTeam()" title="团队" aria-label="团队"><span class="wb-sun" aria-hidden="true">👥</span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-team"/></svg></button>
+    <button class="btn btn-icon" onclick="openNotifications()" title="通知中心" aria-label="通知中心" style="position:relative"><span class="wb-sun" aria-hidden="true">🔔</span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-bell"/></svg><span id="notifBadge" style="display:none;position:absolute;top:-2px;right:-2px;background:var(--red);color:#fff;font-size:10px;font-weight:600;border-radius:50%;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px"></span></button>
+    <button class="btn btn-icon" onclick="switchTab('settings')" title="设置" aria-label="设置"><span class="wb-sun" aria-hidden="true">⚙️</span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg></button>
     <button class="btn btn-danger btn-sm" id="btnQuit" style="display:none" onclick="quitApp()" title="退出桌面版">🚪 退出</button>
   </div>
 </div>
 <div class="tabs" role="tablist" aria-label="工作区">
-  <div class="tab active" data-tab="dashboard" id="wb-tab-dashboard" role="tab" aria-controls="tab-dashboard" aria-selected="true" tabindex="0" onclick="switchTab('dashboard')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-dashboard"/></svg>项目看板</div>
-  <div class="tab" data-tab="fenji" id="wb-tab-fenji" role="tab" aria-controls="tab-fenji" aria-selected="false" tabindex="-1" onclick="switchTab('fenji')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenji"/></svg>分集管理</div>
-  <div class="tab" data-tab="qa" id="wb-tab-qa" role="tab" aria-controls="tab-qa" aria-selected="false" tabindex="-1" onclick="switchTab('qa')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-qa"/></svg>质检中心</div>
-  <div class="tab" data-tab="report" id="wb-tab-report" role="tab" aria-controls="tab-report" aria-selected="false" tabindex="-1" onclick="switchTab('report')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-report"/></svg>月度报告</div>
-  <div class="tab" data-tab="editor" id="wb-tab-editor" role="tab" aria-controls="tab-editor" aria-selected="false" tabindex="-1" onclick="switchTab('editor')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-editor"/></svg>剪辑师</div>
-  <div class="tab" data-tab="fenmiaozhen" id="wb-tab-fenmiaozhen" role="tab" aria-controls="tab-fenmiaozhen" aria-selected="false" tabindex="-1" onclick="switchTab('fenmiaozhen')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenmiaozhen"/></svg>分秒帧</div>
-  <div class="tab" data-tab="activity" id="wb-tab-activity" role="tab" aria-controls="tab-activity" aria-selected="false" tabindex="-1" onclick="switchTab('activity')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-activity"/></svg>任务中心<span id="taskBadge" hidden></span></div>
-  <div class="tab" data-tab="settings" id="wb-tab-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" onclick="switchTab('settings')"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg>设置</div>
+  <div class="tab active" data-tab="dashboard" id="wb-tab-dashboard" role="tab" aria-controls="tab-dashboard" aria-selected="true" tabindex="0" onclick="switchTab('dashboard')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📋 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-dashboard"/></svg>项目看板</span></div>
+  <div class="tab" data-tab="fenji" id="wb-tab-fenji" role="tab" aria-controls="tab-fenji" aria-selected="false" tabindex="-1" onclick="switchTab('fenji')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📑 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenji"/></svg>分集管理</span></div>
+  <div class="tab" data-tab="qa" id="wb-tab-qa" role="tab" aria-controls="tab-qa" aria-selected="false" tabindex="-1" onclick="switchTab('qa')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">🔍 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-qa"/></svg>质检中心</span></div>
+  <div class="tab" data-tab="report" id="wb-tab-report" role="tab" aria-controls="tab-report" aria-selected="false" tabindex="-1" onclick="switchTab('report')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📊 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-report"/></svg>月度报告</span></div>
+  <div class="tab" data-tab="editor" id="wb-tab-editor" role="tab" aria-controls="tab-editor" aria-selected="false" tabindex="-1" onclick="switchTab('editor')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">✂️ </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-editor"/></svg>剪辑师</span></div>
+  <div class="tab" data-tab="fenmiaozhen" id="wb-tab-fenmiaozhen" role="tab" aria-controls="tab-fenmiaozhen" aria-selected="false" tabindex="-1" onclick="switchTab('fenmiaozhen')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">🔗 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-fenmiaozhen"/></svg>分秒帧</span></div>
+  <div class="tab" data-tab="activity" id="wb-tab-activity" role="tab" aria-controls="tab-activity" aria-selected="false" tabindex="-1" onclick="switchTab('activity')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📜 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-activity"/></svg>任务中心</span><span id="taskBadge" hidden></span></div>
+  <div class="tab" data-tab="settings" id="wb-tab-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" onclick="switchTab('settings')"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">⚙️ </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-settings"/></svg>设置</span></div>
 </div>
 <section id="wbTaskDock" class="wb-task-dock" aria-label="实时任务" hidden>
   <div class="wb-tools"><b id="wbTaskHeading">进行中</b><small id="wbTaskConnection" role="status"></small><button class="btn btn-sm" onclick="switchTab('activity')">查看任务中心</button></div>
@@ -2357,15 +2359,15 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
   <div id="overviewCharts" hidden></div>
   <div class="filter-bar" id="filterBar">
     <div class="filter-group">
-      <label for="filterMonth"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-calendar"/></svg>月份</label>
+      <label for="filterMonth"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📅 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-calendar"/></svg>月份</span></label>
       <select id="filterMonth"><option value="">全部月份</option></select>
     </div>
     <div class="filter-group">
-      <label for="filterDept"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg>部门</label>
+      <label for="filterDept"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📂 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-folder"/></svg>部门</span></label>
       <select id="filterDept"><option value="">全部部门</option></select>
     </div>
     <div class="filter-group">
-      <label for="filterStatus"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-tag"/></svg>状态</label>
+      <label for="filterStatus"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">🏷️ </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-tag"/></svg>状态</span></label>
       <select id="filterStatus">
         <option value="">全部状态</option>
         <option value="@active">制作中（所有阶段）</option>
@@ -2397,7 +2399,7 @@ body:not(.mobile-mode) :is(.sp-opt,.ep-detail-btn,.card-copy-btn,.card-month,.le
       </select>
     </div>
     <div class="filter-group">
-      <label for="sortBy"><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-sort"/></svg>排序</label>
+      <label for="sortBy"><span class="wb-home-label"><span class="wb-sun" aria-hidden="true">📊 </span><svg class="wb-icon" aria-hidden="true"><use href="#wb-ic-sort"/></svg>排序</span></label>
       <select id="sortBy">
         <option value="custom_status" selected>状态</option>
         <option value="name">项目名</option>
@@ -3167,16 +3169,16 @@ window.onerror = function(msg, url, line, col, err){
 </script>
 <script src="/static/js/wb-shared.js?v=20261226finish3"></script>
 <script src="/static/js/wb-features.js?v=20261219review2"></script>
-<script src="/static/js/workbench-ui.js?v=20261226finish3"></script>
+<script src="/static/js/workbench-ui.js?v=20261226home5"></script>
 <script src="/static/js/fenji-core.js?v=20261220live1"></script>
 <script src="/static/js/wb-mobile.js?v=20261224revision"></script>
 <script src="/static/js/workflow.js?v=20261226review1"></script>
 <script src="/static/js/fm-review.js?v=20261226review1"></script>
-<script src="/static/js/core.js?v=20261226finish3"></script>
-<script src="/static/js/project.js?v=20261226finish3"></script>
+<script src="/static/js/core.js?v=20261226home5"></script>
+<script src="/static/js/project.js?v=20261226home5"></script>
 <script src="/static/js/tabs.js?v=20261226finish3"></script>
 <script src="/static/js/person-export.js?v=20261226review1"></script>
-<script src="/static/js/episode.js?v=20261226finish3"></script>
+<script src="/static/js/episode.js?v=20261226home5"></script>
 <script src="/static/js/fenji-init.js?v=20261226review1"></script>
 <script src="/static/js/fenji-assign.js?v=20261226finish3"></script>
 <script src="/static/js/qa.js?v=20261226finish3"></script>
